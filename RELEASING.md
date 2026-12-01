@@ -38,7 +38,8 @@ GitHub Actions (.github/workflows/release.yml)
 
 1. 在 `CHANGELOG.md` 顶部加一节 `## vX.Y.Z`，第一行写最想让用户看到的那句话，然后提交。
 2. `npm run release -- patch`（或 `minor` / `major` / `1.2.3`；加 `--push` 会顺便推送）。
-3. 等 Actions 跑完（约 10 分钟），到 Releases 页面检查草稿，再点 **Publish release**。
+3. 在 Actions 的 Release 页面查看构建。需重跑某个已存在的版本时，选择 **Run workflow**，从 `main` 启动并填写原标签（例如 `v0.1.0`）。构建使用该标签的源码。
+4. 构建结束后核验 Windows x64 安装包、更新清单和 Scoop 便携包，再将 Release 草稿发布。
 
 ## 本地验证签名打包（可选）
 
