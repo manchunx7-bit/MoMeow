@@ -1,0 +1,36 @@
+name: Verify public installation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the official Scoop installer
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ScoopInstaller/Install
+          ref: 1e2f334083d609986d8c8bc9e31ae8e87c39fab4
+          persist-credentials: false
+
+      - name: Set up Scoop on the disposable runner
+        shell: pwsh
+        run: ./install.ps1
+
+      - name: Run the installation command from the README
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scoopDir = Join-Path $env:USERPROFILE 'scoop'
+          $env:PATH = (Join-Path $scoopDir 'shims') + ';' + $env:PATH
+          scoop install https://github.com/manchunx7-bit/moyu-pals/releases/latest/download/moyupals.json
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop installation failed' }
+          $app = Get-Item -LiteralPath (Join-Path $scoopDir 'apps/moyupals/current/MoyuPals.exe')
+          $shortcut = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs/Scoop Apps/MoyuPals.lnk'
+          if (!(Test-Path -LiteralPath $shortcut)) { throw 'Start menu shortcut missing' }
+          $app.VersionInfo | Select-Object ProductName, ProductVersion
