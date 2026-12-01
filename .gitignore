@@ -1,0 +1,16 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+.DS_Store
+
+# 更新签名私钥绝不能进仓库（应放在 ~/.tauri/ 并配置为 GitHub Secret）
+*.key
+*.key.password
+
+/预览/
+
+/.claude/
+/output/playwright/
+/scoop-dist/

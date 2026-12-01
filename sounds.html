@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>摸鱼搭子 · 音效板</title>
+    <style>
+      body { margin: 0; padding: 16px; background: #2a2838; color: #eee; font-family: 'Microsoft YaHei UI', sans-serif; }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      p { margin: 0 0 12px; font-size: 12px; opacity: 0.7; }
+      #grid { display: grid; grid-template-columns: repeat(auto-fill, 376px); gap: 10px; }
+      .card { background: rgba(255,255,255,0.06); border-radius: 10px; padding: 8px; }
+      .head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 12px; }
+      button { background: #f6c94e; border: 0; border-radius: 6px; padding: 4px 10px; font: inherit; font-weight: 700; cursor: pointer; }
+      code { opacity: 0.6; }
+      a { color: #b7ddf4; }
+      .stats { margin-left: auto; opacity: 0.6; font-size: 11px; }
+      .stats.bad { color: #ff6b6b; opacity: 1; }
+      canvas { display: block; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">音效板</h1>
+    <p>点动作试听。重复点同一项可以听不同录音，呼噜会持续三秒。 <a href="/sumi-sound-credits.txt">录音来源</a></p>
+    <div id="grid"></div>
+    <script type="module" src="/src/soundboard.ts"></script>
+  </body>
+</html>

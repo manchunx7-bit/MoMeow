@@ -1,0 +1,182 @@
+/**
+ * 开发用画廊：把宠物的各种行为/表情并排渲染，方便设计和调试新 IP。
+ * 打开 http://localhost:1420/gallery.html  （可加 ?pet=sumi&light）
+ */
+import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
+import { OverlayView } from './overlay/view';
+import { getPet } from './pets/registry';
+import type { Activity, Expression, PetState } from './pets/types';
+
+const params = new URLSearchParams(location.search);
+if (params.has('light')) document.body.classList.add('light');
+const pet = getPet(params.get('pet'));
+const W = Number(params.get("size") || 220);
+const H = Math.round((W * STAGE_H) / STAGE_W);
+
+const cases: [string, Activity, Expression, Partial<PetState>?][] = [
+  ['发呆 neutral', 'idle', 'neutral'],
+  ['好奇 curious', 'idle', 'curious', { lookAt: { x: 260, y: 60 } }],
+  ['开心 happy', 'idle', 'happy'],
+  ['被撸 petted', 'petted', 'blissful', { purring: true, blush: 0.8 }],
+  ['假装路过蹭一下 nuzzle', 'nuzzle', 'blissful', { nuzzle: { press: 1, turn: 0 }, lookAt: { x: PET_X - 58, y: GROUND_Y - 89 }, blush: 0.65, purring: true }],
+  ['爱心 love', 'idle', 'love', { blush: 0.6 }],
+  ['困 sleepy', 'idle', 'sleepy'],
+  ['睡觉 sleep', 'sleep', 'asleep'],
+  ['揣手 loaf', 'loaf', 'smug'],
+  ['散步 walk', 'walk', 'neutral', { moveSpeed: 62, facing: 1 }],
+  ['狩猎 hunt', 'hunt', 'hunt', { lookAt: { x: 40, y: 200 }, facing: -1 }],
+  ['扑 pounce', 'pounce', 'hunt', { airborne: 50, facing: 1 }],
+  ['受惊 startled', 'startled', 'surprised'],
+  ['生气 angry', 'angry', 'angry'],
+  ['赌气 sulk', 'sulk', 'smug', { facing: 1 }],
+  ['委屈 sad', 'idle', 'sad'],
+  ['被拎 dragged', 'dragged', 'surprised', { dragVelocity: { x: 500, y: 0 } }],
+  ['下落 falling', 'falling', 'surprised'],
+  ['洗脸 groom', 'groom', 'blissful'],
+  ['伸懒腰 stretch', 'stretch', 'happy'],
+  ['哈欠 yawn', 'yawn', 'sleepy'],
+  ['打字 typing', 'typing', 'curious', { lookAt: { x: 150, y: 330 } }],
+  ['吃 eat', 'eat', 'happy'],
+  ['蓄力起跳 prepLeap', 'prepLeap', 'hunt', { lookAt: { x: 260, y: 40 }, facing: 1 }],
+  ['跳跃中 leap', 'leap', 'curious', { facing: 1 }],
+  ['窗口上发呆 ledge', 'idle', 'neutral', { ledge: true, lookAt: { x: 120, y: 340 } }],
+  ['窗口上睡觉 ledge', 'sleep', 'asleep', { ledge: true }],
+  ['右边缘探头 peek', 'peek', 'curious', { peek: 1, facing: -1, lookAt: { x: 40, y: 200 } }],
+  ['追红点冲刺 chase', 'chase', 'hunt', { moveSpeed: 520, facing: 1, lookAt: { x: 290, y: 270 } }],
+  ['急刹滑铲 skid', 'chase', 'hunt', { moveSpeed: 260, skid: 1, facing: 1, lookAt: { x: 60, y: 270 } }],
+  ['凌空接鱼 catch', 'chase', 'happy', { moveSpeed: 120, airborne: 60, facing: 1, lookAt: { x: 200, y: 60 } }],
+  ['原地转圈 spin', 'chase', 'hunt', { spin: true, facing: 1 }],
+  ['打字打瞌睡 doze', 'typing', 'neutral', { doze: 0.9 }],
+  ['狂按退格捂脸 facepaw', 'facepaw', 'sad'],
+];
+
+const grid = document.getElementById('grid')!;
+grid.style.gridTemplateColumns = `repeat(auto-fill, ${W}px)`;
+const dpr = window.devicePixelRatio || 1;
+// ?only=hunt,falling：只看名称里包含这些词的动作（中文或英文都行）
+const only = params.get('only')?.split(',').filter(Boolean);
+const picked = only ? cases.filter(([label]) => only.some((word) => label.includes(word))) : cases;
+const animatedCases = params.has('walk') || params.has('overlay') ? [] : picked;
+const items = animatedCases.map(([label, activity, expression, extra]) => {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  const canvas = document.createElement('canvas');
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = `${W}px`;
+  canvas.style.height = `${H}px`;
+  cell.appendChild(canvas);
+  cell.appendChild(document.createTextNode(label));
+  grid.appendChild(cell);
+  const r = pet.createRenderer();
+  const state: PetState = {
+    time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, nuzzle: null, ledge: false, windowSlip: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+  };
+  if (activity === 'typing') setInterval(() => r.trigger('tap'), 180);
+  return { canvas, r, state };
+});
+
+// 预热，让弹簧到位
+for (const it of items) for (let i = 0; i < 90; i++) it.r.update(1 / 60, it.state);
+
+const render = (dt: number) => {
+  for (const it of items) {
+    it.state.time += dt;
+    it.r.update(dt, it.state);
+    const ctx = it.canvas.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, it.canvas.width, it.canvas.height);
+    const k = (dpr * W) / STAGE_W;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    if (it.state.ledge) {
+      // 示意：猫脚下是一个应用窗口的标题栏
+      ctx.fillStyle = '#e6e0d4';
+      ctx.fillRect(PET_X - 130, GROUND_Y, 260, 30);
+      ctx.fillStyle = '#f7f4ee';
+      ctx.fillRect(PET_X - 130, GROUND_Y + 30, 260, 100);
+    }
+    it.r.draw(ctx);
+    if (it.state.peek) {
+      // 屏幕外的部分实际上看不见：用半透明遮罩表示
+      const edgeX = PET_X - it.state.peek * 38;
+      ctx.fillStyle = 'rgba(30,28,44,0.82)';
+      ctx.fillRect(it.state.peek > 0 ? edgeX : 0, 0, it.state.peek > 0 ? STAGE_W - edgeX : edgeX, STAGE_H);
+    }
+  }
+};
+render(0);
+
+let last = performance.now();
+const loop = (now: number) => {
+  render(Math.min(0.05, (now - last) / 1000));
+  last = now;
+  requestAnimationFrame(loop);
+};
+if (items.length) requestAnimationFrame(loop);
+
+// ───── 走路分解：?walk[&frames=12&speed=62] 把一个完整步态周期拆成 N 帧并排展示 ─────
+if (params.has('walk')) {
+  grid.innerHTML = '';
+  const frames = Math.max(1, Math.min(96, Math.round(Number(params.get('frames')) || 12)));
+  const speedParam = Number(params.get('speed') ?? pet.personality.walkSpeed);
+  const speed = Number.isFinite(speedParam) ? Math.abs(speedParam) : pet.personality.walkSpeed;
+  const facing = params.get('facing') === 'left' || speedParam < 0 ? -1 : 1;
+  const r = pet.createRenderer();
+  const state: PetState = {
+    time: 0, activity: (params.get('act') as PetState['activity']) || 'walk', activityTime: 1, expression: 'neutral', facing, lookAt: { x: PET_X + facing * 200, y: GROUND_Y - 120 }, moveSpeed: speed * facing,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, nuzzle: null, ledge: false, windowSlip: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+  };
+  const fullCycle = pet.stridePixels(state.activity, speed) / (speed || pet.personality.walkSpeed);
+  const cycle = Number(params.get('cycle')) || fullCycle;
+  for (let i = 0; i < 180; i++) r.update(1 / 60, state); // 进入稳定步态
+  for (let f = 0; f < frames; f++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    const canvas = document.createElement('canvas');
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+    cell.appendChild(canvas);
+    cell.appendChild(document.createTextNode(`#${f}  t=${((f * cycle) / frames).toFixed(3)}s`));
+    grid.appendChild(cell);
+    const ctx = canvas.getContext('2d')!;
+    const k = (dpr * W) / STAGE_W;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    // 地面刻度：看脚掌有没有打滑
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(STAGE_W, GROUND_Y);
+    ctx.stroke();
+    r.draw(ctx);
+    const steps = 6;
+    for (let i = 0; i < steps; i++) r.update(cycle / frames / steps, state);
+  }
+}
+
+// ───── 特效层预览：?overlay —— 激光红点（模拟光标划过留下余晖）+ 飞行中的小鱼干 ─────
+if (params.has('overlay')) {
+  {
+    grid.innerHTML = '';
+    const canvas = document.createElement('canvas');
+    const CW = 600;
+    const CH = 260;
+    canvas.width = CW * dpr;
+    canvas.height = CH * dpr;
+    canvas.style.width = `${CW}px`;
+    canvas.style.height = `${CH}px`;
+    canvas.style.background = '#2d2a3a';
+    grid.appendChild(canvas);
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const v = new OverlayView();
+    v.scene = { laser: true, fish: { x: 470, y: 90, rot: 0.6 } };
+    // 光标沿一条弧线快速划过：余晖拖尾
+    for (let i = 0; i <= 12; i++) {
+      v.cursor = { x: 80 + i * 22, y: 170 - Math.sin(i / 4) * 60 };
+      v.draw(ctx, CW, CH, i * 0.016);
+    }
+  }
+}

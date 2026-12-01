@@ -1,0 +1,28 @@
+{
+  "name": "moyu-pals",
+  "version": "0.1.0",
+  "private": true,
+  "description": "摸鱼搭子 MoyuPals - 陪你上班摸鱼的透明桌面宠物（黑猫墨丸、暹罗奶团子……）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "icons": "tauri icon scripts/icon.svg",
+    "release": "node scripts/release.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.7",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  },
+  "author": "Mach",
+  "license": "MIT"
+}

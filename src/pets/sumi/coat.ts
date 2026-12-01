@@ -1,0 +1,261 @@
+/**
+ * 毛色配置：同一副猫骨架，换一套 Coat 就是另一个品种。
+ * 颜色用 0xRRGGBB 的地方，会在正面（坐姿）与侧身（走路）两套明暗之间插值。
+ */
+
+/** 三段渐变：高光 → 中间 → 暗部 */
+export type Ramp = readonly [number, number, number];
+
+/** 体型与五官比例。默认值就是墨丸。 */
+export interface Build {
+  /** 头相对身体的缩放（以头心为中心，下巴位置保持不变） */
+  headScale: number;
+  /** 正面坐姿的躯干高度、宽度倍率 */
+  bodyH: number;
+  bodyW: number;
+  /** 眼睛大小倍率、左右分开的角度、上下偏移（正值往下） */
+  eyeSize: number;
+  eyeSpread: number;
+  eyeY: number;
+  /** 瞳孔常态放大量，圆瞳更显幼 */
+  pupilBias: number;
+  /** 水光眼：上缘压暗、下缘反光、多颗高光 */
+  glossyEyes: boolean;
+  /** 颊毛蓬度倍率 */
+  cheekFluff: number;
+  /** 胸前一撮浅色奶毛 */
+  chestTuft: boolean;
+  /** 耳朵里的白色绒毛 */
+  earTufts: boolean;
+  /** 头顶的一小撮呆毛 */
+  cowlick: boolean;
+  /** 常驻淡淡腮红 0~1 */
+  blushBase: number;
+  /** 常态眼皮的开合量在这以下的部分忽略（让眼睛保持正圆） */
+  lidRest: number;
+  /**
+   * 正面坐姿的腿：
+   *  pads  —— 旧画法，底下并排四个爪子
+   *  legs  —— 前腿立柱：两条前腿立在中间，后脚缩小退到后面
+   *  mochi —— 团子坐：不画后脚，只在胸口下露出两颗小前爪，大腿靠身体两侧的鼓包暗示
+   *  lines —— 线条腿（参考 KuroCat 2D）：前腿只用 4 条渐隐的线暗示，后脚藏在身体后面从两侧鼓出
+   *  hug   —— 环抱（参考 KuroCat 3D）：手臂从侧腹绕到并拢的前爪，后脚更大更扁、贴地向外
+   */
+  seat: 'pads' | 'legs' | 'mochi' | 'lines' | 'hug';
+  /** 爪子大小倍率 */
+  pawScale: number;
+  /** 鼻子和嘴的整体缩放 */
+  muzzleScale: number;
+}
+
+export const DEFAULT_BUILD: Build = {
+  headScale: 1, bodyH: 1, bodyW: 1, eyeSize: 1, eyeSpread: 0.44, eyeY: 0, pupilBias: 0, glossyEyes: false,
+  cheekFluff: 1, chestTuft: false, earTufts: false, cowlick: false, blushBase: 0, lidRest: 0, seat: 'pads', pawScale: 1, muzzleScale: 1,
+};
+
+export interface Coat {
+  build?: Partial<Build>;
+  /** 胸前奶毛颜色 */
+  bib?: string;
+  /** 腿与身体之间折痕的阴影色（浅色猫用暖棕，深色猫默认黑） */
+  crease?: string;
+  /** 线条腿的线色（深色猫用浅灰，浅色猫用暖棕） */
+  legLine?: string;
+  /** 头、正面躯干、坐姿脚掌的径向渐变；front 为正面，side 为侧身 */
+  body: { front: Ramp; side: Ramp };
+  /** 侧身躯干：背 → 腹的线性渐变 */
+  torso: readonly [string, string, string];
+  /** 侧身腹底的一束反光 */
+  underside: readonly [string, string, string];
+  /** 正面躯干左上的柔光 */
+  sheen: string;
+  /** 侧身腿：根 → 中 → 脚。近侧前腿、近侧后腿、远侧 */
+  legs: { foreNear: readonly [string, string, string]; hindNear: readonly [string, string, string]; far: readonly [string, string, string] };
+  /** 侧身脚趾缝 */
+  toeLine: { near: string; far: string };
+  /** 坐姿前爪上的趾缝 */
+  pawLine: string;
+  /** 尾巴：坐姿纯色（seatedRoot 存在时从尾尖渐变到尾根）；侧身为 尖 → 中 → 根 */
+  tail: { seated: number; seatedRoot?: number; side: Ramp };
+  /** 坐姿脚掌颜色（不设则与身体相同） */
+  feet?: { front: Ramp; side: Ramp };
+  /** 重点色（暹罗）：面罩、耳朵、尾巴的深色 */
+  points?: {
+    /** 面罩以口鼻为中心，向外渐隐 */
+    mask: readonly [string, string, string];
+    maskRadius: number;
+    /** 耳廓颜色 */
+    ear: string;
+    /** 设了就只染耳尖：从耳尖到这个比例处渐隐（0~1） */
+    earFade?: number;
+    /** 正面坐姿时，躯干下缘透出的前腿深色；'none' 不画 */
+    stockings: string;
+  };
+  earRim: string;
+  innerEar: readonly [string, string];
+  /** 上眼睑，应与眼周毛色一致 */
+  lid: string;
+  lidEdge: string;
+  /** 笑眼的弧线 */
+  eyeLine: string;
+  iris: readonly [string, string, string];
+  pupil: string;
+  nose: string;
+  mouthLine: string;
+  mouthIn: string;
+  tongue: string;
+  whisker: string;
+  bean: string;
+  /** 浅色猫在白色标题栏上需要一圈淡淡的轮廓阴影 */
+  edgeShade: number;
+  accessory: {
+    kind: 'bell' | 'bow';
+    band: string;
+    bandShade: string;
+    /** 铃铛：高光、主色、暗部、线；领结：高光、主色、暗部、结 */
+    trim: readonly [string, string, string, string];
+  };
+}
+
+export const SUMI_COAT: Coat = {
+  // 线条腿（参考 KuroCat）：前腿用渐隐的线暗示，后脚藏在身体后面（其他画法见 Build.seat）
+  build: { seat: 'lines' },
+  body: { front: [0x4a4858, 0x1d1c26, 0x0d0d13], side: [0x423a4a, 0x302936, 0x26212e] },
+  torso: ['#3b3342', '#302937', '#282230'],
+  underside: ['rgba(95,82,104,0.08)', 'rgba(110,95,119,0.52)', 'rgba(104,88,114,0.18)'],
+  sheen: 'rgba(255,255,255,0.045)',
+  legs: {
+    foreNear: ['#38303e', '#322a39', '#352d3c'],
+    hindNear: ['#3c3342', '#322a39', '#352d3c'],
+    far: ['#28222f', '#231e29', '#251f2d'],
+  },
+  toeLine: { near: 'rgba(22,17,27,0.60)', far: 'rgba(20,16,24,0.32)' },
+  pawLine: 'rgba(255,255,255,0.13)',
+  tail: { seated: 0x1d1c26, side: [0x352e3d, 0x28222f, 0x332c3b] },
+  earRim: 'rgba(141,124,148,0.23)',
+  innerEar: ['#ec8fa8', 'rgba(218,127,154,0.42)'],
+  lid: '#1d1c26',
+  lidEdge: '#34323f',
+  eyeLine: '#f2c14e',
+  iris: ['#fff6b8', '#ffcc3d', '#e0861b'],
+  pupil: '#0a0a0d',
+  nose: '#ff9db4',
+  mouthLine: 'rgba(215,205,235,0.8)',
+  mouthIn: '#3d0d18',
+  tongue: '#ff7d98',
+  whisker: 'rgba(235,235,245,0.6)',
+  bean: '#f7a3b8',
+  edgeShade: 0,
+  accessory: { kind: 'bell', band: '#d8394c', bandShade: 'rgba(143,31,45,1)', trim: ['#fff1b0', '#f6c94e', '#b8862a', '#6e4a10'] },
+};
+
+/** 海豹重点色：奶油身体 + 深棕面罩、耳、爪、尾 + 蓝眼 */
+export const SIAMESE_SEAL: Coat = {
+  body: { front: [0xfffaf1, 0xf3e6d2, 0xd9c09f], side: [0xfaf0e1, 0xeddcc3, 0xd8bf9e] },
+  torso: ['#dcc3a2', '#ead9c0', '#f6ecdc'],
+  underside: ['rgba(255,252,246,0.05)', 'rgba(255,252,246,0.55)', 'rgba(255,252,246,0.2)'],
+  sheen: 'rgba(255,255,255,0.35)',
+  legs: {
+    foreNear: ['#e3cdb0', '#8a6650', '#4a3228'],
+    hindNear: ['#dcc3a2', '#8a6650', '#4a3228'],
+    far: ['#b89c80', '#5e4234', '#3a271f'],
+  },
+  toeLine: { near: 'rgba(20,10,6,0.55)', far: 'rgba(20,10,6,0.35)' },
+  pawLine: 'rgba(255,235,215,0.22)',
+  tail: { seated: 0x4a3228, side: [0x3f2a21, 0x5a3f31, 0x9c7c62] },
+  feet: { front: [0x7a5a48, 0x4a3228, 0x2e1e18], side: [0x6e5040, 0x4a3228, 0x33221b] },
+  points: {
+    mask: ['rgba(62,40,30,0.97)', 'rgba(92,64,48,0.72)', 'rgba(140,105,80,0)'],
+    maskRadius: 40,
+    ear: '#4a3228',
+    stockings: 'rgba(84,58,44,0.85)',
+  },
+  earRim: 'rgba(160,120,95,0.30)',
+  innerEar: ['#b88078', 'rgba(150,100,92,0.45)'],
+  lid: '#5b3f31',
+  lidEdge: '#3a271f',
+  eyeLine: '#9fd8ff',
+  iris: ['#eaf8ff', '#6fc0f4', '#2463b8'],
+  pupil: '#0b1020',
+  nose: '#c9848c',
+  mouthLine: 'rgba(250,236,222,0.75)',
+  mouthIn: '#3d0d18',
+  tongue: '#ff7d98',
+  whisker: 'rgba(255,255,255,0.75)',
+  bean: '#e8a3ad',
+  edgeShade: 0.22,
+  accessory: { kind: 'bow', band: '#2f5fa8', bandShade: 'rgba(24,52,98,1)', trim: ['#7fb2f0', '#3a72c4', '#1f4a8a', '#1a3c70'] },
+};
+
+/** 蓝重点色：更柔和的灰蓝重点 + 冰白身体 */
+export const SIAMESE_BLUE: Coat = {
+  ...SIAMESE_SEAL,
+  body: { front: [0xffffff, 0xf1eee9, 0xcfc8c0], side: [0xfbf9f5, 0xebe6df, 0xcdc5bc] },
+  torso: ['#cfc7bf', '#e5e0d9', '#f5f2ee'],
+  legs: {
+    foreNear: ['#ddd6ce', '#8a8a98', '#596071'],
+    hindNear: ['#d3cbc2', '#8a8a98', '#596071'],
+    far: ['#aaa3a0', '#6c6e7c', '#474c5a'],
+  },
+  tail: { seated: 0x5d6475, side: [0x525868, 0x6c7282, 0xa4a2a8] },
+  feet: { front: [0x8a909e, 0x5d6475, 0x40454f], side: [0x7d8392, 0x5d6475, 0x434856] },
+  points: {
+    mask: ['rgba(78,86,104,0.95)', 'rgba(108,116,134,0.68)', 'rgba(150,152,165,0)'],
+    maskRadius: 40,
+    ear: '#5d6475',
+    stockings: 'rgba(100,106,122,0.8)',
+  },
+  earRim: 'rgba(170,175,190,0.30)',
+  innerEar: ['#c49098', 'rgba(170,120,128,0.45)'],
+  lid: '#6a7182',
+  lidEdge: '#454b59',
+  nose: '#c99aa2',
+  accessory: { kind: 'bow', band: '#d9677e', bandShade: 'rgba(150,50,72,1)', trim: ['#ffc2cf', '#e8798f', '#b04a63', '#8c3a50'] },
+};
+
+/**
+ * 幼猫暹罗（奶团子）：大头短身、低位大圆眼、小而淡的奶茶面罩、
+ * 耳尖和爪尖染色、胸前奶毛、头顶呆毛、常驻淡腮红。
+ */
+export const SIAMESE_KITTEN: Coat = {
+  ...SIAMESE_SEAL,
+  build: {
+    headScale: 1.16, bodyH: 0.86, bodyW: 1.12, eyeSize: 1.2, eyeSpread: 0.47, eyeY: 4, pupilBias: 0.32, glossyEyes: true,
+    cheekFluff: 1.7, chestTuft: true, earTufts: true, cowlick: true, blushBase: 0.42, lidRest: 0.22, seat: 'lines', pawScale: 1.12, muzzleScale: 0.82,
+  },
+  bib: 'rgba(255,253,248,0.97)',
+  crease: 'rgba(110,72,48,0.34)',
+  legLine: 'rgba(128,92,70,0.5)',
+  body: { front: [0xfffcf5, 0xf6ead8, 0xe0c9a8], side: [0xfdf6ea, 0xf1e3cd, 0xdcc5a5] },
+  torso: ['#e6d0b2', '#f0e2cc', '#faf3e6'],
+  sheen: 'rgba(255,255,255,0.45)',
+  legs: {
+    foreNear: ['#f0e2cc', '#c9a586', '#8a6450'],
+    hindNear: ['#e6d0b2', '#c9a586', '#8a6450'],
+    far: ['#cdb497', '#a88468', '#6e4e3e'],
+  },
+  toeLine: { near: 'rgba(80,50,36,0.45)', far: 'rgba(80,50,36,0.3)' },
+  pawLine: 'rgba(255,240,225,0.45)',
+  tail: { seated: 0x7a5646, seatedRoot: 0xe9d6bb, side: [0x6e4c3d, 0xa07c64, 0xe2cdb0] },
+  feet: { front: [0xf1e2cc, 0xd2b294, 0xa88468], side: [0xe8d5bb, 0xc4a284, 0x9a785f] },
+  points: {
+    mask: ['rgba(150,108,84,0.5)', 'rgba(175,132,104,0.2)', 'rgba(190,150,120,0)'],
+    maskRadius: 24,
+    ear: '#7a5646',
+    earFade: 0.8,
+    stockings: 'none',
+  },
+  earRim: 'rgba(255,255,255,0.18)',
+  innerEar: ['#f2a6b4', 'rgba(240,160,175,0.5)'],
+  lid: '#ead8bf',
+  lidEdge: 'rgba(120,88,70,0.55)',
+  eyeLine: '#5a3e30',
+  iris: ['#f2fcff', '#62c3f5', '#1f5fc2'],
+  pupil: '#0d1430',
+  nose: '#e98e9e',
+  mouthLine: 'rgba(110,70,58,0.75)',
+  whisker: 'rgba(255,255,255,0.85)',
+  bean: '#f59fb2',
+  edgeShade: 0.11,
+  accessory: { kind: 'bow', band: '#3a72c4', bandShade: 'rgba(24,52,98,1)', trim: ['#8fc0f6', '#4a86d6', '#2856a0', '#1f4a8a'] },
+};

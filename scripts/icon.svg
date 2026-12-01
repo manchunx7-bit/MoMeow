@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 摸鱼搭子 MoyuPals：一只小爪子轻轻按住一条小鱼干 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#3c7259"/>
+      <stop offset="1" stop-color="#1c3a2e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="30%" cy="18%" r="70%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fish" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd877"/>
+      <stop offset="1" stop-color="#ec9b37"/>
+    </linearGradient>
+    <linearGradient id="paw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffaf0"/>
+      <stop offset="1" stop-color="#f3e4c8"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0b1d16" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#glow)"/>
+
+  <!-- 小鱼 -->
+  <g transform="translate(-6 34) rotate(-10 256 318)" filter="url(#soft)">
+    <path d="M92 318 C136 236 236 214 322 268 L414 214 Q398 318 414 422 L322 368 C236 422 136 400 92 318 Z" fill="url(#fish)"/>
+    <path d="M200 268 Q222 318 200 368" fill="none" stroke="#e08d33" stroke-width="9" stroke-linecap="round" opacity="0.8"/>
+    <circle cx="150" cy="305" r="17" fill="#2a2320"/>
+    <circle cx="155" cy="299" r="6" fill="#fff"/>
+  </g>
+
+  <g transform="translate(252 214) scale(0.84) translate(-339 -250)">
+  <!-- 按在鱼背上的小爪子 -->
+  <g filter="url(#soft)">
+    <path d="M300 236 C318 200 360 200 378 236 C392 262 410 270 404 296 C398 322 368 318 339 312 C310 318 280 322 274 296 C268 270 286 262 300 236 Z" fill="url(#paw)"/>
+    <ellipse cx="270" cy="198" rx="24" ry="29" transform="rotate(-22 270 198)" fill="url(#paw)"/>
+    <ellipse cx="318" cy="160" rx="25" ry="31" transform="rotate(-6 318 160)" fill="url(#paw)"/>
+    <ellipse cx="372" cy="162" rx="25" ry="31" transform="rotate(8 372 162)" fill="url(#paw)"/>
+    <ellipse cx="416" cy="204" rx="23" ry="28" transform="rotate(24 416 204)" fill="url(#paw)"/>
+  </g>
+  <!-- 粉色肉垫 -->
+  <path d="M316 250 C326 232 352 232 362 250 C370 264 380 270 376 284 C372 298 354 296 339 292 C324 296 306 298 302 284 C298 270 308 264 316 250 Z" fill="#f3aaa5"/>
+  <ellipse cx="272" cy="200" rx="11" ry="14" transform="rotate(-22 272 200)" fill="#f3aaa5"/>
+  <ellipse cx="319" cy="163" rx="12" ry="15" transform="rotate(-6 319 163)" fill="#f3aaa5"/>
+  <ellipse cx="371" cy="165" rx="12" ry="15" transform="rotate(8 371 165)" fill="#f3aaa5"/>
+  <ellipse cx="413" cy="206" rx="11" ry="13" transform="rotate(24 413 206)" fill="#f3aaa5"/>
+  </g>
+</svg>

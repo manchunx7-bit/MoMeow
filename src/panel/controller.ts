@@ -1,0 +1,113 @@
+import type { Brain } from '../core/brain';
+import type { World } from '../core/world';
+import type { Platform } from '../platform/types';
+import { getPet, PETS } from '../pets/registry';
+import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
+import { idleChoices, type PanelReply, type PetAction, type RequestPanel } from './model';
+
+type Result = Omit<PanelReply, 'state'>;
+
+/** Runs in the pet window. The panel never writes its own copy of the save. */
+export function createPanelController(
+  petId: string,
+  brain: Brain,
+  world: World,
+  platform: Platform,
+  applySettings: () => void,
+  persist: () => void,
+  /** 换角色：存档并重新加载桌宠窗口 */
+  switchPet: (id: string) => void,
+): RequestPanel {
+  const name = getPet(petId).name;
+  async function interact(action: PetAction, visible: boolean): Promise<Result> {
+    if (action === 'show' || action === 'hide') {
+      if (action === 'hide' && brain.overlayMode !== 'off')
+        return { notice: `等这轮游戏结束，再收起${name}吧。` };
+      await platform.setPetVisible(action === 'show');
+      return { notice: action === 'show' ? `${name}回到桌面了。` : `已收起${name}，随时可以叫它回来。` };
+    }
+    if (!visible) await platform.setPetVisible(true);
+    switch (action) {
+      case 'stroke':
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，想和它玩可以先叫醒它。' };
+        return { notice: brain.strokeHead() ? '呼噜呼噜……左边也摸一下。' : `等${name}忙完这一小会儿吧。` };
+      case 'treat':
+        if (brain.overlayMode !== 'off')
+          return { notice: brain.laserOn ? '先结束追光，再给它小鱼干吧。' : `还有一条小鱼干等着${name}呢。` };
+        brain.feed();
+        return { desktop: 'treat' };
+      case 'laser':
+        brain.setLaser(!brain.laserOn);
+        return brain.laserOn ? { desktop: 'laser' } : { notice: '激光笔收好啦。' };
+      case 'sleep':
+        if (brain.overlayMode !== 'off') return { notice: '等这轮游戏结束，再哄它睡吧。' };
+        brain.forceSleep();
+        return { notice: brain.state.activity === 'sleep' ? `嘘，${name}睡着了。` : `等${name}站稳，再哄它睡吧。` };
+      case 'wake':
+        brain.wake();
+        return {};
+      case 'perch':
+        if (world.onLedge) return { notice: `${name}已经在窗沿上了。` };
+        return brain.perchNow()
+          ? { desktop: 'perch' }
+          : { notice: '试试打开一扇普通窗口，并在上沿留点空间。' };
+      case 'return':
+        await world.resetPosition();
+        brain.dropFromSky();
+        return { notice: `${name}回到任务栏了。` };
+    }
+  }
+  return async (command) => {
+    let visible = await platform.isPetVisible();
+    let result: Result = {};
+    if (command.type === 'act') {
+      result = await interact(command.action, visible);
+      visible = await platform.isPetVisible();
+      persist();
+    } else if (command.type === 'pet') {
+      if (!PETS[command.id]) throw new Error('没有这个角色');
+      if (command.id !== petId) {
+        if (brain.overlayMode !== 'off') {
+          result = { notice: '等这轮游戏结束，再换角色吧。' };
+        } else {
+          switchPet(command.id);
+          result = { notice: `${getPet(command.id).name}马上就来～` };
+        }
+      }
+    } else if (command.type === 'set') {
+      const { key, value } = command;
+      if (key === 'volume' && typeof value === 'number' && Number.isFinite(value)) {
+        brain.settings.volume = Math.max(0, Math.min(1, value));
+      } else if (key === 'size' && typeof value === 'number' && Number.isFinite(value)) {
+        brain.settings.size = Math.round(Math.max(SIZE_MIN, Math.min(SIZE_MAX, value)) * 100) / 100;
+      } else if (key === 'idleBeforeRoam' && idleChoices.some(([seconds]) => seconds === value)) {
+        brain.settings.idleBeforeRoam = value;
+      } else if (
+        typeof value === 'boolean' &&
+        ['quiet', 'roam', 'perch', 'muteChat', 'sound', 'babble'].includes(key)
+      ) {
+        brain.settings[key] = value;
+        // 用户只需要一个开关，细分行为由系统联动：散步包含跳窗沿，声音包含气泡轻声应答。
+        if (key === 'roam') brain.settings.perch = value;
+        if (key === 'sound') brain.settings.babble = value;
+      } else {
+        throw new Error('设置值不受支持');
+      }
+      applySettings();
+      persist();
+    }
+    const { activity, expression } = brain.state;
+    return {
+      ...result,
+      state: {
+        activity,
+        expression,
+        petId,
+        visible,
+        mode: brain.overlayMode,
+        needs: { ...brain.needs },
+        settings: { ...brain.settings },
+      },
+    };
+  };
+}

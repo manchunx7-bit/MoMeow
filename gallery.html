@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>摸鱼搭子 · 表情动作画廊</title>
+    <style>
+      body { margin: 0; padding: 16px; background: #2a2838; color: #eee; font-family: 'Microsoft YaHei UI', sans-serif; }
+      body.light { background: #e9e4da; color: #222; }
+      h1 { font-size: 18px; margin: 0 0 12px; }
+      #grid { display: grid;  gap: 10px; }
+      .cell { background: rgba(255,255,255,0.06); border-radius: 10px; text-align: center; font-size: 12px; padding-bottom: 6px; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <h1>表情 / 动作画廊（开发用）· <a href="?light" style="color:inherit">浅色背景</a></h1>
+    <div id="grid"></div>
+    <script type="module" src="/src/gallery.ts"></script>
+  </body>
+</html>

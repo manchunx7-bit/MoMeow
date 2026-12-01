@@ -1,0 +1,102 @@
+import type { Brain } from '../core/brain';
+import type { World } from '../core/world';
+import { GAIT_OFFSET, legPose, STRIDE, SUMI_SCALE, type ProfileLeg } from '../pets/sumi/gait';
+import type { PetRenderer, Vec2 } from '../pets/types';
+import { poseContinuity } from './pose-continuity';
+
+type Check = (label: string, pass: boolean, detail?: string) => void;
+interface Inspection extends PetRenderer {
+  bodySide: number;
+  profile: number;
+  squash: { value: number };
+  g: { legs: ProfileLeg[] };
+}
+
+// Zero means that the two segments form one straight line, regardless of scale or facing.
+function bendDegrees({ root, knee, joint }: ProfileLeg) {
+  const ax = knee.x - root.x, ay = knee.y - root.y;
+  const bx = joint.x - knee.x, by = joint.y - knee.y;
+  return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) * 180 / Math.PI;
+}
+
+/** Sample one full stride, including the wrap from the last landing to the first. */
+function checkStrideRhythm(check: Check) {
+  const samples = 400, landings: number[] = [];
+  let peakPawSpeed = 0;
+  for (const offset of Object.values(GAIT_OFFSET)) {
+    let prev = legPose(0, offset);
+    for (let frame = 1; frame <= samples; frame++) {
+      const phase = frame / samples;
+      const pose = legPose(phase, offset);
+      if (prev.swing >= 0 && pose.stance >= 0) landings.push(phase);
+      // Body travel plus paw motion, in multiples of cruising speed.
+      peakPawSpeed = Math.max(peakPawSpeed, 1 + (pose.dx - prev.dx) * samples / STRIDE);
+      prev = pose;
+    }
+  }
+  landings.sort((a, b) => a - b);
+  const gaps = landings.map((beat, i) => (landings[i + 1] ?? landings[0] + 1) - beat);
+  check('慢走四次落脚间隔均匀，摆爪平顺通过身体下方', gaps.length === 4 && gaps.every(gap => gap > 0.19 && gap < 0.31) && peakPawSpeed < 4.5);
+}
+
+/** Watch the real controller, window position and final rendered legs on the same tick. */
+export function checkWalking(brain: Brain, world: World, renderer: unknown, tick: (dt: number) => void, check: Check) {
+  checkStrideRhythm(check);
+  const r = renderer as Inspection;
+  const controller = brain as unknown as { go(a: 'walk' | 'idle'): void; duration: number; presetWalk: number; nextWalkPause: number; walkPause: number };
+  Object.assign(brain.settings, { quiet: false, roam: true, perch: false, sound: false });
+  const distance = (a: Vec2, b: Vec2) => Math.hypot(b.x - a.x, b.y - a.y);
+  for (const dir of [-1, 1]) {
+    const [lo, hi] = world.localWalkSpan;
+    const start = (lo + hi) / 2;
+    world.setPetX(start);
+    controller.go('idle'); controller.duration = 100;
+    for (let i = 0; i < 120; i++) tick(1 / 60);
+    controller.presetWalk = start + dir * Math.min(280, (hi - lo) * 0.42);
+    controller.go('walk'); controller.nextWalkPause = 100;
+    const marks = new Map<number, Vec2>();
+    const lifted = new Set<number>();
+    let peakElbow = 0, peakStifle = 0;
+    const picture = poseContinuity(r);
+    let slip = 0, checkedFrames = 0, minSupport = 4;
+    let paused = false, resumed = false, landings = 0;
+    // Use two frame cadences so sampling a phase boundary is not required for a planted foot.
+    const dt = dir < 0 ? 1 / 30 : 1 / 120;
+    for (let i = 0; i < 11 / dt; i++) {
+      if (i === Math.round(2 / dt)) controller.walkPause = 1.5;
+      if (brain.state.activity === 'idle') controller.duration = 100;
+      tick(dt);
+      if (!r.g.legs.length) continue;
+      checkedFrames++;
+      const side = r.bodySide, sq = r.squash.value;
+      let planted = 0;
+      for (const leg of r.g.legs) {
+        const id = Number(leg.fore) + 2 * Number(leg.near === (side > 0));
+        if (leg.planted) {
+          planted++;
+          const here = { x: world.petScreenX + side * leg.foot.x * SUMI_SCALE / Math.sqrt(sq), y: world.petScreenY + leg.foot.y * SUMI_SCALE * sq };
+          const mark = marks.get(id);
+          if (mark) slip = Math.max(slip, distance(mark, here));
+          else { marks.set(id, here); landings++; }
+        } else marks.delete(id);
+        if (r.profile > 0.95) {
+          const bend = bendDegrees(leg);
+          if (leg.fore) peakElbow = Math.max(peakElbow, bend);
+          else peakStifle = Math.max(peakStifle, bend);
+          if (!leg.planted && leg.foot.y < -5) lifted.add(id);
+        }
+      }
+      minSupport = Math.min(minSupport, planted);
+      if (brain.state.activity === 'walk' && i * dt > 2.6 && i * dt < 3.5 && Math.abs(brain.state.moveSpeed) < 3 && planted === 4) paused = true;
+      if (paused && Math.abs(brain.state.moveSpeed) > 24) resumed = true;
+      if (r.profile < 0.99) picture.sample();
+    }
+    const label = dir > 0 ? '向右' : '向左';
+    check(`${label}起停和坐回时，承重脚留在落点`, checkedFrames > 80 && landings >= 8 && minSupport >= 2 && slip < 0.05, `最大偏移 ${slip.toFixed(3)} px`);
+    // Bounds from the preferred side-view cycle, sampled at pickup, passing and push-off.
+    check(`${label}四爪轮流抬起，前肘舒展、后膝有弧度`, lifted.size === 4 && peakElbow > 20 && peakElbow < 38 && peakStifle > 55 && peakStifle < 92,
+      `前肘最大转角 ${peakElbow.toFixed(1)}°，后膝 ${peakStifle.toFixed(1)}°`);
+    check(`${label}途中停稳，重新迈步后坐定`, paused && resumed && brain.state.activity === 'idle' && r.profile === 0 && r.g.legs.length === 0);
+    check(`${label}起身和坐下时爪子连着身体`, picture.result.frames > 10 && picture.result.peakDetached < 12, `最大游离面积 ${picture.result.peakDetached} 个采样像素`);
+  }
+}

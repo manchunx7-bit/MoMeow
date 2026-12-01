@@ -1,0 +1,106 @@
+import { invoke } from '@tauri-apps/api/core';
+import { emitTo, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window';
+import type { DesktopWindows, GlobalInput, Hotkey, MenuAction, OverlayState, Platform, Rect, WinInfo } from './types';
+
+/** Tauri 桌面版：透明置顶窗口 + Rust 端全局鼠标/键盘轮询 */
+export async function createTauriPlatform(): Promise<Platform> {
+  const win = getCurrentWindow();
+  const stage = document.getElementById('stage')!;
+  let scale = await win.scaleFactor();
+  await win.onScaleChanged(({ payload }) => {
+    scale = payload.scaleFactor;
+  });
+
+  let lastX = NaN;
+  let lastY = NaN;
+  let lastOffsetX = NaN, lastOffsetY = NaN;
+  let ignoring: boolean | null = null;
+
+  return {
+    kind: 'tauri',
+
+    async getWindowPos() {
+      const p = await win.outerPosition();
+      return { x: p.x / scale, y: p.y / scale };
+    },
+
+    setWindowPos(x, y) {
+      const px = Math.round(x * scale);
+      const py = Math.round(y * scale);
+      // The native window advances in physical pixels. Draw the remaining fraction inside it so
+      // the cat and its footprint advance together on slow steps and high-refresh displays.
+      const offsetX = x - px / scale, offsetY = y - py / scale;
+      if (offsetX !== lastOffsetX || offsetY !== lastOffsetY) {
+        stage.style.transform = `translate(${offsetX}px, ${offsetY}px)`;
+        lastOffsetX = offsetX;
+        lastOffsetY = offsetY;
+      }
+      if (px === lastX && py === lastY) return;
+      lastX = px;
+      lastY = py;
+      void win.setPosition(new PhysicalPosition(px, py));
+    },
+
+    async getWorkArea(x, y) {
+      const r = await invoke<Rect>('work_area_at', { x: Math.round(x * scale), y: Math.round(y * scale) });
+      return { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale };
+    },
+
+    setClickThrough(ignore) {
+      if (ignore === ignoring) return;
+      ignoring = ignore;
+      void win.setIgnoreCursorEvents(ignore);
+    },
+
+    async getMonitors() {
+      const list = await invoke<Rect[]>('monitors');
+      return list.map((r) => ({ x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale }));
+    },
+
+    onDesktopWindows(cb: (w: DesktopWindows) => void) {
+      const conv = (w: WinInfo | null): WinInfo | null =>
+        w && { ...w, x: w.x / scale, y: w.y / scale, w: w.w / scale, h: w.h / scale };
+      void listen<DesktopWindows>('desktop-windows', ({ payload }) =>
+        cb({ fg: conv(payload.fg), perch: conv(payload.perch), perchTarget: payload.perchTarget }),
+      ).then(() => invoke('refresh_desktop'));
+    },
+
+    setPerchTarget(hwnd) {
+      void invoke('set_perch_target', { hwnd });
+    },
+
+    onGlobalInput(cb: (input: GlobalInput) => void) {
+      void listen<Omit<GlobalInput, 'cursorKnown'>>('global-input', ({ payload }) => {
+        const c = payload.caret;
+        cb({ ...payload, cursorKnown: true, x: payload.x / scale, y: payload.y / scale,
+          caret: c ? { hwnd: c.hwnd, x: c.x / scale, y: c.y / scale } : null });
+      });
+    },
+
+    onMenuAction(cb: (a: MenuAction) => void) {
+      void listen<string>('menu-action', ({ payload }) => cb(payload as MenuAction));
+    },
+
+    isPetVisible: () => win.isVisible(),
+    setPetVisible: (visible) => visible ? win.show() : win.hide(),
+
+    setOverlay(mode) {
+      void invoke('overlay_set', { mode });
+    },
+
+    sendOverlay(state: OverlayState) {
+      // 特效层可能和主窗口不在同一缩放比例的屏幕上：统一用物理像素传
+      const fish = state.fish && { ...state.fish, x: state.fish.x * scale, y: state.fish.y * scale };
+      void emitTo('overlay', 'overlay-state', { laser: state.laser, fish });
+    },
+
+    onHotkey(cb: (k: Hotkey) => void) {
+      void listen<string>('hotkey', ({ payload }) => cb(payload as Hotkey));
+    },
+
+    quit() {
+      void invoke('quit_app');
+    },
+  };
+}

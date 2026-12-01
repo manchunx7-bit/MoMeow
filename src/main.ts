@@ -1,0 +1,282 @@
+import { AudioEngine } from './core/audio/engine';
+import { Brain, type FrameInput } from './core/brain';
+import { Bubble } from './core/bubble';
+import { Fx } from './core/fx';
+import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
+import { load, save } from './core/store';
+import { World } from './core/world';
+import { createPanelController } from './panel/controller';
+import { attachPanel } from './panel/host';
+import { getPet } from './pets/registry';
+import type { HitZone, Vec2 } from './pets/types';
+import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode } from './platform';
+import { autoSize, withZoom } from './platform/zoom';
+
+async function main() {
+  const native = await createPlatform();
+  const saved = load();
+  const pet = getPet(saved.petId);
+
+  // —— 桌宠大小：首次运行由系统按屏幕挑一个不打扰的尺寸，之后用菜单里的滑块调整 ——
+  // 自检页面直接对比虚拟坐标与模拟桌面坐标，固定按原尺寸运行，也不改写存档里的大小。
+  const selftest = location.pathname.endsWith('/selftest.html');
+  let size = selftest ? 1 : saved.settings?.size;
+  if (!size) {
+    const [monitors, at] = await Promise.all([native.getMonitors(), native.getWindowPos()]);
+    const here = monitors.find((m) => at.x >= m.x && at.x < m.x + m.w && at.y >= m.y && at.y < m.y + m.h);
+    size = autoSize((here ?? monitors[0])?.h ?? 1040);
+  }
+  const zoom = withZoom(native, size);
+  const platform = zoom.platform;
+
+  // —— 画布（高 DPI） ——
+  const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement;
+  const ctx = canvas.getContext('2d')!;
+  const resize = () => {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(STAGE_W * dpr);
+    canvas.height = Math.round(STAGE_H * dpr);
+    canvas.style.width = `${STAGE_W}px`;
+    canvas.style.height = `${STAGE_H}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  // —— 组装 ——
+  const world = new World(platform);
+  await world.init(saved.x ?? null);
+  const renderer = pet.createRenderer();
+  const fx = new Fx();
+  const bubble = new Bubble();
+  const audio = new AudioEngine();
+  const voice = pet.createVoice(audio);
+  const brain = new Brain(pet, renderer, world, fx, bubble, voice, {
+    roam: saved.settings?.roam ?? true,
+    muteChat: saved.settings?.muteChat ?? false,
+    sound: saved.settings?.sound ?? true,
+    volume: saved.settings?.volume ?? 0.6,
+    babble: saved.settings?.babble ?? true,
+    perch: saved.settings?.perch ?? true,
+    quiet: saved.settings?.quiet ?? true,
+    idleBeforeRoam: saved.settings?.idleBeforeRoam ?? 30,
+    size: selftest ? saved.settings?.size : size,
+  });
+  if (saved.needs) {
+    brain.needs = { ...saved.needs };
+    // 离开期间它自己睡了一觉
+    const awayMin = (Date.now() - (saved.savedAt ?? Date.now())) / 60000;
+    brain.needs.energy = Math.min(100, brain.needs.energy + awayMin * 2);
+  }
+  bubble.muted = brain.settings.muteChat;
+
+  // —— 声音 ——
+  bubble.onReply = () => {
+    if (brain.settings.sound && brain.settings.babble && !voice.vocalizing && !brain.state.purring) {
+      void voice.play('babble');
+    }
+  };
+  /** 深夜（23:00~7:00）自动把音量减半，不吵到别人 */
+  const applyAudio = () => {
+    const h = new Date().getHours();
+    const night = h >= 23 || h < 7;
+    audio.setEnabled(brain.settings.sound);
+    audio.setVolume(brain.settings.volume * (night ? 0.5 : 1));
+  };
+  applyAudio();
+  if (document.hidden) audio.suspend();
+  else void audio.resume();
+  setInterval(applyAudio, 60_000);
+  // 浏览器要求先有用户手势才能出声；桌面版已在 tauri.conf.json 里关掉了这个限制
+  const unlock = () => audio.resume();
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+  // 窗口被隐藏时动画会停，声音也要跟着停（否则呼噜声会一直响）
+  document.addEventListener('visibilitychange', () => (document.hidden ? audio.suspend() : audio.resume()));
+
+  // —— 全局输入（光标位置在屏幕坐标，转换到舞台坐标） ——
+  let cursorScreen = { x: -9999, y: -9999 };
+  let cursorKnown = false;
+  let pendingCaret: CaretPoint | null = null;
+  let pendingKeys = 0;
+  let lastActivityAt: number | null = null;
+  let userIdle = 0;
+  const pendingKinds = { enter: 0, back: 0, space: 0 };
+  let mouseDown = false;
+  platform.onGlobalInput((i) => {
+    if (i.cursorKnown) {
+      cursorScreen = { x: i.x, y: i.y };
+      cursorKnown = true;
+    }
+    if (i.keys) pendingCaret = i.caret;
+    if (i.active) lastActivityAt = performance.now();
+    pendingKeys += i.keys;
+    pendingKinds.enter += i.enter;
+    pendingKinds.back += i.back;
+    pendingKinds.space += i.space;
+    mouseDown = i.down;
+  });
+
+  // —— 指针交互：戳 / 拖拽 ——
+  let press: { zone: HitZone; x: number; y: number; at: number } | null = null;
+  const localOf = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return zoom.toStage({ x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const p = localOf(e);
+    const zone = renderer.hitTest(p.x, p.y);
+    if (!zone) return;
+    press = { zone, x: e.screenX, y: e.screenY, at: performance.now() };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!press || world.dragging) return;
+    if (Math.hypot(e.screenX - press.x, e.screenY - press.y) > 6) {
+      world.beginDrag(cursorScreen.x, cursorScreen.y);
+      brain.startDrag();
+    }
+  });
+  const release = () => {
+    if (world.dragging) {
+      world.endDrag();
+      brain.endDrag();
+    } else if (press && performance.now() - press.at < 400) {
+      brain.poke(press.zone);
+    }
+    press = null;
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+
+  // 换角色时先改这里，再存档并重新加载；beforeunload 里的存档也会写入新角色
+  let petId = pet.id;
+  const persist = () =>
+    save({ petId, needs: brain.needs, settings: brain.settings, x: world.x, savedAt: Date.now() });
+  const switchPet = (id: string) => {
+    petId = id;
+    persist();
+    // 先让面板收到回复，再重新加载桌宠
+    setTimeout(() => location.reload(), 300);
+  };
+  setInterval(persist, 10_000);
+  window.addEventListener('beforeunload', persist);
+  if (platform.kind === 'tauri') {
+    const { listen } = await import('@tauri-apps/api/event');
+    // 自动更新安装时进程会被直接结束，下载开始前先存档
+    void listen('update-installing', persist);
+    // 发现新版本时让桌宠提一句；同一个版本只提一次，不反复打扰
+    void listen<{ latest: string | null }>('update-status', ({ payload: { latest } }) => {
+      const KEY = 'deskpals.update.noticed';
+      if (!latest || localStorage.getItem(KEY) === latest) return;
+      localStorage.setItem(KEY, latest);
+      bubble.say(`有新版本 v${latest} 啦～右键我就能更新`, { priority: true, duration: 8 });
+    });
+  }
+
+  const control = createPanelController(pet.id, brain, world, platform, () => {
+    bubble.muted = brain.settings.muteChat;
+    applyAudio();
+    const next = brain.settings.size;
+    if (next && next !== zoom.zoom) world.rescale(zoom.setZoom(next));
+  }, persist, switchPet);
+  const panel = await attachPanel(platform.kind, control, pet.name);
+  canvas.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    void panel.open();
+  });
+  const onAction = async (action: MenuAction) => {
+    if (action === 'quit') { persist(); platform.quit(); return; }
+    const next = action === 'toggle-visible' ? (await platform.isPetVisible() ? 'hide' : 'show')
+      : action === 'toggle-laser' ? 'laser' : 'treat';
+    const result = await control({ type: 'act', action: next });
+    if (result.desktop) panel.playOnDesktop(result.desktop);
+  };
+  platform.onMenuAction(onAction);
+  platform.onHotkey((key) => {
+    if (key === 'escape') brain.setLaser(false);
+    else void onAction(key === 'feed' ? 'treat' : 'toggle-laser');
+  });
+
+  // —— 主循环 ——
+  let last = performance.now();
+  let lastLocal = { x: -9999, y: -9999 };
+  let cursorSpeed = 0;
+  let cursorIdle = 99;
+  let overlayMode: OverlayMode = 'off';
+  let lastScreen: Vec2 | null = null;
+
+  /** 推进一帧：感知 → 决策 → 动画 → 绘制 */
+  const tick = (dt: number, elapsed = dt) => {
+    // 空闲计时走真实时间，动画仍限制步长。两帧之间来回动鼠标或滚轮也会重置计时。
+    userIdle = lastActivityAt === null ? userIdle + elapsed : Math.max(0, (performance.now() - lastActivityAt) / 1000);
+    lastActivityAt = null;
+    // 拖拽：窗口跟随光标；鼠标已松开但漏掉了 pointerup 时兜底
+    if (world.dragging) {
+      if (!mouseDown && platform.kind === 'tauri') release();
+      else world.dragTo(cursorScreen.x, cursorScreen.y, dt);
+    }
+    world.update(dt);
+
+    // 第一份真实坐标是初始位置，不能把它和「尚未收到光标」之间的距离当成一次猛甩。
+    const firstCursor = cursorKnown && !lastScreen;
+    const moved = lastScreen ? Math.hypot(cursorScreen.x - lastScreen.x, cursorScreen.y - lastScreen.y) : 0;
+    if (cursorKnown) lastScreen = cursorScreen;
+    cursorIdle = firstCursor || moved > 0.5 ? 0 : cursorIdle + dt;
+    cursorSpeed += ((moved / Math.max(dt, 1e-3)) - cursorSpeed) * (1 - Math.exp(-12 * dt));
+
+    const local = world.toLocal(cursorScreen.x, cursorScreen.y);
+    lastLocal = local;
+    const hover = renderer.hitTest(local.x, local.y);
+    const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, hover };
+    pendingCaret = null;
+    pendingKeys = 0;
+    pendingKinds.enter = pendingKinds.back = pendingKinds.space = 0;
+
+    const beforeStep = world.petScreenX;
+    brain.update(dt, input);
+    const groundDx = world.petScreenX - beforeStep;
+    world.flush(); // 本帧的脚和透明窗口一起移动。
+
+    // 全屏特效层：激光红点、飞行中的小鱼干
+    const mode = brain.overlayMode;
+    if (mode !== overlayMode) {
+      overlayMode = mode;
+      platform.setOverlay(mode);
+    }
+    if (mode !== 'off') platform.sendOverlay(brain.overlayState);
+    renderer.update(dt, brain.state, groundDx);
+    fx.update(dt);
+
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+    // 以脚底为中心缩放：舞台坐标不变，画出来的猫按大小设置缩小
+    ctx.translate(PET_X, GROUND_Y);
+    ctx.scale(zoom.zoom, zoom.zoom);
+    ctx.translate(-PET_X, -GROUND_Y);
+    fx.drawProps(ctx);
+    renderer.draw(ctx);
+    fx.draw(ctx, brain.state.time);
+    bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
+
+    // 透明区域鼠标穿透：只有光标在猫身上时窗口才接收点击
+    platform.setClickThrough(!(hover || world.dragging || press));
+    canvas.style.cursor = world.dragging ? 'grabbing' : hover && !brain.state.nuzzle ? 'grab' : 'default';
+
+  };
+  const frame = (now: number) => {
+    const elapsed = Math.max(0, (now - last) / 1000);
+    tick(Math.min(0.05, elapsed), elapsed);
+    last = now;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+
+  setTimeout(() => brain.greet(), 700);
+  // 调试用：在控制台里 window.__pet 查看状态
+  Object.assign(window, { __pet: { brain, world, renderer, tick, lastLocal: () => lastLocal } });
+}
+
+void main();

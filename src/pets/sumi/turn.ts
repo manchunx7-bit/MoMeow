@@ -1,0 +1,59 @@
+import { clamp, damp, lerp } from '../../core/math';
+import type { Vec2 } from '../types';
+
+/** A turn takes time even when the brain changes direction between consecutive ticks. */
+export function turnToward(value: number, target: number, dt: number, rate: number) {
+  const step = clamp(damp(value, target, 10, dt) - value, -rate * dt, rate * dt);
+  return Math.abs(target - value - step) < 0.0005 ? target : value + step;
+}
+
+export function mixPoint(a: Vec2, b: Vec2, t: number): Vec2 {
+  return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) };
+}
+
+export function mixColor(a: number, b: number, t: number) {
+  const channel = (shift: number) => Math.round(lerp((a >> shift) & 255, (b >> shift) & 255, t));
+  return `rgb(${channel(16)},${channel(8)},${channel(0)})`;
+}
+
+// Cubic segments follow the nape, withers, haunch, belly and chest, in that order.
+export type Cubic = [number, number, number, number, number, number];
+export function torsoProfile(nape: Vec2, withers: Vec2, hip: number, shoulder: number, neck: Vec2, walk: number): Cubic[] {
+  return [
+    [nape.x - lerp(13, 1, walk), nape.y + 10, withers.x + 10, withers.y, withers.x, withers.y],
+    [withers.x - 12, withers.y, -23, -87 - hip, -39, -87 - hip],
+    [-55, -87 - hip, -66, -77, -66, -64],
+    [-66, -51, -54, -45, -43, -46],
+    [-30, -47, -25, -52, -14, -49],
+    [-1, -46, 8, -37 + 0.42 * shoulder, 23, -36 + 0.68 * shoulder],
+    [43, -34 + shoulder, 54 + neck.x * 0.5, -54 + neck.y * 0.5, 54 + neck.x, -73 + neck.y],
+    [54 + neck.x, -85 + neck.y, nape.x + 14, nape.y - 5, nape.x, nape.y],
+  ];
+}
+
+function onProfile(curves: Cubic[], u: number): Vec2 {
+  const t = u - Math.floor(u), v = 1 - t;
+  const i = (Math.floor(u) + 8) % 8;
+  const start = curves[(i + 7) % 8], end = curves[i];
+  const cubic = (axis: 0 | 1) => v ** 3 * start[4 + axis] + 3 * v * v * t * end[axis]
+    + 3 * v * t * t * end[2 + axis] + t ** 3 * end[4 + axis];
+  return { x: cubic(0), y: cubic(1) };
+}
+
+/** Pair landmarks on the seated outline with the same anatomy on the walking outline. */
+export function torsoOutline(height: number, top: number, base: number, puff: number, curves: Cubic[] | null,
+  project: (seat: Vec2, side?: Vec2) => Vec2) {
+  const points: Vec2[] = [];
+  const add = (x: number, y: number, u: number) => points.push(project({ x, y }, curves ? onProfile(curves, u) : undefined));
+  const width = (i: number) => {
+    const t = i / 14;
+    const round = t > 0.86 ? Math.sqrt(1 - ((t - 0.86) / 0.14) ** 2 * 0.3) : 1;
+    return lerp(top, base, Math.sin(t * Math.PI / 2) ** 0.75) * round + puff * (i % 2 ? 7 : 1.5);
+  };
+  for (let i = 0; i <= 14; i++) add(width(i), -height * (1 - i / 14), 7 - i / 14);
+  for (let i = 1; i < 8; i++) add(lerp(0.9 * base, -0.9 * base, i / 8), 2 + 1.5 * Math.sin(i * Math.PI / 8), 6 - i / 4);
+  for (let i = 14; i >= 0; i--) add(-width(i), -height * (1 - i / 14), 2 + i / 7);
+  // The back emerges from the seated shoulders as the hips rotate out to the side.
+  if (curves) for (let i = 1; i < 18; i++) add(lerp(-width(0), width(0), i / 18), -height, 2 - i / 6);
+  return points;
+}

@@ -1,0 +1,75 @@
+# 推送 v* tag 时：编译 Windows 安装包 → 签名 → 生成 latest.json → 上传到 Release 草稿。
+# 在 Releases 页面点「Publish release」之后，已安装的用户才会收到更新提示。
+#
+# 需要在仓库 Settings → Secrets and variables → Actions 里配置：
+#   TAURI_SIGNING_PRIVATE_KEY           私钥文件 moyu-pals.key 的内容
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  私钥密码
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: 校验版本号 · 写入更新地址 · 读取更新说明
+        id: prep
+        run: node scripts/ci-prepare.mjs
+
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 摸鱼搭子 ${{ github.ref_name }}
+          releaseBody: ${{ steps.prep.outputs.notes }}
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+
+      - name: Smoke-test the Windows installer on the clean runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*_x64-setup.exe' -File)
+          if ($packages.Count -ne 1) { throw 'Expected exactly one Windows x64 installer' }
+          $appDir = Join-Path $env:RUNNER_TEMP 'MoyuPals-smoke'
+          $process = Start-Process -FilePath $packages[0].FullName -ArgumentList "/S /D=$appDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $appDir 'MoyuPals.exe'))) {
+            throw "Silent install failed (exit $($process.ExitCode))"
+          }
+
+      - name: Publish the portable build and Scoop manifest to the draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/package-scoop.py src-tauri/target/release/MoyuPals.exe scoop-dist $env:GITHUB_REPOSITORY $env:GITHUB_REF_NAME
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets = @(Get-ChildItem -LiteralPath scoop-dist -File | ForEach-Object FullName)
+          gh release upload $env:GITHUB_REF_NAME @assets --repo $env:GITHUB_REPOSITORY --clobber

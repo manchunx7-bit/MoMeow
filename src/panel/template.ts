@@ -1,0 +1,90 @@
+import type { Needs } from '../core/brain';
+import { BRAND } from '../brand';
+import { PETS } from '../pets/registry';
+import { icon, type Icon } from './icons';
+import type { BooleanSetting, PetAction } from './model';
+import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
+
+export const gauges: { key: keyof Needs; label: string; icon: Icon }[] = [
+  { key: 'energy', label: '精力', icon: 'bolt' },
+  { key: 'fun', label: '心情', icon: 'sun' },
+  { key: 'affection', label: '亲密', icon: 'heart' },
+];
+
+const tile = (action: PetAction, name: string, glyph: Icon, hint: string) => `
+  <button class="tile ${action}" type="button" data-act="${action}" title="${hint}">
+    <span class="tile-icon">${icon(glyph)}</span><span class="tile-name">${name}</span></button>`;
+
+const toggle = (key: BooleanSetting, name: string, glyph: Icon, hint: string, extra = '') => `
+  <label class="row" for="sw-${key}" title="${hint}">
+    <span class="row-icon">${icon(glyph)}</span><span class="row-name">${name}</span>${extra}
+    <input class="switch" type="checkbox" role="switch" id="sw-${key}" data-setting="${key}" aria-label="${name}"></label>`;
+
+export function template() {
+  const pets = Object.values(PETS);
+  const many = pets.length > 1;
+  return `
+<div class="card">
+  <header class="head">
+    <div class="avatar"><canvas class="avatar-pet" aria-hidden="true"></canvas><span class="presence" aria-hidden="true"></span></div>
+    <div class="who">
+      <button class="pet-switch" type="button" ${many ? 'aria-haspopup="listbox" aria-expanded="false" title="换个搭子"' : 'disabled'}>
+        <span id="pet-name"></span><i class="latin" lang="en"></i>${many ? icon('chevron', 'ico chevron') : ''}</button>
+      <p class="status" id="activity" role="status">正在联系…</p>
+    </div>
+    <button class="ghost visibility" type="button" data-act="hide" title="收起" aria-label="收起">${icon('eyeOff')}</button>
+  </header>
+
+  ${
+    many
+      ? `<div class="pet-list" role="listbox" aria-label="换个搭子" hidden>
+    <div class="list-title"><img src="/app-icon.png" alt="">${BRAND.name}<span>换个搭子</span></div>
+    ${pets
+      .map(
+        (pet) => `<button type="button" role="option" aria-selected="false" data-pet="${pet.id}">
+      <canvas class="face" data-face="${pet.id}" aria-hidden="true"></canvas>
+      <span class="pet-copy"><strong>${pet.name}</strong><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
+      )
+      .join('')}
+  </div>`
+      : ''
+  }
+
+  <div class="vitals">${gauges
+    .map(
+      ({ key, label, icon: glyph }) => `
+    <div class="vital ${key}" title="${label}">${icon(glyph)}<span class="track"><i></i></span>
+      <meter id="g-${key}" min="0" max="100" value="0" aria-label="${label}"></meter></div>`,
+    )
+    .join('')}</div>
+
+  <nav class="tiles" aria-label="互动">
+    ${tile('stroke', '摸摸', 'paw', '摸摸头 · 也可以在头上来回轻划')}
+    ${tile('treat', '小鱼干', 'fish', '扔小鱼干 · Ctrl+Alt+F')}
+    ${tile('laser', '激光笔', 'laser', '玩激光笔 · Ctrl+Alt+L')}
+    ${tile('sleep', '睡觉', 'moon', '哄它睡觉')}
+  </nav>
+
+  <section class="rows" aria-label="偏好">
+    <label class="row" for="den-size" title="拖动即可实时调整桌宠大小">
+      <span class="row-icon">${icon('resize')}</span><span class="row-name">大小</span>
+      <input class="volume size" type="range" min="${Math.round(SIZE_MIN * 100)}" max="${Math.round(SIZE_MAX * 100)}" step="5" id="den-size" aria-label="桌宠大小">
+      <output class="size-word" for="den-size"></output></label>
+    ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
+    ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿')}
+    ${toggle(
+      'sound',
+      '声音',
+      'speaker',
+      '叫声与呼噜，深夜自动调低',
+      `<input class="volume" type="range" min="0" max="100" step="1" id="den-volume" aria-label="音量">`,
+    )}
+  </section>
+
+  <footer class="foot">
+    <button class="link" type="button" data-act="perch" title="跳到当前窗口的上沿">${icon('window')}<span>跳上窗沿</span></button>
+    <button class="link" type="button" data-act="return" title="让它回到任务栏上">${icon('taskbar')}<span>回到任务栏</span></button>
+  </footer>
+  <div class="toast" role="status" aria-live="polite"></div>
+</div>`;
+}

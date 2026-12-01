@@ -1,0 +1,56 @@
+# 发版与自动更新
+
+## 原理
+
+```
+npm run release -- patch    同步版本号 → 提交 → 打 tag v0.1.1
+git push && git push origin v0.1.1
+        ↓
+GitHub Actions (.github/workflows/release.yml)
+  编译 → NSIS 安装包 → 用私钥签名(.sig) → 生成 latest.json → 上传到 Release 草稿
+        ↓
+你在 Releases 页面点「Publish release」
+        ↓
+用户端：启动 30 秒后检查一次，之后每 6 小时检查一次
+  https://github.com/<仓库>/releases/latest/download/latest.json
+  有新版本 → 托盘菜单变成「✨ 更新到 vX」+ 桌宠冒气泡 + 菜单面板顶部出现更新条
+  点「更新」→ 下载 → 验签 → 静默安装 → 自动重启
+```
+
+- 版本号只认 `package.json`。`tauri.conf.json` 直接引用它，`Cargo.toml` 由发版脚本同步。
+- 更新说明取自 `CHANGELOG.md` 里对应的 `## vX.Y.Z` 一节，发版前必须先写好。
+  构建时它会被写进 `latest.json`，**事后在 GitHub 上改 Release 正文不会影响用户看到的更新说明**。
+- 更新检查地址由 CI 按当前仓库自动生成，本地配置默认使用官方发布地址。
+- 只有**已发布**（非草稿、非预发布）的 Release 才会被 `releases/latest` 指向，所以草稿阶段可以先自己下载安装包试一试。
+
+## 一次性准备
+
+1. 签名密钥已生成在 `%USERPROFILE%\.tauri\`：
+   - `moyu-pals.key`：私钥（**绝不能公开**）
+   - `moyu-pals.key.password`：私钥密码
+   - `moyu-pals.key.pub`：公钥（已写入 `tauri.conf.json`）
+2. **把这三个文件备份到安全的地方**（密码管理器、加密网盘）。私钥丢了，已安装的用户就再也收不到更新，只能手动重装。
+3. 在 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret 里添加：
+   - `TAURI_SIGNING_PRIVATE_KEY`：`moyu-pals.key` 的完整内容
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：`moyu-pals.key.password` 的内容
+
+## 每次发版
+
+1. 在 `CHANGELOG.md` 顶部加一节 `## vX.Y.Z`，第一行写最想让用户看到的那句话，然后提交。
+2. `npm run release -- patch`（或 `minor` / `major` / `1.2.3`；加 `--push` 会顺便推送）。
+3. 等 Actions 跑完（约 10 分钟），到 Releases 页面检查草稿，再点 **Publish release**。
+
+## 本地验证签名打包（可选）
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/moyu-pals.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/moyu-pals.key.password)"
+npm run tauri build
+```
+
+日常开发用 `启动摸鱼搭子.bat` 或 `npm run tauri:dev`，都不需要密钥。开发构建不会自动检查更新，但点页脚的版本号仍然可以手动检查。
+
+## 不要改的东西
+
+- `tauri.conf.json` 里的 `identifier`（`com.deskpals.pet`）：改了会被当成另一个应用，旧版本无法升级上来。
+- `plugins.updater.pubkey`：必须和 CI 用来签名的私钥配对。

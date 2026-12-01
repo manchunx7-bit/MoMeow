@@ -1,0 +1,348 @@
+import { rand, TAU } from './math';
+
+export type ParticleKind =
+  | 'heart'
+  | 'zzz'
+  | 'note'
+  | 'sparkle'
+  | 'anger'
+  | 'sweat'
+  | 'exclaim'
+  | 'question'
+  | 'dust'
+  | 'crumb'
+  | 'pawprint';
+
+interface Particle {
+  kind: ParticleKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  rot: number;
+  vrot: number;
+  color: string;
+  /** 正弦左右飘动幅度 */
+  wobble: number;
+  seed: number;
+}
+
+/** 道具：比如喂的小鱼干 */
+interface Prop {
+  kind: 'fish';
+  x: number;
+  y: number;
+  /** 剩余比例 1→0（被吃掉） */
+  amount: number;
+  appear: number;
+}
+
+const PARTICLE_DEFAULTS: Record<ParticleKind, Partial<Particle>> = {
+  heart: { vy: -38, life: 1.6, size: 9, color: '#ff6b8b', wobble: 10 },
+  zzz: { vy: -18, vx: 10, life: 2.6, size: 11, color: '#cfd8ff', wobble: 6 },
+  note: { vy: -30, life: 1.6, size: 10, color: '#ffd36b', wobble: 12 },
+  sparkle: { vy: -12, life: 0.9, size: 7, color: '#fff3b0', wobble: 0 },
+  anger: { vy: -4, life: 1.1, size: 10, color: '#ff4b4b', wobble: 0 },
+  sweat: { vy: 10, gravity: 140, life: 1.0, size: 6, color: '#8fd3ff', wobble: 0 },
+  exclaim: { vy: -20, life: 0.9, size: 16, color: '#ffde59', wobble: 0 },
+  question: { vy: -14, life: 1.2, size: 15, color: '#9ad7ff', wobble: 4 },
+  dust: { vy: -8, life: 0.55, size: 6, color: 'rgba(200,200,210,0.7)', wobble: 0 },
+  crumb: { vy: -60, gravity: 320, life: 0.7, size: 2.5, color: '#e8a24a', wobble: 0 },
+  pawprint: { vy: -10, life: 1.1, size: 8, color: '#f6c94e', wobble: 0 },
+};
+
+/** 打字时飘出来的"按键萤火虫" */
+export interface Firefly {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  seed: number;
+  popping: number; // >0 正在被拍散
+}
+
+export class Fx {
+  private particles: Particle[] = [];
+  private props: Prop[] = [];
+  readonly fireflies: Firefly[] = [];
+
+  spawnFirefly(x: number, y: number) {
+    this.fireflies.push({ x, y, vx: rand(-20, 20), vy: rand(-30, -10), life: rand(5, 8), seed: Math.random() * 100, popping: 0 });
+  }
+
+  /** 被拍到：散成一小簇火花 */
+  popFirefly(f: Firefly) {
+    if (f.popping > 0) return;
+    f.popping = 0.01;
+    this.burst('sparkle', f.x, f.y, 5, 40);
+  }
+
+  emit(kind: ParticleKind, x: number, y: number, over: Partial<Particle> = {}) {
+    const d = PARTICLE_DEFAULTS[kind];
+    const life = (over.life ?? d.life ?? 1) * rand(0.85, 1.15);
+    this.particles.push({
+      kind,
+      x,
+      y,
+      vx: (over.vx ?? d.vx ?? 0) + rand(-8, 8),
+      vy: (over.vy ?? d.vy ?? 0) * rand(0.85, 1.15),
+      gravity: over.gravity ?? d.gravity ?? 0,
+      life,
+      maxLife: life,
+      size: (over.size ?? d.size ?? 8) * rand(0.85, 1.15),
+      rot: over.rot ?? rand(-0.3, 0.3),
+      vrot: over.vrot ?? 0,
+      color: over.color ?? d.color ?? '#fff',
+      wobble: over.wobble ?? d.wobble ?? 0,
+      seed: Math.random() * 100,
+    });
+  }
+
+  burst(kind: ParticleKind, x: number, y: number, n: number, spread = 30) {
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, TAU);
+      this.emit(kind, x + Math.cos(a) * rand(0, spread * 0.3), y + Math.sin(a) * rand(0, spread * 0.2), {
+        vx: Math.cos(a) * spread,
+        vy: Math.sin(a) * spread * 0.5 + (PARTICLE_DEFAULTS[kind].vy ?? 0),
+      });
+    }
+  }
+
+  addFish(x: number, y: number) {
+    this.props = [{ kind: 'fish', x, y, amount: 1, appear: 0 }];
+  }
+
+  /** 吃一口，返回是否吃完 */
+  biteFish(amount: number): boolean {
+    const f = this.props[0];
+    if (!f) return true;
+    f.amount -= amount;
+    this.burst('crumb', f.x, f.y - 3, 3, 40);
+    if (f.amount <= 0) {
+      this.props = [];
+      return true;
+    }
+    return false;
+  }
+
+  get hasProp() {
+    return this.props.length > 0;
+  }
+
+  update(dt: number) {
+    for (const p of this.particles) {
+      p.life -= dt;
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.exp(-1.5 * dt);
+      p.rot += p.vrot * dt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    for (const f of this.fireflies) {
+      f.life -= dt;
+      if (f.popping > 0) f.popping += dt;
+      // 慢悠悠地飘：随机游走 + 轻微上浮，被限制在猫附近
+      const t = f.life + f.seed;
+      f.vx += (Math.sin(t * 1.7) * 30 - f.vx * 0.8) * dt;
+      f.vy += (Math.cos(t * 1.3) * 24 - 6 - f.vy * 0.8) * dt;
+      f.x = Math.max(30, Math.min(270, f.x + f.vx * dt));
+      f.y = Math.max(90, Math.min(270, f.y + f.vy * dt));
+    }
+    for (let i = this.fireflies.length - 1; i >= 0; i--) {
+      if (this.fireflies[i].life <= 0 || this.fireflies[i].popping > 0.2) this.fireflies.splice(i, 1);
+    }
+    for (const f of this.props) f.appear = Math.min(1, f.appear + dt * 3);
+  }
+
+  /** 道具画在宠物身后/脚边，粒子画在最上层 */
+  drawProps(ctx: CanvasRenderingContext2D) {
+    for (const f of this.props) drawFish(ctx, f);
+  }
+
+  draw(ctx: CanvasRenderingContext2D, time: number) {
+    for (const f of this.fireflies) {
+      const a = Math.min(1, f.life / 1.2) * (f.popping > 0 ? 1 - f.popping * 5 : 1) * (0.75 + Math.sin(time * 6 + f.seed) * 0.25);
+      if (a <= 0) continue;
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 9);
+      g.addColorStop(0, `rgba(255,248,190,${a})`);
+      g.addColorStop(0.35, `rgba(255,225,110,${a * 0.6})`);
+      g.addColorStop(1, 'rgba(255,210,80,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, 9, 0, TAU);
+      ctx.fill();
+    }
+    for (const p of this.particles) {
+      const t = 1 - p.life / p.maxLife; // 0→1
+      const fadeIn = Math.min(1, t * 6);
+      const fadeOut = Math.min(1, p.life / (p.maxLife * 0.35));
+      const alpha = fadeIn * fadeOut;
+      const pop = p.kind === 'exclaim' || p.kind === 'anger' ? 1 + Math.max(0, 0.4 - t) * 1.5 : 0.6 + fadeIn * 0.4;
+      const x = p.x + Math.sin(time * 4 + p.seed) * p.wobble * t;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, p.y);
+      ctx.rotate(p.rot);
+      ctx.scale(pop, pop);
+      drawParticle(ctx, p, time);
+      ctx.restore();
+    }
+  }
+}
+
+function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, time: number) {
+  const s = p.size;
+  ctx.fillStyle = p.color;
+  ctx.strokeStyle = p.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  switch (p.kind) {
+    case 'heart': {
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.35);
+      ctx.bezierCurveTo(-s * 1.1, -s * 0.35, -s * 0.45, -s * 1.05, 0, -s * 0.45);
+      ctx.bezierCurveTo(s * 0.45, -s * 1.05, s * 1.1, -s * 0.35, 0, s * 0.35);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.beginPath();
+      ctx.ellipse(-s * 0.35, -s * 0.45, s * 0.16, s * 0.1, -0.6, 0, TAU);
+      ctx.fill();
+      break;
+    }
+    case 'zzz': {
+      ctx.font = `bold ${s * 1.5}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(30,30,60,0.6)';
+      ctx.strokeText('z', 0, 0);
+      ctx.fillText('z', 0, 0);
+      break;
+    }
+    case 'note': {
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(-s * 0.3, s * 0.4, s * 0.38, s * 0.28, -0.4, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(s * 0.05, s * 0.35);
+      ctx.lineTo(s * 0.05, -s * 0.8);
+      ctx.quadraticCurveTo(s * 0.5, -s * 0.5, s * 0.6, -s * 0.1);
+      ctx.stroke();
+      break;
+    }
+    case 'sparkle': {
+      const r = s * (0.8 + Math.sin(time * 20 + p.seed) * 0.2);
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * TAU;
+        ctx.quadraticCurveTo(0, 0, Math.cos(a) * r, Math.sin(a) * r);
+        ctx.quadraticCurveTo(0, 0, Math.cos(a + TAU / 8) * r * 0.2, Math.sin(a + TAU / 8) * r * 0.2);
+      }
+      ctx.fill();
+      break;
+    }
+    case 'anger': {
+      // 漫画"青筋"井字符号
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * TAU) / 4);
+        ctx.beginPath();
+        ctx.moveTo(s * 0.25, -s * 0.85);
+        ctx.quadraticCurveTo(s * 0.2, -s * 0.25, s * 0.85, -s * 0.25);
+        ctx.stroke();
+        ctx.restore();
+      }
+      break;
+    }
+    case 'sweat': {
+      ctx.beginPath();
+      ctx.moveTo(0, -s);
+      ctx.quadraticCurveTo(s * 0.8, s * 0.2, 0, s * 0.6);
+      ctx.quadraticCurveTo(-s * 0.8, s * 0.2, 0, -s);
+      ctx.fill();
+      break;
+    }
+    case 'exclaim':
+    case 'question': {
+      ctx.font = `900 ${s * 1.4}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(20,20,30,0.75)';
+      const ch = p.kind === 'exclaim' ? '!' : '?';
+      ctx.strokeText(ch, 0, 0);
+      ctx.fillText(ch, 0, 0);
+      break;
+    }
+    case 'dust': {
+      const t = 1 - p.life / p.maxLife;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * (0.6 + t), 0, TAU);
+      ctx.fill();
+      break;
+    }
+    case 'crumb': {
+      ctx.fillRect(-s / 2, -s / 2, s, s);
+      break;
+    }
+    case 'pawprint': {
+      // 金色爪印 + 小对勾：回车"盖章"
+      ctx.beginPath();
+      ctx.ellipse(0, s * 0.35, s * 0.55, s * 0.42, 0, 0, TAU);
+      ctx.fill();
+      for (const [dx, dy] of [[-0.62, -0.25], [-0.22, -0.62], [0.22, -0.62], [0.62, -0.25]]) {
+        ctx.beginPath();
+        ctx.arc(dx * s, dy * s, s * 0.2, 0, TAU);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#2b2433';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.22, s * 0.35);
+      ctx.lineTo(-s * 0.04, s * 0.52);
+      ctx.lineTo(s * 0.28, s * 0.16);
+      ctx.stroke();
+      break;
+    }
+  }
+}
+
+function drawFish(ctx: CanvasRenderingContext2D, f: Prop) {
+  drawFishShape(ctx, f.x, f.y - 6, 0, f.appear * (0.55 + f.amount * 0.45));
+}
+
+/** 小鱼干（主窗口的道具和特效层里飞的那条共用） */
+export function drawFishShape(ctx: CanvasRenderingContext2D, x: number, y: number, rot: number, s: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(s, s);
+  // 小鱼干：金黄色
+  const g = ctx.createLinearGradient(0, -8, 0, 8);
+  g.addColorStop(0, '#ffcf73');
+  g.addColorStop(1, '#d98a2b');
+  ctx.fillStyle = g;
+  ctx.strokeStyle = '#8a4b14';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-16, 0);
+  ctx.quadraticCurveTo(-4, -10, 10, -2);
+  ctx.lineTo(18, -8);
+  ctx.lineTo(16, 0);
+  ctx.lineTo(18, 8);
+  ctx.lineTo(10, 2);
+  ctx.quadraticCurveTo(-4, 10, -16, 0);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#3a1d05';
+  ctx.beginPath();
+  ctx.arc(-10, -1.5, 1.6, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}

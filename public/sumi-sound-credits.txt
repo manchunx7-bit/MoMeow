@@ -1,0 +1,33 @@
+墨丸 · DeskPals 录音来源 / Sound credits
+
+所有片段均经裁剪、均衡、淡入淡出与电平调整，再转为单声道 Ogg Vorbis。呼噜首尾做了交叉淡化，部分动作叠加了两个接触声。All audio used locally; excerpts have been edited and mixed for this pet.
+
+CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
+
+Isabelle Kappel, Marie Riedel, Fiona Becker, Shay Hicks, Nicole Warlich-Zach and Udo Ganslosser (2023). Vocalisations of the domestic cat - Additional files to ethogram of the domestic cat, version 1. Zenodo.
+https://doi.org/10.5281/zenodo.8404046
+Adapted audio excerpts from 1_cat_chatter, 2_cat_chirp, 4_cat_growl, 5_cat_hiss, 6_cat_yawn, 7_cat_yowl and 12_cat_trill. Used for chatter, babble, annoyed, hiss, yawn, yowl and happy. Some excerpts were also noise-reduced. Attribution is for the recordings only.
+
+CC0 1.0 — https://creativecommons.org/publicdomain/zero/1.0/
+
+Kerzoven — Cat Purr & Meow. Everyday meows, greeting, questioning, brief replies, relaxed breathing and the purr loop.
+https://opengameart.org/content/cat-purr-meow
+
+Joseph Sardin / BigSoundBank — Meow, cat 1 and Meow, cat 3. Long meows when picked up.
+https://bigsoundbank.com/meow-cat-1-s1889.html
+https://bigsoundbank.com/meow-cat-3-s1891.html
+
+Kenney — 50 RPG sound effects. Footstep, cloth and dropLeather Foley edited into paw steps, taps, takeoffs, paired landings, swats and skids.
+https://opengameart.org/content/50-rpg-sound-effects
+
+Tito and StarNinjas — 7 Eating Crunches. Four bites for the dried fish.
+https://opengameart.org/content/7-eating-crunches
+
+HECKFRICKER — Cat Eating Wet Food, Close Perspective. Isolated mouth sounds used for grooming.
+https://freesound.org/people/HECKFRICKER/sounds/753525/
+
+giddster — Small bell ringing. Collar jingles and the catch accent.
+https://freesound.org/people/giddster/sounds/414480/
+
+Sadiquecat — Mouth Pop. The firefly pop.
+https://freesound.org/people/Sadiquecat/sounds/784040/
