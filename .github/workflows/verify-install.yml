@@ -20,7 +20,7 @@ jobs:
 
       - name: Set up Scoop on the disposable runner
         shell: pwsh
-        run: ./install.ps1
+        run: ./install.ps1 -RunAsAdmin
 
       - name: Run the installation command from the README
         shell: pwsh
