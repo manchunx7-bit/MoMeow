@@ -38,8 +38,11 @@ export type Activity =
   | 'prepLeap' // 压低身子、盯准目标，准备起跳
   | 'leap' // 纵身一跃（跳上窗口 / 跳下来 / 跳到更高的屏幕）
   | 'peek' // 躲在屏幕边缘外，探出半个脑袋偷看
+  | 'cupPush' // 在窗口上慢动作把水杯推下去
+  | 'cardboardBox' // 钻进纸箱，等着拍开你的光标
   | 'chase' // 追激光红点 / 追飞过来的小鱼干：冲刺、急刹、转圈
-  | 'facepaw'; // 双爪捂脸（你狂按退格时）
+  | 'facepaw' // 双爪捂脸（你狂按退格时）
+  | 'threatClose'; // 蹲在窗口右上角，举爪威胁关闭键
 
 /** 表情（渲染器把它映射到眼睛、嘴巴、耳朵、胡须等） */
 export type Expression =
@@ -72,6 +75,27 @@ export type PetTrigger =
   | 'nod' // 跟着打字节奏点一下头
   | 'stamp'; // 回车：抬爪"盖章"
 
+/** 额头接触。放松与手势强弱各自衰减，所以手停下来也能贴着。 */
+export interface HeadPet {
+  settle: number; // 0..1，从抬眼到完全放松
+  side: number;   // -1..1，鼠标在额头的左侧或右侧
+  sweep: number;  // -1..1，指腹划过皮毛的方向
+  push: number;   // -1..1，向上梳或向下压
+  rub: number;    // 0..1，实际轻挠速度
+}
+
+export type LedgePrankPhase = 'appear' | 'walk' | 'stare' | 'push1' | 'pause' | 'push2' | 'push3' | 'peek';
+
+/** 窗沿恶作剧的姿态进度，供角色渲染器把挑衅、推杯和探头演出来。 */
+export interface LedgePrankState {
+  phase: LedgePrankPhase;
+  progress: number;
+  paw: 1 | -1;
+  /** 当前陶杯靠近猫的一侧，舞台坐标。 */
+  tip: Vec2 | null;
+  peek: number;
+}
+
 export interface PetState {
   time: number;
   activity: Activity;
@@ -82,10 +106,16 @@ export interface PetState {
   facing: 1 | -1;
   /** 在画布坐标中注视的点；null 表示自由发呆 */
   lookAt: Vec2 | null;
+  /** 举爪时爪尖的悬停点（舞台坐标），抬眼看人时爪子仍对准原处。 */
+  closeThreatTip?: Vec2;
   /** 工作时眼神跟随；0 正常注视，1 停笔时轻轻抬眼，其他动作使用 null。 */
   workGaze: number | null;
   /** 水平移动速度（逻辑像素/秒，带方向），驱动走路循环 */
   moveSpeed: number;
+  /** 散步途中伸展的秒数。负值为减速收步，缺省为普通步态。 */
+  walkStretch?: number;
+  /** 鼻尖向纸箱探出的力度，两拍之间会收回。 */
+  boxSniff?: number;
   /** 离地高度（像素），驱动跳跃/扑击 */
   airborne: number;
   /** 被拎着时窗口速度，用于身体摆荡 */
@@ -94,12 +124,15 @@ export interface PetState {
   purring: boolean;
   /** 0~1 害羞腮红 */
   blush: number;
+  headPet: HeadPet | null;
   /** 蹭脸时贴向光标的力度、转身经过正面的程度（均为 0~1） */
   nuzzle: { press: number; turn: number } | null;
   /** 正站在某个应用窗口的顶边上（尾巴可以垂下去） */
   ledge: boolean;
   /** 窗沿消失后的踩空进度（0～1），普通跳跃和拖拽为 null。 */
   windowSlip: number | null;
+  /** 窗沿推水杯动作的分段姿态。 */
+  ledgePrank: LedgePrankState | null;
   /** 探头：-1 躲在左边缘外，1 躲在右边缘外，0 不在探头 */
   peek: number;
   /** 0~1 急刹滑铲 */
@@ -122,6 +155,10 @@ export interface PetAnchors {
 export interface PetRenderer {
   /** 可蹭脸的角色给出舒适的水平距离、可触及的舞台高度和当前朝向那侧的颊毛位置。 */
   readonly nuzzle?: { reach: number; minY: number; maxY: number; cheek: Vec2 };
+  /** 额头内返回归一化的左右位置，已贴住时容许皮毛随动作移动。 */
+  crownAt?(point: Vec2, holding: boolean): number | null;
+  /** 举爪威胁关闭键时，脚底中心到悬爪的水平距离（舞台像素）。身体越宽站得越远，爪子才不会落在自己肚皮上。 */
+  readonly closePawGap?: number;
   /** 本帧在落脚面上实际走过的水平距离。展廊可用速度模拟移动的地面。 */
   update(dt: number, state: PetState, groundDx?: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
@@ -180,6 +217,7 @@ export type LineKey =
   | 'treat'
   | 'bored'
   | 'perchUp' // 跳上窗口
+  | 'cupInnocent' // 杯子落地时装无辜
   | 'perchIdle' // 在窗口上闲聊
   | 'jumpDown' // 从窗口上跳下来
   | 'knockedOff' // 被甩下来
@@ -195,7 +233,8 @@ export type LineKey =
   | 'treatCatch' // 凌空接住
   | 'treatMiss' // 没接住，装作若无其事
   | 'facepaw' // 你狂按退格
-  | 'typingPause'; // 你打着打着停下来想事情
+  | 'typingPause' // 你打着打着停下来想事情
+  | 'closeThreat'; // 举爪威胁关闭键
 
 export type Lines = Record<LineKey, readonly string[]>;
 
@@ -223,7 +262,9 @@ export type SoundKey =
   | 'jingle' // 铃铛
   | 'sparkle'
   | 'babble' // 说话时的"喵语"
-  | 'pop';
+  | 'pop'
+  | 'cupTap' // 轻推陶瓷水杯
+  | 'shatter'; // 水杯落地碎裂
 
 export type LoopKey = 'purr';
 
@@ -241,6 +282,25 @@ export interface PetVoice {
   readonly vocalizing: boolean;
 }
 
+export interface CardboardTheme {
+  ear: readonly [string, string];
+  /** 左右耳不同色的猫（如三花一橘一黑）按 [屏幕左耳, 右耳] 覆盖。 */
+  earSides?: readonly [string, string];
+  earRim: string;
+  innerEar: string;
+  eyeGlow: string;
+  iris: readonly [string, string, string];
+  pupil: string;
+  pupilBias: number;
+  tail: readonly [string, string];
+  tailRim: string;
+  arm: readonly [string, string];
+  paw: string;
+  toe: string;
+  pawRim: string;
+  bean: string;
+}
+
 export interface PetDefinition {
   id: string;
   name: string;
@@ -254,6 +314,8 @@ export interface PetDefinition {
   lines: Lines;
   /** 粒子主题色 */
   accent: string;
+  /** 纸箱暗算时探出的耳、眼、尾、爪配色（缺省使用墨丸默认配色）。 */
+  cardboardTheme?: CardboardTheme;
   createRenderer(): PetRenderer;
   createVoice(engine: AudioEngine): PetVoice;
 }

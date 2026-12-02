@@ -9,12 +9,15 @@
 //!   · 自动更新（见 updater.rs）
 
 mod desktop;
+#[cfg(windows)]
+mod perch_events;
 mod updater;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use device_query::{DeviceQuery, DeviceState, Keycode};
 use serde::Serialize;
@@ -91,12 +94,19 @@ fn monitors(app: AppHandle) -> Result<Vec<Rect>, String> {
         .collect())
 }
 
-/// 桌宠正在跳向或站着的窗口（0 = 没有）。
-static PERCH_TARGET: AtomicI64 = AtomicI64::new(0);
+/// 换窗或离开时更换订阅，即使两次采样之间离开又跳回同一个 HWND 也能重新落脚。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct PerchTarget { hwnd: Option<i64>, generation: u64 }
+
+static PERCH_TARGET: Mutex<PerchTarget> = Mutex::new(PerchTarget { hwnd: None, generation: 0 });
 
 #[tauri::command]
 fn set_perch_target(hwnd: Option<i64>) {
-    PERCH_TARGET.store(hwnd.unwrap_or(0), Ordering::Release);
+    let mut target = PERCH_TARGET.lock().unwrap();
+    if target.hwnd != hwnd {
+        target.hwnd = hwnd;
+        target.generation = target.generation.wrapping_add(1);
+    }
     REFRESH_DESKTOP.store(true, Ordering::Release);
 }
 
@@ -119,30 +129,67 @@ fn refresh_desktop() {
     REFRESH_DESKTOP.store(true, Ordering::Relaxed);
 }
 
-/// 30Hz 轮询前台窗口和落脚窗口，有变化才通知前端
+/// 拖动时以 8ms 间隔读窗沿，停止后回到普通扫描。静止时的心跳也重发失效状态。
 fn spawn_window_poller(app: AppHandle) {
     thread::spawn(move || {
+        const SCAN: Duration = Duration::from_millis(33);
+        const DRAG_SCAN: Duration = Duration::from_millis(8);
+        const HEARTBEAT: Duration = Duration::from_millis(250);
         let mut last_fg: Option<desktop::WinInfo> = None;
         let mut last_sent: Option<DesktopWindows> = None;
+        let mut target = PerchTarget::default();
+        let mut lost = false;
+        #[cfg(windows)]
+        let mut events = perch_events::PerchEvents::default();
+        #[cfg(windows)]
+        let mut caption = desktop::CaptionCache::default();
+        let mut next_foreground = Instant::now();
+        let mut fast_until = next_foreground;
+        let mut last_emit = next_foreground;
         loop {
-            // 前台是自己（刚点了猫）时沿用上一次的前台窗口，免得误判"你切走了"
-            last_fg = match desktop::foreground_window() {
-                Ok(fg) => fg,
-                Err(()) => last_fg.and_then(|w| desktop::window_info(w.hwnd)),
-            };
+            let now = Instant::now();
             let refresh = REFRESH_DESKTOP.swap(false, Ordering::AcqRel);
-            let target = PERCH_TARGET.load(Ordering::Acquire);
-            let msg = DesktopWindows {
-                fg: last_fg,
-                perch: if target != 0 { desktop::window_info(target) } else { None },
-                perch_target: (target != 0).then_some(target),
+            let requested = *PERCH_TARGET.lock().unwrap();
+            if requested != target {
+                target = requested;
+                lost = false;
+                #[cfg(windows)]
+                events.observe(target.hwnd);
+            }
+            if now >= next_foreground || refresh {
+                // 前台是自己（刚点了猫）时复核上一次的前台窗口。
+                last_fg = match desktop::foreground_window() {
+                    Ok(fg) => fg,
+                    Err(()) => last_fg.and_then(|w| desktop::window_info(w.hwnd)),
+                };
+                next_foreground = now + SCAN;
+            }
+            #[cfg(windows)]
+            { lost |= events.lost(); }
+            let perch = target.hwnd.filter(|_| !lost).and_then(desktop::window_info).filter(|w| !w.maximized);
+            // 任一渠道看见窗沿消失便锁存，直到换订阅；迟来的矩形或丢掉的一次消息不会复活它。
+            lost |= target.hwnd.is_some() && perch.is_none();
+            let fg = match last_fg {
+                Some(w) if Some(w.hwnd) == target.hwnd => perch,
+                other => other,
             };
-            if (refresh || last_sent.as_ref() != Some(&msg))
+            #[cfg(windows)]
+            let fg = fg.map(|w| caption.locate(w, now));
+            let previous = last_sent.as_ref().and_then(|s| s.perch);
+            if perch.is_some() && perch != previous { fast_until = now + Duration::from_millis(160); }
+            let msg = DesktopWindows { fg, perch, perch_target: target.hwnd };
+            let heartbeat = target.hwnd.is_some() && now.duration_since(last_emit) >= HEARTBEAT;
+            if (refresh || heartbeat || last_sent.as_ref() != Some(&msg))
                 && app.emit_to(MAIN, "desktop-windows", &msg).is_ok()
             {
                 last_sent = Some(msg);
+                last_emit = now;
             }
-            thread::sleep(Duration::from_millis(33));
+            let period = if perch.is_some() && now < fast_until { DRAG_SCAN } else { SCAN };
+            #[cfg(windows)]
+            events.wait(period);
+            #[cfg(not(windows))]
+            thread::sleep(period);
         }
     });
 }
@@ -287,6 +334,99 @@ fn overlay_set(app: AppHandle, mode: String) -> Result<Option<(i32, i32)>, Strin
     Ok(Some((x0, y0)))
 }
 
+/// 纸箱里的黑爪拍开鼠标。真实桌面由系统光标完成一次短促、带有退让保护的位移。
+#[tauri::command]
+fn cardboard_swat(app: AppHandle, x: f64, y: f64, right: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return Ok(());
+        };
+        if !main.is_visible().unwrap_or(false) {
+            return Ok(());
+        }
+        let scale = main.scale_factor().unwrap_or(1.0);
+        let Ok(outer) = main.outer_position() else {
+            return Ok(());
+        };
+        let expected_x = outer.x as f64 + x * scale;
+        let expected_y = outer.y as f64 + y * scale;
+
+        if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0 } {
+            return Ok(());
+        }
+        let mut start = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut start) } == 0 {
+            return Err("读不到当前鼠标位置".into());
+        }
+        if ((start.x as f64 - expected_x).hypot(start.y as f64 - expected_y)) > 28.0 * scale {
+            return Ok(());
+        }
+
+        let monitor = app
+            .monitor_from_point(start.x as f64, start.y as f64)
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten());
+        let (mx0, my0, mx1, my1) = match monitor {
+            Some(m) => {
+                let p = m.position();
+                let s = m.size();
+                (p.x, p.y, p.x + s.width as i32, p.y + s.height as i32)
+            }
+            None => (i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2),
+        };
+
+        let mut dir = if right { 1 } else { -1 };
+        let room_right = mx1 - start.x;
+        let room_left = start.x - mx0;
+        let min_room = (36.0 * scale).round() as i32;
+        if (dir > 0 && room_right < min_room) || (dir < 0 && room_left < min_room) {
+            dir = -dir;
+        }
+        let push_x = (92.0 * scale).round() as i32 * dir;
+        let push_y = (-34.0 * scale).round() as i32;
+        let margin = 8;
+        let tx = (start.x + push_x).clamp(mx0 + margin, (mx1 - margin).max(mx0 + margin));
+        let ty = (start.y + push_y).clamp(my0 + margin, (my1 - margin).max(my0 + margin));
+        let dx = tx - start.x;
+        let dy = ty - start.y;
+        let tol = (14.0 * scale).max(12.0);
+
+        thread::spawn(move || {
+            let mut expected = start;
+            for step in 1..=7 {
+                thread::sleep(Duration::from_millis(12));
+                if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0 } {
+                    break;
+                }
+                let mut cur = POINT { x: 0, y: 0 };
+                if unsafe { GetCursorPos(&mut cur) } == 0 {
+                    break;
+                }
+                if ((cur.x - expected.x) as f64).hypot((cur.y - expected.y) as f64) > tol {
+                    break;
+                }
+                let u = step as f64 / 7.0;
+                let eased = 1.0 - (1.0 - u).powi(3);
+                let nx = start.x + (dx as f64 * eased).round() as i32;
+                let ny = start.y + (dy as f64 * eased).round() as i32;
+                if unsafe { SetCursorPos(nx, ny) } == 0 {
+                    break;
+                }
+                expected = POINT { x: nx, y: ny };
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (app, x, y, right);
+    Ok(())
+}
+
 /// 弹出菜单的初始逻辑尺寸：284×362 的卡片，外加四周 10px 透明留白给阴影（前端会按实际内容微调）。
 const PANEL: &str = "panel";
 const PANEL_W: f64 = 304.0;
@@ -409,6 +549,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &item("treat", "扔小鱼干（Ctrl+Alt+F）")?,
             &item("toggle-laser", "玩激光笔（Ctrl+Alt+L）")?,
+            &item("cardboard-box", "液体猫（纸箱暗算）")?,
             &PredefinedMenuItem::separator(app)?,
             &update,
             &item("quit", "退出")?,
@@ -470,6 +611,7 @@ pub fn run() {
             set_perch_target,
             refresh_desktop,
             overlay_set,
+            cardboard_swat,
             open_panel,
             quit_app,
             autostart_get,

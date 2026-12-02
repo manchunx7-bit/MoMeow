@@ -451,3 +451,58 @@ export function snore(o: Out, t: number, gain = 0.18) {
   automate(g.gain, t, dur, [[0, 0.0001], [0.4, gain], [0.55, gain * 0.7], [1, 0.0001]]);
   n.connect(lp).connect(bp).connect(g).connect(o.dest);
 }
+
+/** 轻推陶瓷杯：一声清脆短敲 + 极轻的杯底摩擦声 */
+export function ceramicTap(o: Out, t: number, gain = 0.24) {
+  const partials: [number, number, number][] = [
+    [1880 * r(0.95, 1.05), 0.7, 0.045],
+    [3240 * r(0.95, 1.05), 0.45, 0.032],
+  ];
+  for (const [freq, amp, decay] of partials) {
+    const osc = o.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    osc.connect(envGain(o, t, 0.001, 0.002, decay, gain * amp)).connect(o.dest);
+    osc.start(t);
+    osc.stop(t + decay + 0.02);
+  }
+  const n = noise(o, t + 0.015, 0.11);
+  n.connect(filter(o, 'bandpass', 1450, 1.8))
+    .connect(envGain(o, t + 0.015, 0.008, 0.03, 0.06, gain * 0.28))
+    .connect(o.dest);
+}
+
+/** 水杯摔在任务栏上的"啪嚓"脆响：爆裂瞬态 + 几片瓷片错落清响 */
+export function ceramicShatter(o: Out, t: number, gain = 0.48) {
+  const crack = noise(o, t, 0.12);
+  crack.connect(filter(o, 'highpass', 1800, 0.8))
+    .connect(envGain(o, t, 0.001, 0.008, 0.09, gain * 0.85))
+    .connect(o.dest);
+
+  const ring: [number, number, number][] = [
+    [2140, 0.52, 0.14],
+    [2980, 0.48, 0.12],
+    [4050, 0.36, 0.09],
+    [5180, 0.24, 0.07],
+  ];
+  for (const [freq, amp, decay] of ring) {
+    const osc = o.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = freq * r(0.96, 1.04);
+    osc.connect(envGain(o, t, 0.001, 0.002, decay, gain * amp)).connect(o.dest);
+    osc.start(t);
+    osc.stop(t + decay + 0.02);
+  }
+
+  for (let i = 0; i < 5; i++) {
+    const tt = t + 0.04 + i * r(0.045, 0.07);
+    const f = r(2400, 5400);
+    const decay = r(0.035, 0.07);
+    const osc = o.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = f;
+    osc.connect(envGain(o, tt, 0.001, 0.001, decay, gain * r(0.16, 0.34))).connect(o.dest);
+    osc.start(tt);
+    osc.stop(tt + decay + 0.02);
+  }
+}

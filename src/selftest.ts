@@ -4,8 +4,12 @@
  *   ?scenario=audio   真实录音、并发触发、静音恢复与呼噜强弱
  *   ?scenario=basic   戳、生气、喂食、睡觉、拎起扔出（默认）
  *   ?scenario=walk    起步、途中停稳、恢复、坐回，检查左右落脚与收腿轮廓
+ *   ?scenario=walk-stretch  散步中伸懒腰：前爪伸展、脚底接触、收爪接步
  *   ?scenario=nuzzle  停留触发、左右颊接触、转身、移开、戳破、边缘与原地模式
  *   ?scenario=perch   跳上窗口 → 跟随移动 → 被甩下来 → 窗口最小化掉下来
+ *   ?scenario=close-threat  跳到窗口右上角举爪威胁关闭键，鼠标靠近后收爪舔毛
+ *   ?scenario=cupPush  窗沿出现水杯、三次推杯、坠落碎裂和探头收尾
+ *   ?scenario=cardboardBox  纸箱掉落、嗅闻、跃入暗算、连拍三次与装死收尾
  *   ?scenario=peek    走到屏幕边缘 → 躲起来 → 探头 → 光标靠近后的反应
  *   ?scenario=screens&screens=2   从低的屏幕跳到高的屏幕
  *   ?scenario=quiet   工作时保持安静：键鼠活动、停手散步或跳窗，以及恢复操作时安全收住
@@ -19,10 +23,12 @@ import type { Brain } from './core/brain';
 import { sprintProbe } from './selftest/sprint';
 import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
+import { checkWalkStretch } from './selftest/walk-stretch';
 import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
+import { projectOverlay } from './platform/overlay';
 import type { World } from './core/world';
-import type { PetRenderer } from './pets/types';
+import type { PetDefinition, PetRenderer } from './pets/types';
 import type { WinInfo } from './platform';
 
 const errors: string[] = [];
@@ -34,6 +40,7 @@ const params = new URLSearchParams(location.search);
 const scenario = params.get('scenario') ?? 'basic';
 
 interface Pet {
+  pet: PetDefinition;
   brain: Brain;
   world: World;
   renderer: unknown;
@@ -48,7 +55,7 @@ interface FakeDesktop {
 async function run() {
   while (!('__pet' in window)) await sleep(50);
   await sleep(100);
-  const { brain, world, tick, renderer } = (window as unknown as { __pet: Pet }).__pet;
+  const { pet, brain, world, tick, renderer } = (window as unknown as { __pet: Pet }).__pet;
   const fake = (window as unknown as { __fakeDesktop: FakeDesktop }).__fakeDesktop;
   // 自己推进时间（无头浏览器里 requestAnimationFrame 不一定会触发）
   const wait = async (ms: number) => {
@@ -80,6 +87,7 @@ async function run() {
   if (scenario === 'audio') await checkAudio(check);
 
   if (scenario === 'walk') checkWalking(brain, world, renderer, tick, check);
+  if (scenario === 'walk-stretch') checkWalkStretch(brain, world, renderer, tick, check);
 
   if (scenario === 'basic') {
     await wait(1000); // 打招呼
@@ -183,6 +191,208 @@ async function run() {
     await sleep(0);
   };
   const ground = () => world.supportY;
+
+  if (scenario === 'close-threat') {
+    brain.settings.quiet = false;
+    fake.move(fake.win.x, fake.win.y);
+    const control = document.querySelector<HTMLButtonElement>('.fake-controls button:last-child')!;
+    const button = () => {
+      const r = control.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    };
+    // 读真实绘制的爪尖，避免只校验猫的站位，却放过爪子还在胸前的帧。
+    const gap = () => {
+      const canvas = document.querySelector<HTMLCanvasElement>('#pet-canvas')!;
+      const { x, y } = button(), rect = canvas.getBoundingClientRect();
+      const k = canvas.width / rect.width;
+      const height = Math.round(84 * k);
+      const pixels = canvas.getContext('2d')!.getImageData(Math.round((x - rect.x) * k) - 1,
+        Math.round((y - rect.y) * k) - height, 3, height).data;
+      for (let row = height - 1; row >= 0; row--) {
+        for (let col = 0; col < 3; col++) {
+          if (pixels[(row * 3 + col) * 4 + 3] > 160) return (height - row) / k;
+        }
+      }
+      return Infinity;
+    };
+    let events = 0;
+    for (const name of ['pointerdown', 'click']) control.addEventListener(name, () => events++);
+    world.setPetX(button().x - 220);
+    brain.settings.roam = false;
+    check('原地模式时留在脚下', !brain.threatCloseNow());
+    brain.settings.roam = brain.settings.perch = true;
+    check('开始靠近前台窗沿', brain.threatCloseNow());
+    check('落地后沿窗顶走最后几步', await until(() => world.onLedge && brain.state.activity === 'walk', 8000));
+    const pose = () => brain.state.activity === 'threatClose';
+    const raised = await until(() => pose() && brain.state.activityTime >= 1, 12000);
+    const raisedGap = gap();
+    check('先举高爪子停一拍', raised && Number.isFinite(raisedGap) && raisedGap > 28, '实际轮廓间隙 ' + raisedGap.toFixed(1) + 'px');
+    await until(() => pose() && brain.state.activityTime >= 2, 2000);
+    const clearance = gap();
+    check('半眯眼看人时，爪尖仍悬在 × 的正上方', brain.state.expression === 'smug' &&
+      !!brain.state.lookAt && brain.state.lookAt.y < 230 && clearance >= 6 && clearance <= 13,
+      '实际轮廓间隙 ' + clearance.toFixed(1) + 'px');
+    fake.move(fake.win.x + 12, fake.win.y - 6);
+    await wait(200);
+    check('平移窗口时爪尖一起移动', pose() && gap() >= 6 && gap() <= 13);
+    fake.win.w += 42;
+    fake.move(fake.win.x, fake.win.y);
+    await wait(100);
+    check('改宽窗口先收爪再走过去', brain.state.activity === 'walk');
+    await until(() => pose() && brain.state.activityTime > 2, 7000);
+    check('在新窗角重新对齐', pose() && gap() >= 6 && gap() <= 13);
+    const { x, y } = button();
+    await pointer(x, y);
+    await wait(150);
+    check('鼠标靠近后立即收爪舔毛', brain.state.activity === 'groom' && gap() > 26);
+    check('原按钮保持可点击，恶作剧产生零次点击', !fake.win.hidden && events === 0 && document.elementFromPoint(x, y) === control);
+    await pointer(25, 45);
+    await wait(1100);
+    if (brain.threatCloseNow()) {
+      await wait(150);
+      await pointer(world.petScreenX, world.supportY - 80);
+      await wait(150);
+      check('鼠标移到猫身上也立即收爪舔毛', brain.state.activity === 'groom');
+      await pointer(25, 45);
+      await wait(1100);
+    } else check('悬停猫身测试能够起步', false);
+    if (brain.threatCloseNow()) {
+      fake.setHidden(true);
+      await wait(160);
+      check('窗口消失时退出举爪', !pose() && !world.onLedge && !brain.state.closeThreatTip);
+    } else check('窗口消失测试能够起步', false);
+  }
+
+  if (scenario === 'cupPush') {
+    brain.settings.quiet = false;
+    brain.settings.roam = brain.settings.perch = true;
+    fake.setHidden(false);
+    fake.move(fake.win.x, fake.win.y);
+    world.setPetX(fake.win.x + fake.win.w + 150);
+    await wait(300);
+    brain.perchNow();
+    check('先站上当前窗口窗沿', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+
+    const cupPhase = () => brain.overlayState.cup?.phase ?? 'none';
+    const prankPhase = () => brain.state.ledgePrank?.phase ?? 'none';
+    const privateCupPhase = () => (brain as unknown as { cup: { phase: string } | null }).cup?.phase ?? 'none';
+    check('手动触发推水杯', brain.cupPushNow());
+    check('杯子先从窗沿旁出现', cupPhase() === 'appear');
+    const projected = projectOverlay(brain.overlayState, 0.65);
+    check('水杯尺寸随缩放投影一致', projected.cup?.size === 0.65);
+    check('猫走到杯子旁', await until(() => prankPhase() === 'stare', 6000));
+    check('盯光标时面无表情', brain.state.expression === 'smug');
+    check('第一次推后停顿', await until(() => privateCupPhase() === 'pause', 4000));
+    check('停顿期间继续盯着你', brain.state.expression === 'smug');
+    check('最后一爪前保持推杯姿态', await until(() => privateCupPhase() === 'push3', 3000));
+    check('杯子离开窗沿坠落', await until(() => cupPhase() === 'fall', 3000));
+    check('猫趴在窗沿探头', await until(() => prankPhase() === 'peek' && (brain.state.ledgePrank?.peek ?? 0) > 0.5 && brain.state.expression === 'curious', 2500));
+    check('落到任务栏碎裂', await until(() => cupPhase() === 'shatter', 4000));
+    check('碎裂后恢复安静陪伴且清空特效层', await until(() => brain.state.activity === 'idle' && !brain.state.ledgePrank && !brain.overlayState.cup && brain.overlayMode === 'off', 5000));
+
+    // 从任务栏直接一键触发"推水杯"，应自动跳上前景窗口并开始推杯
+    world.setPetX(fake.win.x + fake.win.w + 150);
+    brain.dropFromSky();
+    check('落回任务栏准备一键推杯', await until(() => !world.onLedge && world.onGround && brain.state.activity === 'idle', 4000));
+    check('从任务栏一键触发推水杯', brain.cupPushNow());
+    check('自动跳上窗沿后出现水杯', await until(() => world.onLedge && brain.state.activity === 'cupPush' && cupPhase() === 'appear', 5000));
+    check('一键推杯完整收尾', await until(() => brain.state.activity === 'idle' && !brain.overlayState.cup && brain.overlayMode === 'off', 12000));
+  }
+
+  if (scenario === 'cardboardBox') {
+    brain.settings.quiet = false;
+    brain.settings.roam = true;
+    fake.setHidden(true);
+    world.setPetX(world.area.x + world.area.w / 2);
+    await wait(300);
+
+    const boxOf = () => brain.cardboardBoxState;
+    check('触发液体猫纸箱', brain.cardboardBoxNow() && boxOf()?.phase === 'drop');
+    const dropBox = boxOf()!;
+    check('掉落途中不可点击', !brain.cardboardBoxHitTest(dropBox.x, ground() - 25));
+
+    let sniffPeak = 0;
+    let jumpAirPeak = 0;
+    let foldPeak = 0;
+    let insideWagPeak = 0;
+    const sawPhases = new Set<string>();
+    const reachedInside = await (async () => {
+      for (let t = 0; t < 8000; t += 1000 / 60) {
+        tick(1 / 60);
+        const b = boxOf();
+        if (b) {
+          sawPhases.add(b.phase);
+          foldPeak = Math.max(foldPeak, b.fold);
+          if (b.phase === 'inside') insideWagPeak = Math.max(insideWagPeak, Math.abs(b.wag));
+        }
+        sniffPeak = Math.max(sniffPeak, brain.state.boxSniff ?? 0);
+        jumpAirPeak = Math.max(jumpAirPeak, brain.state.airborne);
+        if (b?.phase === 'inside' && b.peek > 0.9) return true;
+      }
+      return false;
+    })();
+    check('依次经历掉落、靠近、嗅两下、跳进纸箱并探眼',
+      reachedInside && sawPhases.has('drop') && sawPhases.has('approach') && sawPhases.has('sniff') && sawPhases.has('jump') &&
+      sniffPeak > 0.5 && jumpAirPeak > 40 && foldPeak >= 0.99,
+      `phases=${[...sawPhases].join('→')} sniff=${sniffPeak.toFixed(2)} air=${jumpAirPeak.toFixed(0)}`);
+
+    // 多推进几帧确认露出尾巴也在缓慢摇晃
+    await watch(350, () => {
+      const b = boxOf();
+      if (b?.phase === 'inside') insideWagPeak = Math.max(insideWagPeak, Math.abs(b.wag));
+    });
+    const peekBox = boxOf()!;
+    check('探头时纸箱稳鼓、尾巴轻甩', peekBox.peek > 0.9 && peekBox.bulge >= 0.95 && insideWagPeak > 0.2,
+      `peek=${peekBox.peek.toFixed(2)} bulge=${peekBox.bulge.toFixed(2)} wag=${insideWagPeak.toFixed(2)}`);
+
+    const bodyHit = brain.cardboardBoxHitTest(peekBox.x, 284 - 25);
+    const earHit = brain.cardboardBoxHitTest(peekBox.x + 15, 284 - 68);
+    const tailHit = brain.cardboardBoxHitTest(peekBox.x + peekBox.tailSide * 55, 284 - 35);
+    check('箱身、尖耳和箱外尾巴都可点中', bodyHit && earHit && tailHit, `body=${bodyHit} ear=${earHit} tail=${tailHit}`);
+
+    // 第 1 次戳：猛地顶开箱盖伸爪拍开，随后盖死装死
+    check('第 1 次戳纸箱触发伸爪拍击', brain.cardboardBoxPoke(peekBox.x + 12, 284 - 30) && boxOf()?.phase === 'swat');
+    let maxLid1 = 0, maxPaw1 = 0;
+    await watch(750, () => {
+      const b = boxOf();
+      if (b?.phase === 'swat') {
+        maxLid1 = Math.max(maxLid1, b.lid);
+        maxPaw1 = Math.max(maxPaw1, b.paw);
+      }
+    });
+    const dead1 = boxOf()!;
+    check('拍完后盖回箱盖装死（眼耳收起、尾巴不动）',
+      maxLid1 > 0.8 && maxPaw1 > 0.8 && dead1.phase === 'inside' && dead1.playingDead && dead1.peek === 0 && dead1.wag === 0,
+      `lid=${maxLid1.toFixed(2)} paw=${maxPaw1.toFixed(2)}`);
+
+    // 第 2 次戳（装死状态下仍可再次暗算，Useless Box 既视感）
+    await wait(300);
+    check('装死期间再戳也能再次顶盖暗算', brain.cardboardBoxPoke(dead1.x - 14, 284 - 28) && boxOf()?.swatCount === 2);
+    check('第 2 次拍完继续盖回装死', await until(() => {
+      const b = boxOf();
+      return b?.phase === 'inside' && b.playingDead && b.swatCount === 2;
+    }, 1500));
+
+    // 停一停，猫会小心翼翼重新探头看你
+    let repeekWag = 0;
+    const repeeked = await (async () => {
+      for (let t = 0; t < 3200; t += 1000 / 60) {
+        tick(1 / 60);
+        const b = boxOf();
+        if (b && b.phase === 'inside' && !b.playingDead) {
+          repeekWag = Math.max(repeekWag, Math.abs(b.wag));
+          if (b.peek > 0.8 && repeekWag > 0.1) return true;
+        }
+      }
+      return false;
+    })();
+    check('装死一会儿后重新小心探头并甩尾', repeeked);
+
+    // 第 3 次戳：最后一击，之后跳出纸箱得意收尾
+    const b3 = boxOf()!;
+    check('第 3 次戳纸箱触发终结暗算', brain.cardboardBoxPoke(b3.x + 8, 284 - 25) && boxOf()?.swatCount === 3);
+    check('三次暗算后自动跳出并得意恢复待机', await until(() => brain.state.activity === 'idle' && !boxOf() && brain.state.expression === 'smug', 6000));
+  }
 
   if (scenario === 'quiet') {
     brain.settings.quiet = true;
@@ -332,7 +542,8 @@ async function run() {
     const during = await until(() => brain.state.purring, 2200);
     brain.poke('head');
     await wait(500);
-    check('戳穿时嘴硬', during && !brain.state.nuzzle && document.querySelector('.bubble-text')?.textContent === '怎么又是你？');
+    const retort = document.querySelector('.bubble-text')?.textContent ?? '';
+    check('戳穿时嘴硬', during && !brain.state.nuzzle && pet.lines.nuzzlePoke.includes(retort), retort);
 
     for (const [x, roam] of [[world.area.x + world.area.w - 66, true], [mid, false]] as const) {
       await ready(x, roam);

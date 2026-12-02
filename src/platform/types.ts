@@ -35,6 +35,8 @@ export interface GlobalInput {
 /** 桌面上的一个应用窗口（逻辑像素，屏幕坐标，可见边框） */
 export interface WinInfo {
   hwnd: number;
+  /** 关闭键图标中心，与窗口边框使用同一套屏幕坐标。 */
+  closeButton?: { x: number; y: number };
   x: number;
   y: number;
   w: number;
@@ -57,14 +59,27 @@ export type Hotkey = 'laser' | 'feed' | 'escape';
 /** 特效层：off 隐藏；passive 显示但鼠标穿透（飞行的小鱼干）；laser 接管鼠标、隐藏光标 */
 export type OverlayMode = 'off' | 'passive' | 'laser';
 
+export type CupOverlayPhase = 'appear' | 'slide' | 'fall' | 'shatter';
+
+export interface CupOverlayState {
+  side: 1 | -1;
+  x: number;
+  y: number;
+  rot: number;
+  phase: CupOverlayPhase;
+  progress: number;
+  size?: number;
+}
+
 /** 特效层要画的东西（屏幕逻辑坐标） */
 export interface OverlayState {
   laser: boolean;
   /** size：小鱼干相对原画的大小，跟随桌宠大小 */
   fish: { x: number; y: number; rot: number; size?: number } | null;
+  cup: CupOverlayState | null;
 }
 
-export type MenuAction = 'treat' | 'toggle-laser' | 'toggle-visible' | 'quit';
+export type MenuAction = 'treat' | 'toggle-laser' | 'cardboard-box' | 'toggle-visible' | 'quit';
 
 /**
  * 平台适配层：Tauri 桌面版与浏览器预览版实现同一接口，
@@ -79,11 +94,13 @@ export interface Platform {
   getWorkArea(x: number, y: number): Promise<Rect>;
   /** 所有显示器的工作区 */
   getMonitors(): Promise<Rect[]>;
-  /** 前台窗口 / 落脚窗口的变化（约 30Hz，有变化才回调） */
+  /** 前台窗口 / 落脚窗口的变化。跟踪落脚窗口时会按高频位置快照回调。 */
   onDesktopWindows(cb: (w: DesktopWindows) => void): void;
   /** 观察起跳目标或脚下窗沿。重复设置会重新确认窗口是否存在。 */
   setPerchTarget(hwnd: number | null): void;
   setClickThrough(ignore: boolean): void;
+  /** 爪尖命中后，在鼠标仍停在点击点附近时短推一次。点为窗口内逻辑坐标。 */
+  swatCursor(point: { x: number; y: number }, side: -1 | 1): void;
   onGlobalInput(cb: (input: GlobalInput) => void): void;
   onMenuAction(cb: (action: MenuAction) => void): void;
   isPetVisible(): Promise<boolean>;

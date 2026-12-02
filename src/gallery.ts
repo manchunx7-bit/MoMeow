@@ -41,6 +41,8 @@ const cases: [string, Activity, Expression, Partial<PetState>?][] = [
   ['跳跃中 leap', 'leap', 'curious', { facing: 1 }],
   ['窗口上发呆 ledge', 'idle', 'neutral', { ledge: true, lookAt: { x: 120, y: 340 } }],
   ['窗口上睡觉 ledge', 'sleep', 'asleep', { ledge: true }],
+  ['窗沿推水杯 cupPush', 'cupPush', 'smug', { ledge: true, facing: 1, lookAt: { x: 40, y: 180 }, ledgePrank: { phase: 'push2', progress: 0.55, paw: 1, tip: { x: 204, y: 270 }, peek: 0 } }],
+  ['举爪威胁关闭键 threatClose', 'threatClose', 'smug', { ledge: true, facing: 1, activityTime: 2.0, closeThreatTip: { x: PET_X + 49, y: GROUND_Y + 7 }, lookAt: { x: PET_X - 22, y: GROUND_Y - 140 } }],
   ['右边缘探头 peek', 'peek', 'curious', { peek: 1, facing: -1, lookAt: { x: 40, y: 200 } }],
   ['追红点冲刺 chase', 'chase', 'hunt', { moveSpeed: 520, facing: 1, lookAt: { x: 290, y: 270 } }],
   ['急刹滑铲 skid', 'chase', 'hunt', { moveSpeed: 260, skid: 1, facing: 1, lookAt: { x: 60, y: 270 } }],
@@ -71,7 +73,7 @@ const items = animatedCases.map(([label, activity, expression, extra]) => {
   const r = pet.createRenderer();
   const state: PetState = {
     time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, nuzzle: null, ledge: false, windowSlip: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
   };
   if (activity === 'typing') setInterval(() => r.trigger('tap'), 180);
   return { canvas, r, state };
@@ -95,6 +97,18 @@ const render = (dt: number) => {
       ctx.fillRect(PET_X - 130, GROUND_Y, 260, 30);
       ctx.fillStyle = '#f7f4ee';
       ctx.fillRect(PET_X - 130, GROUND_Y + 30, 260, 100);
+      if (it.state.activity === 'threatClose') {
+        const bx = PET_X + 49, by = GROUND_Y + 15;
+        ctx.strokeStyle = '#7b4f4f';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bx - 4.5, by - 4.5);
+        ctx.lineTo(bx + 4.5, by + 4.5);
+        ctx.moveTo(bx + 4.5, by - 4.5);
+        ctx.lineTo(bx - 4.5, by + 4.5);
+        ctx.stroke();
+      }
     }
     it.r.draw(ctx);
     if (it.state.peek) {
@@ -125,7 +139,7 @@ if (params.has('walk')) {
   const r = pet.createRenderer();
   const state: PetState = {
     time: 0, activity: (params.get('act') as PetState['activity']) || 'walk', activityTime: 1, expression: 'neutral', facing, lookAt: { x: PET_X + facing * 200, y: GROUND_Y - 120 }, moveSpeed: speed * facing,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, nuzzle: null, ledge: false, windowSlip: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
   };
   const fullCycle = pet.stridePixels(state.activity, speed) / (speed || pet.personality.walkSpeed);
   const cycle = Number(params.get('cycle')) || fullCycle;
@@ -172,7 +186,7 @@ if (params.has('overlay')) {
     const ctx = canvas.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const v = new OverlayView();
-    v.scene = { laser: true, fish: { x: 470, y: 90, rot: 0.6 } };
+    v.scene = { laser: true, fish: { x: 470, y: 90, rot: 0.6 }, cup: null };
     // 光标沿一条弧线快速划过：余晖拖尾
     for (let i = 0; i <= 12; i++) {
       v.cursor = { x: 80 + i * 22, y: 170 - Math.sin(i / 4) * 60 };

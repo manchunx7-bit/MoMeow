@@ -1,3 +1,5 @@
+import type { CardboardTheme } from '../types';
+
 /**
  * 毛色配置：同一副猫骨架，换一套 Coat 就是另一个品种。
  * 颜色用 0xRRGGBB 的地方，会在正面（坐姿）与侧身（走路）两套明暗之间插值。
@@ -46,12 +48,122 @@ export interface Build {
   pawScale: number;
   /** 鼻子和嘴的整体缩放 */
   muzzleScale: number;
+  /** 耳朵高度倍率 */
+  earScale: number;
+  /** 尾巴粗细倍率 */
+  tailWidth: number;
+  /** 胸前奶毛大小倍率 */
+  bibScale: number;
+  /** 脸型宽高比（>1 更宽圆包子脸，<1 更窄俊俏） */
+  headAspect: number;
+  /** 下颊腮帮鼓度 0~0.18 */
+  jowlFluff: number;
+  /** 长毛蓬松云朵轮廓（布偶） */
+  fluffyContour: boolean;
+  /** 立体 ω 小面包嘴套鼓包 */
+  muzzlePuff: boolean;
+  /** 耳根宽度（弧度半宽，默认 0.48） */
+  earWidth: number;
+  /** 耳尖圆钝度 0~1（1 = 泰迪圆耳） */
+  earRound: number;
+  /** 耳朵在头骨上的张开角（默认 0.59） */
+  earSpread: number;
+  /** 耳尖聪明毛（狸花） */
+  earLynxTuft: boolean;
+  /** 一侧耳朵俏皮微歪（奶牛猫） */
+  earCrooked: number;
+  /** 眼型风格 */
+  eyeStyle: 'round' | 'almond' | 'cozy' | 'doll' | 'goofy';
+  /** 常态柔和压眼皮（眯眼惬意感） */
+  lidBias: number;
+  /** 瞳孔大小倍率 */
+  pupilScale: number;
+  /** 外眼角小睫毛（三花） */
+  lashes: boolean;
+  /** 梨形胖肚鼓度（坐姿更宽、走路带小肚腩） */
+  bodyPear: number;
+  /** 环绕脖颈的长毛大围脖（布偶） */
+  mane: boolean;
+  /** 呆毛风格 */
+  cowlickStyle: 'single' | 'wild';
+  /** 尾巴轮廓风格 */
+  tailStyle: 'normal' | 'thick' | 'sleek' | 'plume';
+  /** 常态温柔/高冷眼皮倾角：>0 外挑高冷/傲娇，<0 微垂慵懒 */
+  slantBias: number;
+  /** 常态闭嘴造型：标准 w / 满足笑弧 / 冷淡抿平 / 傲娇露小尖牙 */
+  mouthRest: 'w' | 'smile' | 'flat' | 'fang';
+  /** 常态不自觉露出的小粉舌头量 0~1 */
+  blepRest: number;
+  /** 正面发呆时的微歪头角度（弧度） */
+  headTiltBias: number;
+  /** 常态耳朵松弛/竖立偏置：>0 松弛外展，<0 机警直立 */
+  earRestBias: number;
+  /** 呆傻微斗鸡/偏焦眼神强度 0~1 */
+  goofyGaze: number;
+  /** 待机呼吸节奏倍率（<1 更慢更沉稳慵懒） */
+  breathRate: number;
+  /** 眼神高光加成：'soft' 清亮温润 / 'star' 梦幻星光 */
+  eyeSparkle: 'none' | 'soft' | 'star';
 }
 
 export const DEFAULT_BUILD: Build = {
   headScale: 1, bodyH: 1, bodyW: 1, eyeSize: 1, eyeSpread: 0.44, eyeY: 0, pupilBias: 0, glossyEyes: false,
   cheekFluff: 1, chestTuft: false, earTufts: false, cowlick: false, blushBase: 0, lidRest: 0, seat: 'pads', pawScale: 1, muzzleScale: 1,
+  earScale: 1, tailWidth: 1, bibScale: 1,
+  headAspect: 1, jowlFluff: 0, fluffyContour: false, muzzlePuff: false,
+  earWidth: 0.48, earRound: 0, earSpread: 0.59, earLynxTuft: false, earCrooked: 0,
+  eyeStyle: 'round', lidBias: 0, pupilScale: 1, lashes: false,
+  bodyPear: 0, mane: false, cowlickStyle: 'single', tailStyle: 'normal',
+  slantBias: 0, mouthRest: 'w', blepRest: 0, headTiltBias: 0, earRestBias: 0, goofyGaze: 0, breathRate: 1, eyeSparkle: 'none',
 };
+
+export interface CoatMarkings {
+  face?:
+    | {
+        kind: 'bicolor';
+        mode: 'whiteBlaze' | 'colorCap';
+        bangs?: 'v' | 'heart';
+        color: string;
+        shade?: string;
+        peakY: number;
+        spread?: number;
+        softness?: number;
+      }
+    | {
+        kind: 'calico';
+        leftColor: string;
+        leftShade?: string;
+        rightColor: string;
+        rightShade?: string;
+      }
+    | {
+        kind: 'tuxedoQuirky';
+        color: string;
+        shade?: string;
+        peakY: number;
+        smudge?: boolean;
+      };
+  tabby?: {
+    color: string;
+    softColor?: string;
+    style: 'mackerel' | 'classic' | 'capOnly';
+    forehead?: number;
+    eyeliner?: boolean;
+    eyeRings?: string;
+    muzzlePad?: string;
+  };
+  body?:
+    | { kind: 'tuxedo'; color: string; chestWidth?: number }
+    | { kind: 'saddle'; color: string; shade?: string; frontShoulder?: number }
+    | { kind: 'calico'; orange: string; dark: string };
+  legs?:
+    | { kind: 'bands'; color: string }
+    | { kind: 'socks'; color: string; height?: number };
+  tail?:
+    | { kind: 'rings'; color: string; tipColor?: string }
+    | { kind: 'tip'; color: string }
+    | { kind: 'calico'; orange: string; dark: string };
+}
 
 export interface Coat {
   build?: Partial<Build>;
@@ -108,11 +220,23 @@ export interface Coat {
   bean: string;
   /** 浅色猫在白色标题栏上需要一圈淡淡的轮廓阴影 */
   edgeShade: number;
+  /** 水光眼叠加色调（默认冷蓝） */
+  gloss?: { top: string; glow: string; rim: string };
+  /** 耳内绒毛颜色 */
+  earTuftColor?: string;
+  /** 左右耳独立颜色覆盖 [左耳, 右耳] */
+  earColors?: readonly [string, string];
+  /** 头顶呆毛独立颜色 */
+  cowlickColor?: string;
+  /** 头顶/耳边特色装饰物 */
+  headProp?: 'tangerine' | 'sakura';
+  /** 斑纹、双色开脸、三花色块等花色配置 */
+  markings?: CoatMarkings;
   accessory: {
-    kind: 'bell' | 'bow';
+    kind: 'bell' | 'bow' | 'crookedBow' | 'bandana' | 'scarf' | 'pearl' | 'koban' | 'fishTag' | 'none';
     band: string;
     bandShade: string;
-    /** 铃铛：高光、主色、暗部、线；领结：高光、主色、暗部、结 */
+    /** 铃铛：高光、主色、暗部、线；领结/围巾/配饰主色表 */
     trim: readonly [string, string, string, string];
   };
 }
@@ -259,3 +383,56 @@ export const SIAMESE_KITTEN: Coat = {
   edgeShade: 0.11,
   accessory: { kind: 'bow', band: '#3a72c4', bandShade: 'rgba(24,52,98,1)', trim: ['#8fc0f6', '#4a86d6', '#2856a0', '#1f4a8a'] },
 };
+
+function hexToRgbTuple(hex: string): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return '255, 204, 61';
+  return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
+}
+
+const rgbHex = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`;
+
+/** 从角色毛色生成纸箱暗算时的局部（耳、眼、尾、爪）配色。 */
+export function cardboardThemeFromCoat(coat: Coat): CardboardTheme {
+  const pupilBias = coat.build?.pupilBias ?? 0;
+  const eyeGlow = hexToRgbTuple(coat.iris[1]);
+  const earSides = coat.earColors;
+  if (coat.edgeShade === 0) {
+    // 黑猫：耳、尾、手臂沿用墨丸的暗色；穿白袜的（如奶牛猫）探出来的爪子用脚掌颜色。
+    const feet = coat.feet?.front;
+    return {
+      ear: ['#383242', '#1d1c26'],
+      earSides,
+      earRim: 'rgba(185, 175, 205, 0.28)',
+      innerEar: coat.innerEar[0],
+      eyeGlow,
+      iris: coat.iris,
+      pupil: coat.pupil,
+      pupilBias,
+      tail: ['#2a2433', '#181620'],
+      tailRim: 'rgba(185, 175, 205, 0.30)',
+      arm: ['#1d1c26', '#332d3b'],
+      paw: feet ? rgbHex(feet[1]) : '#24202c',
+      toe: feet ? rgbHex(feet[2]) : '#2d2836',
+      pawRim: 'rgba(185, 175, 205, 0.25)',
+      bean: coat.bean,
+    };
+  }
+  return {
+    ear: [coat.points?.ear ?? coat.legs.foreNear[2], coat.legs.foreNear[0]],
+    earSides,
+    earRim: 'rgba(92, 66, 52, 0.32)',
+    innerEar: coat.innerEar[0],
+    eyeGlow,
+    iris: coat.iris,
+    pupil: coat.pupil,
+    pupilBias,
+    tail: [rgbHex(coat.tail.side[2]), rgbHex(coat.tail.side[0])],
+    tailRim: 'rgba(255, 250, 240, 0.42)',
+    arm: [coat.legs.foreNear[0], coat.legs.foreNear[2]],
+    paw: coat.legs.foreNear[2],
+    toe: coat.points?.ear ?? coat.legs.foreNear[2],
+    pawRim: 'rgba(92, 66, 52, 0.32)',
+    bean: coat.bean,
+  };
+}

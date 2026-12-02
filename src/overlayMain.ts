@@ -5,11 +5,8 @@
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { OverlayView } from './overlay/view';
-
-interface PhysState {
-  laser: boolean;
-  fish: { x: number; y: number; rot: number; size?: number } | null;
-}
+import type { OverlayState } from './platform/types';
+import { projectOverlay } from './platform/overlay';
 
 async function main() {
   const win = getCurrentWindow();
@@ -26,9 +23,8 @@ async function main() {
   await listen<{ x: number; y: number }>('global-input', ({ payload }) => {
     view.cursor = toLocal(payload.x, payload.y);
   });
-  await listen<PhysState>('overlay-state', ({ payload }) => {
-    const f = payload.fish;
-    view.scene = { laser: payload.laser, fish: f && { ...toLocal(f.x, f.y), rot: f.rot, size: f.size } };
+  await listen<OverlayState>('overlay-state', ({ payload }) => {
+    view.scene = projectOverlay(payload, 1 / scale, origin);
   });
   // 激光笔模式下右键 = 退出
   window.addEventListener('contextmenu', (e) => {

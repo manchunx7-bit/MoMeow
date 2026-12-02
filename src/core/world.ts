@@ -4,9 +4,9 @@ import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './stage';
 
 const GRAVITY = 2600;
 const SLIP_GRAVITY = 1850;
-// 窗口静止时原生层只报告变化。偶尔复核一次，让漏掉的关闭通知也能恢复。
-const RECHECK_PERCH = 0.8;
-const EXPIRE_PERCH = 2;
+// 原生心跳间隔 250ms。漏报时主动复核，恢复动画后也给活着的窗口一次应答机会。
+const RECHECK_PERCH = 0.4;
+const PERCH_REPLY_TIMEOUT = 0.6;
 
 /** 宠物脚下踩着的东西：某块屏幕的任务栏，或者某个应用窗口的顶边 */
 export type Surface = { kind: 'ground'; mon: number } | { kind: 'ledge'; hwnd: number };
@@ -48,8 +48,10 @@ export class World {
   private leaping = false;
   private foregroundLanding = false;
   private watchedHwnd: number | null = null;
-  private watchAge = 0;
+  private watchConfirmedAt = 0;
+  private watchProbeAt: number | null = null;
   private slipFromY: number | null = null;
+  private lastSlipStepAt = 0;
   private grab = { x: 0, y: 0 };
   /** 平滑后的拖拽速度，用于身体摆荡和"扔出去" */
   dragVel = { x: 0, y: 0 };
@@ -63,7 +65,10 @@ export class World {
   onKnocked: ((reason: KnockReason) => void) | null = null;
   onMonitorChange: ((from: number, to: number) => void) | null = null;
 
-  constructor(private platform: Pick<Platform, 'onDesktopWindows' | 'setPerchTarget' | 'getWindowPos' | 'getMonitors' | 'setWindowPos'>) {
+  constructor(
+    private platform: Pick<Platform, 'onDesktopWindows' | 'setPerchTarget' | 'getWindowPos' | 'getMonitors' | 'setWindowPos'>,
+    private now = () => performance.now() / 1000,
+  ) {
     platform.onDesktopWindows((w) => this.onDesktop(w));
   }
 
@@ -217,6 +222,11 @@ export class World {
   landingYAt(x: number, fromY: number): number {
     const L = this.onLedge ? this.ledge : null;
     if (L && x > L.x + 10 && x < L.x + L.w - 10 && fromY <= L.y + 2) return L.y;
+    return this.taskbarYAt(x, fromY);
+  }
+
+  /** 投影到落点所在显示器的任务栏，忽略脚下窗沿。 */
+  taskbarYAt(x: number, fromY: number): number {
     const under = this.monitors.filter((m) => x >= m.x && x < m.x + m.w && m.y + m.h >= fromY);
     if (under.length) return Math.min(...under.map((m) => m.y + m.h));
     const m = this.monitors[this.monitorIndexAt(x, fromY)];
@@ -345,7 +355,8 @@ export class World {
   private watchWindow(hwnd: number | null) {
     if (this.watchedHwnd === hwnd) return;
     this.watchedHwnd = hwnd;
-    this.watchAge = 0;
+    this.watchConfirmedAt = this.now();
+    this.watchProbeAt = null;
     this.platform.setPerchTarget(hwnd);
   }
 
@@ -359,8 +370,12 @@ export class World {
   private knock(reason: KnockReason) {
     const v = this.ledgeVel;
     const alreadyAirborne = this.falling;
+    if (reason === 'gone' && this.fg?.hwnd === this.watchedHwnd) this.fg = null;
     this.leaveSurface();
-    if (reason === 'gone') this.slipFromY = this.petScreenY;
+    if (reason === 'gone') {
+      this.slipFromY = this.petScreenY;
+      this.lastSlipStepAt = this.now();
+    }
     this.falling = true;
     this.leaping = false;
     this.leapTarget = null;
@@ -380,10 +395,10 @@ export class World {
     this.fg = w.fg;
     const hwnd = this.watchedHwnd;
     if (hwnd === null || w.perchTarget !== hwnd) return;
-    this.watchAge = 0;
+    this.watchConfirmedAt = this.now();
+    this.watchProbeAt = null;
     const p = w.perch;
     if (!p || p.hwnd !== hwnd || p.maximized) {
-      if (this.fg?.hwnd === hwnd) this.fg = null;
       this.knock('gone');
       return;
     }
@@ -397,17 +412,29 @@ export class World {
       return;
     }
     if (!this.onLedge || !this.ledge) return;
-    // 跟着窗口移动
-    const now = performance.now() / 1000;
-    const dt = Math.max(0.016, now - this.ledgeT);
+    // 以原始窗沿的位置差带着猫走，保留它自己横向迈出的步子。
+    const now = this.now();
+    const dt = Math.max(1 / 240, now - this.ledgeT);
     this.ledgeT = now;
     const dx = p.x - this.ledge.x;
     const dy = p.y - this.ledge.y;
+    const px = this.petScreenX + dx;
+    const mon = this.monitorIndexAt(px, p.y);
+    const area = this.monitors[mon];
+    // 有些应用关闭到托盘时把 HWND 移出桌面。从最后看得见的位置掉下来。
+    if (px < area.x || px >= area.x + area.w || p.y < area.y || p.y >= area.y + area.h) {
+      this.knock('gone');
+      return;
+    }
     const k = 1 - Math.exp(-dt / 0.06);
     this.ledgeVel.x += (dx / dt - this.ledgeVel.x) * k;
     this.ledgeVel.y += (dy / dt - this.ledgeVel.y) * k;
     this.x += dx;
+    this.y = p.y - GROUND_Y;
+    this.mon = mon;
     this.ledge = p;
+    // 整块画好的透明窗口可以立即平移，和猫自身动画的帧率相互独立。
+    if (dx || dy) this.flush();
     this.perchIsForeground = w.fg?.hwnd === p.hwnd;
 
     // 猛甩：速度过快，或者快速来回反向
@@ -432,13 +459,24 @@ export class World {
 
   update(dt: number) {
     if (this.watchedHwnd !== null) {
-      const age = this.watchAge;
-      this.watchAge += dt;
-      if (this.watchAge >= EXPIRE_PERCH) this.knock('gone');
-      else if (age < RECHECK_PERCH && this.watchAge >= RECHECK_PERCH) this.platform.setPerchTarget(this.watchedHwnd);
+      const now = this.now();
+      if (this.watchProbeAt !== null) {
+        if (now - this.watchProbeAt >= PERCH_REPLY_TIMEOUT) this.knock('gone');
+      } else if (now - this.watchConfirmedAt >= RECHECK_PERCH) {
+        this.watchProbeAt = now;
+        this.platform.setPerchTarget(this.watchedHwnd);
+      }
     }
-    if (this.falling && !this.dragging) this.integrate(dt);
-    else if (!this.dragging) {
+    if (this.falling && !this.dragging) {
+      if (this.slipFromY === null) this.integrate(dt);
+      else {
+        // WebView 暂停绘制后，用真实经过的下落时间补上物理步，脚不会悬在旧位置。
+        const now = this.now();
+        const elapsed = Math.min(2, Math.max(dt, now - this.lastSlipStepAt));
+        this.lastSlipStepAt = now;
+        for (let left = elapsed; left > 0 && this.falling; left -= 1 / 60) this.integrate(Math.min(left, 1 / 60));
+      }
+    } else if (!this.dragging) {
       this.y = this.groundY;
       this.dragVel.x *= Math.exp(-6 * dt);
       this.dragVel.y *= Math.exp(-6 * dt);
@@ -499,7 +537,9 @@ export class World {
         this.ledge = hit.win;
         this.surface = { kind: 'ledge', hwnd: hit.win.hwnd };
         this.ledgeVel = { x: 0, y: 0 };
-        this.ledgeT = performance.now() / 1000;
+        this.ledgeT = this.now();
+        this.lastFlipT = -Infinity;
+        this.lastVxSign = 0;
         this.perchIsForeground = this.fg?.hwnd === hit.win.hwnd;
         this.mon = this.monitorIndexAt(cx, hit.y);
       } else {
@@ -535,9 +575,12 @@ export class World {
     this.x = (this.x + PET_X) * r - PET_X;
     this.y = (this.y + GROUND_Y) * r - GROUND_Y;
     this.monitors = this.monitors.map(scaled);
-    if (this.ledge) this.ledge = scaled(this.ledge);
-    if (this.fg) this.fg = scaled(this.fg);
-    if (this.leapTarget) this.leapTarget = scaled(this.leapTarget);
+    const scaleWindow = (w: WinInfo): WinInfo => ({ ...scaled(w),
+      closeButton: w.closeButton && { x: w.closeButton.x * r, y: w.closeButton.y * r },
+    });
+    if (this.ledge) this.ledge = scaleWindow(this.ledge);
+    if (this.fg) this.fg = scaleWindow(this.fg);
+    if (this.leapTarget) this.leapTarget = scaleWindow(this.leapTarget);
     if (this.slipFromY !== null) this.slipFromY *= r;
     this.vx *= r;
     this.vy *= r;

@@ -43,7 +43,7 @@ export function template() {
       .map(
         (pet) => `<button type="button" role="option" aria-selected="false" data-pet="${pet.id}">
       <canvas class="face" data-face="${pet.id}" aria-hidden="true"></canvas>
-      <span class="pet-copy"><strong>${pet.name}</strong><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
+      <span class="pet-copy"><span class="pet-head"><strong>${pet.name}</strong><em class="pet-species">${pet.species}</em></span><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
       )
       .join('')}
   </div>`
@@ -59,9 +59,12 @@ export function template() {
     .join('')}</div>
 
   <nav class="tiles" aria-label="互动">
-    ${tile('stroke', '摸摸', 'paw', '摸摸头 · 也可以在头上来回轻划')}
+    ${tile('stroke', '摸摸', 'paw', '鼠标停在两耳之间，轻轻来回挠')}
     ${tile('treat', '小鱼干', 'fish', '扔小鱼干 · Ctrl+Alt+F')}
     ${tile('laser', '激光笔', 'laser', '玩激光笔 · Ctrl+Alt+L')}
+    ${tile('cupPush', '推水杯', 'cup', '跳上窗沿，慢动作把水杯推下去')}
+    ${tile('cardboardBox', '液体猫', 'box', '召唤纸箱暗算：猫会钻进去并拍开光标')}
+    ${tile('threatClose', '举爪吓唬', 'window', '让它把爪子悬在窗口的 × 上方')}
     ${tile('sleep', '睡觉', 'moon', '哄它睡觉')}
   </nav>
 

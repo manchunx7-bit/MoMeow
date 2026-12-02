@@ -20,11 +20,12 @@ function desktop() {
   let fg: WinInfo | null = win, perch: number | null = null;
   let receive: (e: DesktopWindows) => void;
   const notify = () => receive({ fg: fg && { ...fg }, perch: open.find(w => w.hwnd === perch) ?? null, perchTarget: perch });
+  let clock = 0;
   const world = new World({
     onDesktopWindows: cb => { receive = cb; },
     setPerchTarget: id => { perch = id; notify(); }, setWindowPos() {},
     getWindowPos: async () => ({ x: 0, y: 0 }), getMonitors: async () => [area],
-  });
+  }, () => clock);
   world.monitors = [area];
   world.setPetX(win.x + win.w / 2);
   world.update(0);
@@ -49,12 +50,13 @@ function desktop() {
       const mouse = mode === 'mouse' || mode === 'sparse';
       idle = keys || mouse ? 0 : idle + dt;
       cursorIdle = mouse ? 0 : cursorIdle + dt;
+      clock += dt;
       world.update(dt);
       const x = world.petScreenX;
       const cursor = input.cursor ?? { x: 80 + (mouse ? frame % 100 : 0), y: 800 };
       brain.update(dt, { cursor: world.toLocal(cursor.x, cursor.y), cursorKnown: input.cursorKnown, caret: keys ? input.caret : null,
         cursorIdle, cursorSpeed: mouse ? 30 : 0,
-        userIdle: idle, keys, enter: 0, back: 0, space: 0, hover: null });
+        userIdle: idle, keys, enter: 0, back: 0, space: 0, pointerDown: false, hover: null });
       renderer.update(dt, brain.state, world.petScreenX - x);
       if (observe?.()) { frame++; return true; }
     }
@@ -228,7 +230,7 @@ function workAttention(check: Check) {
   check('鼠标静止或尚未出现，眼神跟随编辑器插入点', at(caret));
   const first = desktop();
   first.brain.update(dt, { cursor: { x: 50, y: 150 }, cursorKnown: true, cursorIdle: 0, cursorSpeed: 0,
-    userIdle: 0, keys: 1, caret, hover: null, enter: 0, back: 0, space: 0 });
+    userIdle: 0, keys: 1, caret, pointerDown: false, hover: null, enter: 0, back: 0, space: 0 });
   check('第一下键同时带来鼠标坐标，也优先看实际插入点', first.brain.state.lookAt?.x === first.world.toLocal(caret.x, caret.y).x);
   input.cursorKnown = true;
   const parked = { x: -2200, y: 280 };

@@ -1,4 +1,5 @@
 import { GROUND_Y, PET_X } from '../core/stage';
+import { projectOverlay } from './overlay';
 import type { DesktopWindows, Platform, Rect, WinInfo } from './types';
 
 /** 可选的桌宠大小（相对原画的倍数）。 */
@@ -27,7 +28,12 @@ export function withZoom(base: Platform, initial: number) {
   let z = initial;
   let anchor = { x: PET_X * (z - 1), y: GROUND_Y * (z - 1) };
   const rect = <T extends Rect>(r: T): T => ({ ...r, x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z });
-  const win = (w: WinInfo | null) => w && rect(w);
+  const win = (w: WinInfo | null): WinInfo | null => {
+    if (!w) return null;
+    // 自绘标题栏有时只提供边框。估算使用屏幕逻辑像素，按钮尺寸独立于桌宠大小。
+    const button = w.closeButton ?? { x: w.x + w.w - 23, y: w.y + 16 };
+    return { ...rect(w), closeButton: { x: button.x / z, y: button.y / z } };
+  };
 
   const platform: Platform = {
     ...base,
@@ -58,8 +64,7 @@ export function withZoom(base: Platform, initial: number) {
       );
     },
     sendOverlay(state) {
-      const f = state.fish;
-      base.sendOverlay({ ...state, fish: f && { ...f, x: f.x * z, y: f.y * z, size: (f.size ?? 1) * z } });
+      base.sendOverlay(projectOverlay(state, z));
     },
   };
 

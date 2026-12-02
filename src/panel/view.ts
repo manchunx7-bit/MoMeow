@@ -36,8 +36,11 @@ const activityLabels: Record<Activity, string> = {
   prepLeap: '准备起跳',
   leap: '轻轻一跃',
   peek: '探头看着你',
+  cupPush: '盯上了窗边的水杯',
+  cardboardBox: '在任务栏玩纸箱',
   chase: '正在追逐',
   facepaw: '用小爪捂着脸',
+  threatClose: '举爪威胁关闭键',
 };
 
 export function mountPanel(
@@ -128,6 +131,7 @@ export function mountPanel(
     const previous = state;
     state = next;
     online = true;
+    find<HTMLButtonElement>('.tile.cardboardBox').hidden = false;
     if (previous?.petId !== next.petId) {
       const pet = getPet(next.petId);
       find('#pet-name').textContent = pet.name;
@@ -142,7 +146,7 @@ export function mountPanel(
     card.dataset.mood = !next.visible ? 'away' : resting(next.activity) ? 'rest' : 'awake';
 
     // 收起时，第一个按钮直接变成“叫它回来”，不需要用户去找。
-    if (next.visible) setTile(stroke, 'stroke', '摸摸', 'paw', '摸摸头 · 也可以在猫头上来回轻划');
+    if (next.visible) setTile(stroke, 'stroke', '摸摸', 'paw', '鼠标停在两耳之间，轻轻来回挠');
     else setTile(stroke, 'show', '叫回来', 'eye', `让${name}回到桌面`);
     const asleep = next.activity === 'sleep';
     setTile(rest, asleep ? 'wake' : 'sleep', asleep ? '叫醒' : '睡觉', asleep ? 'sunrise' : 'moon', asleep ? `轻轻叫醒${name}` : '哄它睡觉');

@@ -12,6 +12,7 @@
   --muted: #6d776f;
   --faint: #9aa29b;
   --card: rgb(252 251 247 / 0.97);
+  --card-solid: #fcfbf7;
   --surface: rgb(29 42 35 / 0.04);
   --surface-hover: rgb(29 42 35 / 0.07);
   --line: rgb(29 42 35 / 0.08);
@@ -31,6 +32,8 @@
   --t-laser-bg: #f8e2dc;
   --t-sleep: #5c5aa0;
   --t-sleep-bg: #e7e6f5;
+  --t-box: #9a6032;
+  --t-box-bg: #f2e0cc;
   --v-energy: #d5a440;
   --v-fun: #5d9a78;
   --v-affection: #d9715d;
@@ -49,6 +52,7 @@
     --muted: #a3ada5;
     --faint: #737d76;
     --card: rgb(32 37 34 / 0.97);
+    --card-solid: #202522;
     --surface: rgb(255 255 255 / 0.045);
     --surface-hover: rgb(255 255 255 / 0.08);
     --line: rgb(255 255 255 / 0.07);
@@ -67,6 +71,8 @@
     --t-laser-bg: rgb(240 138 114 / 0.14);
     --t-sleep: #a5a3ec;
     --t-sleep-bg: rgb(165 163 236 / 0.15);
+    --t-box: #d49a63;
+    --t-box-bg: rgb(212 154 99 / 0.15);
     color-scheme: dark;
   }
 }
@@ -269,12 +275,21 @@ html.native-panel .den {
   z-index: 5;
   max-height: calc(100% - 68px);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(140 120 100 / 0.28) transparent;
   padding: 6px;
   border-radius: 13px;
-  background: var(--card);
+  background: var(--card-solid);
   box-shadow: var(--shadow), 0 16px 32px -12px rgb(0 0 0 / 0.25);
   animation: drop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1);
   transform-origin: 30% top;
+}
+.pet-list::-webkit-scrollbar {
+  width: 4px;
+}
+.pet-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(140 120 100 / 0.28);
 }
 .pet-list[hidden] {
   display: none;
@@ -307,9 +322,9 @@ html.native-panel .den {
 .pet-list [role='option'] {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  padding: 6px;
+  padding: 4px 6px;
   border-radius: 9px;
   text-align: left;
   transition: background 0.15s;
@@ -321,19 +336,36 @@ html.native-panel .den {
 }
 .face {
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: linear-gradient(160deg, #f1dfb4, #dcc392);
 }
 .pet-copy {
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
+}
+.pet-head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
   min-width: 0;
 }
 .pet-copy strong {
   font-size: 13px;
   font-weight: 650;
+}
+.pet-species {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(140 120 100 / 0.11);
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 15px;
+  white-space: nowrap;
 }
 .pet-copy small {
   overflow: hidden;
@@ -395,7 +427,7 @@ html.native-panel .den {
 /* ———————————————————— 互动按钮 ———————————————————— */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   margin: 0 -4px;
 }
@@ -409,6 +441,7 @@ html.native-panel .den {
   background: var(--surface);
   transition: background 0.15s, transform 0.15s;
 }
+.tile[hidden] { display: none; }
 .tile-icon {
   display: grid;
   place-items: center;
@@ -446,7 +479,8 @@ html.native-panel .den {
   --tc: var(--t-treat);
   --tb: var(--t-treat-bg);
 }
-.tile.laser {
+.tile.laser,
+.tile.threatClose {
   --tc: var(--t-laser);
   --tb: var(--t-laser-bg);
 }
@@ -454,6 +488,14 @@ html.native-panel .den {
 .tile.wake {
   --tc: var(--t-sleep);
   --tb: var(--t-sleep-bg);
+}
+.tile.cupPush {
+  --tc: var(--t-treat);
+  --tb: var(--t-treat-bg);
+}
+.tile.cardboardBox {
+  --tc: var(--t-box);
+  --tb: var(--t-box-bg);
 }
 .tile[data-act='show'] {
   --tc: var(--accent);

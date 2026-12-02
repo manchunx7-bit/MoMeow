@@ -1,4 +1,5 @@
 import type { PetDefinition } from '../types';
+import { SUMI_COAT, cardboardThemeFromCoat } from './coat';
 import { stridePixels } from './gait';
 import { SumiRenderer } from './renderer';
 import { createSumiVoice } from './voice';
@@ -15,6 +16,7 @@ export const sumi: PetDefinition = {
   species: '黑猫',
   tagline: '戴红项圈的傲娇小黑猫，嘴上嫌弃，身体很诚实。',
   accent: '#f6c94e',
+  cardboardTheme: cardboardThemeFromCoat(SUMI_COAT),
   stridePixels,
   personality: {
     curiosity: 0.7,
@@ -57,6 +59,7 @@ export const sumi: PetDefinition = {
     treat: ['小鱼干！！最喜欢你了喵！', '嗯…这次就原谅你了', '好吃到尾巴都翘起来了'],
     bored: ['好无聊喵…', '陪本喵玩嘛', '鼠标呢？本喵想抓'],
     perchUp: ['嘿咻！本喵视察一下', '这里视野不错喵', '让本喵看看你在干嘛', '占领高地！'],
+    cupInnocent: ['不是我干的。', '……它自己动的。'],
     perchIdle: ['你的标题栏还挺暖和', '本喵在监工哦', '（尾巴晃来晃去）', '从上面看你好小喵'],
     jumpDown: ['看够了，下去了喵', '嘿！'],
     knockedOff: ['哇啊啊！别晃！', '喵呜——！你故意的吧！', '地震了喵！'],
@@ -73,5 +76,6 @@ export const sumi: PetDefinition = {
     treatMiss: ['…本喵本来就打算在地上吃。', '哼，掉地上的更香', '刚才是故意的'],
     facepaw: ['删删删…', '不忍直视喵', '（捂眼睛）'],
     typingPause: ['卡住了？', '想什么呢喵？', '（歪头）'],
+    closeThreat: ['再不摸我，本喵可就按下去了哦？', '再不保存，本喵爪子可要落下去咯。', '存好了吗？本喵举得手都酸了。', '我就悬着看看。你紧张什么？'],
   },
 };

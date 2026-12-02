@@ -41,6 +41,9 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
         treat: '甩动鼠标扔出小鱼干，停住也会落下。',
         laser: `移动鼠标带${petName}追光，按 Esc 结束。`,
         perch: `${petName}正在去窗沿的路上。`,
+        threatClose: '等爪子悬停后，把鼠标移到 × 旁边。',
+        cardboardBox: `等${petName}钻进去，点一下纸箱。`,
+        cupPush: `留意${petName}的爪子。`,
       };
       const leave = (reason?: PanelReply['desktop']) => {
         root.hidden = true;

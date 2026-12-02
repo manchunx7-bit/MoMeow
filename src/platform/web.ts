@@ -38,6 +38,10 @@ export function createWebPlatform(): Platform {
   window.addEventListener('wheel', () => { active = true; }, { passive: true });
 
   window.addEventListener('pointermove', notePointer);
+  window.addEventListener('pointerout', (e) => {
+    if (!e.relatedTarget) cursorKnown = false;
+  });
+  window.addEventListener('blur', () => { cursorKnown = false; down = false; });
   window.addEventListener('keydown', (e) => {
     active = true;
     if (e.repeat) return;
@@ -96,17 +100,22 @@ export function createWebPlatform(): Platform {
   const winEl = document.createElement('div');
   winEl.className = 'fake-win';
   winEl.innerHTML =
-    '<div class="fake-title"><span>桌面便笺</span><button title="最小化 4 秒">－</button></div>' +
+    '<div class="fake-title"><span>桌面便笺</span><span class="fake-controls"><button title="最小化 4 秒">－</button><button title="关闭键演示">×</button></span></div>' +
     '<div class="fake-body">拖动这张便笺，猫咪可以跳上它的窗沿。</div>';
   document.body.appendChild(winEl);
+  const closeControl = winEl.querySelector<HTMLButtonElement>('.fake-controls button:last-child')!;
   const layoutWin = () => {
     winEl.style.left = `${win.x}px`;
     winEl.style.top = `${win.y}px`;
     winEl.style.width = `${win.w}px`;
     winEl.style.height = `${win.h}px`;
     winEl.style.display = win.hidden ? 'none' : '';
+    if (!win.hidden) {
+      const bounds = closeControl.getBoundingClientRect();
+      win.closeButton = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    }
+    emitDesk();
   };
-  layoutWin();
   const title = winEl.querySelector('.fake-title') as HTMLElement;
   let grab: { dx: number; dy: number } | null = null;
   title.addEventListener('pointerdown', (e) => {
@@ -134,14 +143,14 @@ export function createWebPlatform(): Platform {
   const deskListeners: ((w: DesktopWindows) => void)[] = [];
   let lastDesk = '';
   const emitDesk = (force = false) => {
-    const info: WinInfo | null = win.hidden ? null : { hwnd: win.hwnd, x: win.x, y: win.y, w: win.w, h: win.h, maximized: win.maximized };
+    const info: WinInfo | null = win.hidden ? null : { hwnd: win.hwnd, x: win.x, y: win.y, w: win.w, h: win.h, maximized: win.maximized, closeButton: win.closeButton };
     const msg: DesktopWindows = { fg: info, perch: perchTarget === win.hwnd ? info : null, perchTarget };
     const key = JSON.stringify(msg);
     if (!force && key === lastDesk) return;
     lastDesk = key;
     deskListeners.forEach((l) => l(msg));
   };
-  setInterval(emitDesk, 33);
+  layoutWin();
   // 自检脚本用：直接操纵模拟窗口
   Object.assign(window, {
     __fakeDesktop: {
@@ -150,12 +159,10 @@ export function createWebPlatform(): Platform {
         win.x = x;
         win.y = y;
         layoutWin();
-        emitDesk();
       },
       setHidden(h: boolean) {
         win.hidden = h;
         layoutWin();
-        emitDesk();
       },
     },
   });
@@ -204,13 +211,33 @@ export function createWebPlatform(): Platform {
     },
     onDesktopWindows(cb) {
       deskListeners.push(cb);
+      emitDesk(true);
     },
     setPerchTarget(hwnd) {
       perchTarget = hwnd;
       emitDesk(true);
     },
-    setClickThrough() {
-      /* 浏览器里不需要 */
+    swatCursor(point, side) {
+      const bounds = stage.getBoundingClientRect();
+      const x = bounds.left + point.x, y = bounds.top + point.y;
+      if (!cursorKnown || down || stage.hidden || Math.hypot(x - cursor.x, y - cursor.y) > 24) return;
+      // 网页用一帧命中后的箭头残影表现击退。
+      const ghost = document.createElement('i');
+      ghost.className = 'paper-cursor';
+      ghost.style.left = `${x}px`;
+      ghost.style.top = `${y}px`;
+      ghost.setAttribute('aria-hidden', 'true');
+      document.body.append(ghost);
+      const kick = ghost.animate([
+        { transform: 'translate(0,0)', opacity: 1 },
+        { transform: `translate(${side * 78}px,-28px) rotate(${side * 18}deg)`, opacity: 1, offset: 0.55 },
+        { transform: `translate(${side * 92}px,-32px) rotate(${side * 12}deg)`, opacity: 0 },
+      ], { duration: 280, easing: 'ease-out' });
+      kick.onfinish = kick.oncancel = () => ghost.remove();
+    },
+    setClickThrough(ignore: boolean) {
+      // 让模拟窗口的 × 在猫没有被指到时仍然可以收到点击。
+      stage.style.pointerEvents = ignore ? 'none' : 'auto';
     },
     onGlobalInput(cb) {
       listeners.push(cb);

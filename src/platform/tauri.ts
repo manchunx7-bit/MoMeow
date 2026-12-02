@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window';
+import { projectOverlay } from './overlay';
 import type { DesktopWindows, GlobalInput, Hotkey, MenuAction, OverlayState, Platform, Rect, WinInfo } from './types';
 
 /** Tauri 桌面版：透明置顶窗口 + Rust 端全局鼠标/键盘轮询 */
@@ -16,6 +17,27 @@ export async function createTauriPlatform(): Promise<Platform> {
   let lastY = NaN;
   let lastOffsetX = NaN, lastOffsetY = NaN;
   let ignoring: boolean | null = null;
+  let pendingPosition: PhysicalPosition | null = null;
+  let positionInFlight = false;
+
+  // Window movement is sampled at frame rate while a cat is on a ledge. Keep only the
+  // newest native position so a slow OS call cannot make the transparent pet window
+  // replay stale positions after the app window has already moved on.
+  const flushPosition = () => {
+    if (positionInFlight || !pendingPosition) return;
+    const next = pendingPosition;
+    pendingPosition = null;
+    positionInFlight = true;
+    void win.setPosition(next).catch(() => {
+      if (lastX === next.x && lastY === next.y) {
+        lastX = NaN;
+        lastY = NaN;
+      }
+    }).finally(() => {
+      positionInFlight = false;
+      flushPosition();
+    });
+  };
 
   return {
     kind: 'tauri',
@@ -39,12 +61,17 @@ export async function createTauriPlatform(): Promise<Platform> {
       if (px === lastX && py === lastY) return;
       lastX = px;
       lastY = py;
-      void win.setPosition(new PhysicalPosition(px, py));
+      pendingPosition = new PhysicalPosition(px, py);
+      flushPosition();
     },
 
     async getWorkArea(x, y) {
       const r = await invoke<Rect>('work_area_at', { x: Math.round(x * scale), y: Math.round(y * scale) });
       return { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale };
+    },
+
+    swatCursor(point, side) {
+      void invoke('cardboard_swat', { x: point.x, y: point.y, right: side > 0 }).catch(() => {});
     },
 
     setClickThrough(ignore) {
@@ -60,7 +87,8 @@ export async function createTauriPlatform(): Promise<Platform> {
 
     onDesktopWindows(cb: (w: DesktopWindows) => void) {
       const conv = (w: WinInfo | null): WinInfo | null =>
-        w && { ...w, x: w.x / scale, y: w.y / scale, w: w.w / scale, h: w.h / scale };
+        w && { ...w, x: w.x / scale, y: w.y / scale, w: w.w / scale, h: w.h / scale,
+          closeButton: w.closeButton && { x: w.closeButton.x / scale, y: w.closeButton.y / scale } };
       void listen<DesktopWindows>('desktop-windows', ({ payload }) =>
         cb({ fg: conv(payload.fg), perch: conv(payload.perch), perchTarget: payload.perchTarget }),
       ).then(() => invoke('refresh_desktop'));
@@ -91,8 +119,7 @@ export async function createTauriPlatform(): Promise<Platform> {
 
     sendOverlay(state: OverlayState) {
       // 特效层可能和主窗口不在同一缩放比例的屏幕上：统一用物理像素传
-      const fish = state.fish && { ...state.fish, x: state.fish.x * scale, y: state.fish.y * scale };
-      void emitTo('overlay', 'overlay-state', { laser: state.laser, fish });
+      void emitTo('overlay', 'overlay-state', projectOverlay(state, scale));
     },
 
     onHotkey(cb: (k: Hotkey) => void) {

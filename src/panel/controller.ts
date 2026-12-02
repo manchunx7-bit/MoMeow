@@ -39,6 +39,16 @@ export function createPanelController(
       case 'laser':
         brain.setLaser(!brain.laserOn);
         return brain.laserOn ? { desktop: 'laser' } : { notice: '激光笔收好啦。' };
+      case 'threatClose':
+        if (!brain.settings.roam || !brain.settings.perch) return { notice: '先开启自由活动和跳上窗口。' };
+        if (brain.threatCloseNow()) return { desktop: 'threatClose' };
+        return { notice: '等它站稳，把一扇普通窗口放在前台，右上角留出空间。' };
+      case 'cupPush':
+        return brain.cupPushNow() ? { desktop: 'cupPush' } : { notice: '试试打开一扇普通窗口，并在上沿留点空间。' };
+      case 'cardboardBox':
+        if (brain.cardboardBoxNow()) return { desktop: 'cardboardBox' };
+        if (brain.cardboardBoxState) return { notice: `这只纸箱里已经有${name}了。` };
+        return { notice: `等${name}醒着站在任务栏上，再给它一个纸箱。` };
       case 'sleep':
         if (brain.overlayMode !== 'off') return { notice: '等这轮游戏结束，再哄它睡吧。' };
         brain.forceSleep();
@@ -96,7 +106,8 @@ export function createPanelController(
       applySettings();
       persist();
     }
-    const { activity, expression } = brain.state;
+    const activity = brain.state.walkStretch !== undefined ? 'stretch' : brain.state.activity;
+    const { expression } = brain.state;
     return {
       ...result,
       state: {

@@ -1,4 +1,5 @@
 import type { AudioEngine, SampleHandle } from '../../core/audio/engine';
+import { ceramicShatter, ceramicTap } from '../../core/audio/synth';
 import type { LoopKey, PetVoice, PlayOptions, SoundKey } from '../types';
 
 type Cue = SoundKey | LoopKey;
@@ -44,6 +45,8 @@ const mix: Record<SoundKey, CueMix> = {
   jingle:   { gain: 0.35, gap: 0.65 },
   sparkle:  { gain: 0.41, gap: 0.55 },
   pop:      { gain: 0.52, gap: 0.15 },
+  cupTap:   { gain: 0.48, gap: 0.14 },
+  shatter:  { gain: 0.68, gap: 0.35 },
 };
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -126,12 +129,24 @@ export function createSumiVoice(engine: AudioEngine, opts: VoiceOptions = {}): P
     nextAllowed.set(key, started + cue.gap);
     const buffer = await load(key);
     const release = () => { if (slot && activeVocal === slot) activeVocal = null; };
-    if (!buffer || generation !== engine.epoch || (slot && slot !== activeVocal) || engine.now - started > (slot ? 0.55 : 0.24)) {
+    if (generation !== engine.epoch || (slot && slot !== activeVocal) || engine.now - started > (slot ? 0.55 : 0.24)) {
       release();
       return;
     }
     const strength = key === 'land' ? 0.24 + 0.85 * intensity
       : key === 'step' ? 0.40 + 0.68 * intensity : 0.83 + 0.30 * intensity;
+    if (!buffer) {
+      if (key === 'cupTap' || key === 'shatter') {
+        const out = engine.out();
+        if (out && !(out.ctx instanceof AudioContext && out.ctx.state !== 'running')) {
+          const gain = cue.gain * strength;
+          if (key === 'cupTap') ceramicTap(out, out.t + delay, gain * 0.55);
+          else ceramicShatter(out, out.t + delay, gain * 0.72);
+        }
+      }
+      release();
+      return;
+    }
     const handle = engine.startSample(buffer, {
       gain: cue.gain * strength * between(0.96, 1.03),
       rate: cue.priority ? pitch * between(0.986, 1.015) : between(0.955, 1.045), delay, onEnded: release,

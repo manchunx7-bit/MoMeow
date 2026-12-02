@@ -6,6 +6,7 @@ export interface FootGoal {
   seat: Vec2;
   stride: Sole;
   place: Vec2;
+  hold?: boolean; // Keep the existing mark while another paw reaches.
   swing: number; // -1 while bearing weight, otherwise 0..1 from toe-off to touchdown
 }
 type Flight = { kind: 'stride'; start: number; offset: Sole }
@@ -57,7 +58,7 @@ export class WalkContacts {
       });
     } else if (!inAir) {
       // For a pivot or a last gathering step the other diagonal supports the torso throughout.
-      const errors = goals.map((g, i) => Math.hypot(this.origin + g.place.x - this.feet[i].x, g.place.y - this.feet[i].y));
+      const errors = goals.map((g, i) => g.hold ? 0 : Math.hypot(this.origin + g.place.x - this.feet[i].x, g.place.y - this.feet[i].y));
       const furthest = errors.indexOf(Math.max(...errors));
       for (const i of [furthest, 3 - furthest]) if (errors[i] > tolerance) place(i);
     }

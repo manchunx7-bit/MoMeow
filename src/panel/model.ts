@@ -10,7 +10,7 @@ export const idleChoices = [
   [300, '5 分钟'],
 ] as const;
 export type PetAction =
-  'stroke' | 'treat' | 'laser' | 'sleep' | 'wake' | 'perch' | 'return' | 'show' | 'hide';
+  'stroke' | 'treat' | 'laser' | 'cupPush' | 'cardboardBox' | 'threatClose' | 'sleep' | 'wake' | 'perch' | 'return' | 'show' | 'hide';
 export type BooleanSetting = Exclude<keyof Settings, 'volume' | 'idleBeforeRoam' | 'size'>;
 export type PanelCommand =
   | { type: 'read' }
@@ -31,7 +31,7 @@ export interface PanelState {
 export interface PanelReply {
   state: PanelState;
   notice?: string;
-  desktop?: 'treat' | 'laser' | 'perch';
+  desktop?: 'treat' | 'laser' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush';
 }
 export type RequestPanel = (command: PanelCommand) => Promise<PanelReply>;
 export interface PanelMessage {

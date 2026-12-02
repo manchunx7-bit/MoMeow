@@ -17,6 +17,14 @@ pub struct WinInfo {
     pub w: i32,
     pub h: i32,
     pub maximized: bool,
+    #[serde(rename = "closeButton", skip_serializing_if = "Option::is_none")]
+    pub close_button: Option<ButtonPoint>,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+pub struct ButtonPoint {
+    pub x: i32,
+    pub y: i32,
 }
 
 /// 输入事件的临时位置，不包含文本或窗口标题。
@@ -29,8 +37,9 @@ pub struct CaretPoint {
 
 #[cfg(windows)]
 mod imp {
-    use super::{CaretPoint, WinInfo};
+    use super::{ButtonPoint, CaretPoint, WinInfo};
     use std::ffi::c_void;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -122,7 +131,64 @@ mod imp {
             w,
             h,
             maximized: unsafe { IsZoomed(hwnd) } != 0,
+            close_button: None,
         })
+    }
+
+    /// 只请求标题栏元素的屏幕矩形。自绘标题栏或超时由前端按边框估算。
+    fn close_insets(w: WinInfo) -> Option<(i32, i32)> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, TITLEBARINFOEX, WM_GETTITLEBARINFOEX,
+        };
+        let mut bar: TITLEBARINFOEX = unsafe { std::mem::zeroed() };
+        bar.cbSize = std::mem::size_of::<TITLEBARINFOEX>() as u32;
+        let ok = unsafe {
+            SendMessageTimeoutW(w.hwnd as isize as HWND, WM_GETTITLEBARINFOEX, 0,
+                &mut bar as *mut _ as isize, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 12, std::ptr::null_mut())
+        };
+        const HIDDEN_OR_DISABLED: u32 = 0x0001 | 0x8000 | 0x10000; // unavailable, invisible, offscreen
+        if ok == 0 { return None; }
+        // 不依赖 TITLEBARINFOEX 的子项编号。系统主题、帮助按钮和自绘标题栏会改变可见项组合，
+        // 关闭键稳定地是标题栏里最靠右的可见控件。
+        let mut best = None;
+        for i in 1..=5 {
+            let r = bar.rgrect[i];
+            if bar.rgstate[i] & HIDDEN_OR_DISABLED != 0 || r.left >= r.right || r.top >= r.bottom { continue; }
+            if r.right <= bar.rcTitleBar.left || r.left < bar.rcTitleBar.left { continue; }
+            if r.left < w.x || r.right > w.x + w.w + 16 || r.top < w.y - 8 || r.bottom > w.y + w.h / 3 { continue; }
+            if best.map_or(true, |b: windows_sys::Win32::Foundation::RECT| r.right > b.right) { best = Some(r); }
+        }
+        let r = best?;
+        let x = (i64::from(r.left) + i64::from(r.right)) / 2;
+        let y = (i64::from(r.top) + i64::from(r.bottom)) / 2;
+        let right = i64::from(w.x) + i64::from(w.w) - x;
+        let top = y - i64::from(w.y);
+        if right <= 0 || right > i64::from(w.w / 3) || top <= 0 || top > i64::from(w.h / 3) { return None; }
+        Some((right as i32, top as i32))
+    }
+
+    /// 普通轮询仍只取边框。拖动期间复用相对右上角的偏移，不逐帧发跨进程消息。
+    #[derive(Default)]
+    pub struct CaptionCache {
+        hwnd: i64,
+        expires: Option<Instant>,
+        insets: Option<(i32, i32)>,
+    }
+
+    impl CaptionCache {
+        pub fn locate(&mut self, mut w: WinInfo, now: Instant) -> WinInfo {
+            if w.maximized { return w; }
+            if self.hwnd != w.hwnd || !self.expires.is_some_and(|expiry| now < expiry) {
+                self.hwnd = w.hwnd;
+                self.expires = Some(now + Duration::from_secs(2));
+                self.insets = close_insets(w);
+            }
+            w.close_button = self.insets.map(|(right, top)| ButtonPoint {
+                x: w.x + w.w - right,
+                y: w.y + top,
+            });
+            w
+        }
     }
 
     /// 仅在按键时查询系统的插入光标。自绘编辑器可返回 None。
@@ -191,6 +257,8 @@ mod imp {
     }
 }
 
+#[cfg(windows)]
+pub use imp::CaptionCache;
 pub use imp::{foreground_caret, foreground_window, window_info};
 
 #[cfg(test)]

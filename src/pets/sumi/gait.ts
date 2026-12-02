@@ -77,6 +77,7 @@ export interface ProfileLeg {
   joint: Vec2; // carpus or hock
   foot: Vec2; // centre of the sole, including while it is lifted
   pawAngle: number;
+  toeSpread?: number;
   gallop?: number; // Blend into a rounded running paw as the stride opens.
   planted?: boolean; // Set by the ground contact solver during ordinary walking.
 }
@@ -195,9 +196,9 @@ export function placeWalkSole(leg: ProfileLeg, foot: Vec2, angle: number, plante
 }
 
 /** Interpolating cubics let a broad thigh, a narrow wrist and the toe box share one continuous edge. */
-function closedContour(ctx: CanvasRenderingContext2D, knots: Vec2[]) {
-  ctx.beginPath();
-  ctx.moveTo(knots[0].x, knots[0].y);
+function closedContour(knots: Vec2[]): Path2D {
+  const path = new Path2D();
+  path.moveTo(knots[0].x, knots[0].y);
   const n = knots.length;
   // Limit each handle to its own span. A long shin must not pull a tiny toe curve into a loop.
   const tangents = knots.map((point, i) => {
@@ -214,10 +215,35 @@ function closedContour(ctx: CanvasRenderingContext2D, knots: Vec2[]) {
     const j = (i + 1) % n;
     const a = knots[i], b = knots[j];
     const span = Math.hypot(b.x - a.x, b.y - a.y);
-    ctx.bezierCurveTo(a.x + tangents[i].x * span, a.y + tangents[i].y * span,
+    path.bezierCurveTo(a.x + tangents[i].x * span, a.y + tangents[i].y * span,
       b.x - tangents[j].x * span, b.y - tangents[j].y * span, b.x, b.y);
   }
-  ctx.closePath();
+  path.closePath();
+  return path;
+}
+
+/** Open contour segment for exposed lower limb silhouette (never outlines internal joint crest). */
+function openLimbEdge(knots: Vec2[], start: number, end: number): Path2D {
+  const path = new Path2D();
+  const n = knots.length;
+  const tangents = knots.map((point, i) => {
+    const previous = knots[(i + n - 1) % n];
+    const next = knots[(i + 1) % n];
+    const before = Math.hypot(point.x - previous.x, point.y - previous.y) || 1;
+    const after = Math.hypot(next.x - point.x, next.y - point.y) || 1;
+    return {
+      x: ((point.x - previous.x) / before + (next.x - point.x) / after) / 6,
+      y: ((point.y - previous.y) / before + (next.y - point.y) / after) / 6,
+    };
+  });
+  path.moveTo(knots[start].x, knots[start].y);
+  for (let i = start; i < end; i++) {
+    const a = knots[i], b = knots[i + 1];
+    const span = Math.hypot(b.x - a.x, b.y - a.y);
+    path.bezierCurveTo(a.x + tangents[i].x * span, a.y + tangents[i].y * span,
+      b.x - tangents[i + 1].x * span, b.y - tangents[i + 1].y * span, b.x, b.y);
+  }
+  return path;
 }
 
 /** Offset a silhouette landmark perpendicular to the limb, including on a sloping shin. */
@@ -272,8 +298,9 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   // At full extension the rear pastern flows into the toes along one diagonal.
   // The folded forepaw instead hangs below the wrist, with a round heel and visible toe box.
   const heel = fore ? [] : [edge(ankle, joint, foot, -4.8)];
-  const toes = [pad(fore ? 4.2 : lerp(3.1, 7.2, trail), -4.3), pad(8.3, -2.7), pad(9.8, 1.0),
-    pad(7.3, 4.0), pad(1, PAD_DEPTH), pad(-4.1, 4.3), pad(-6.6, 1.4)];
+  const fan = leg.toeSpread ?? 0;
+  const toes = [pad(fore ? 4.2 + fan : lerp(3.1, 7.2, trail), -4.3 - 2 * fan), pad(8.3 + 2 * fan, -2.7 - fan), pad(9.8 + 2 * fan, 1.0),
+    pad(7.3 + 2 * fan, 4.0), pad(1, PAD_DEPTH), pad(-4.1 - fan, 4.3), pad(-6.6, 1.4)];
   const gallop = leg.gallop ?? 0;
   if (gallop > 0) {
     // Round the running paw along its direction of travel. The heel and toes share one arc.
@@ -288,15 +315,68 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
     }
     if (!fore) heel[0] = mixPoint(heel[0], edge(mixPoint(joint, ball, 0.54), joint, ball, -5.6), gallop);
   }
-  closedContour(ctx, [...crest, frontKnee, ...bend.front, ...toes, ...heel, ...bend.back, backKnee,
-    fore ? shoulderBack : atRoot(-16, 6)]);
+  const legKnots = [...crest, frontKnee, ...bend.front, ...toes, ...heel, ...bend.back, backKnee,
+    fore ? shoulderBack : atRoot(-16, 6)];
+  const legPath = closedContour(legKnots);
   const fur = ctx.createLinearGradient(root.x, root.y - 18, root.x + 7, foot.y);
   const tone = near ? (fore ? coat.legs.foreNear : coat.legs.hindNear) : coat.legs.far;
   fur.addColorStop(0, tone[0]);
   fur.addColorStop(0.48, tone[1]);
   fur.addColorStop(1, tone[2]);
   ctx.fillStyle = fur;
-  ctx.fill();
+  ctx.fill(legPath);
+
+  const legMark = coat.markings?.legs;
+  if (legMark) {
+    ctx.save();
+    ctx.clip(legPath);
+    if (legMark.kind === 'bands') {
+      ctx.globalAlpha *= near ? 0.50 : 0.34;
+      ctx.lineCap = 'round';
+      const segs: [Vec2, Vec2, number][] = [
+        [lerpPt(knee, joint, 0.14), lerpPt(knee, joint, 0.42), 2.8],
+        [lerpPt(knee, joint, 0.50), lerpPt(knee, joint, 0.78), 2.4],
+      ];
+      for (const [a, b, lw] of segs) {
+        const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const p0 = { x: mid.x - nx * 13, y: mid.y - ny * 13 };
+        const p1 = { x: mid.x + nx * 13, y: mid.y + ny * 13 };
+        const bandGrad = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
+        bandGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        bandGrad.addColorStop(0.28, legMark.color);
+        bandGrad.addColorStop(0.72, legMark.color);
+        bandGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.strokeStyle = bandGrad;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.quadraticCurveTo(mid.x + dx * 0.16, mid.y + dy * 0.16, p1.x, p1.y);
+        ctx.stroke();
+      }
+    } else if (legMark.kind === 'socks') {
+      const h = legMark.height ?? 0.34;
+      const top = lerpPt(joint, foot, clamp(1 - h * 1.45, 0.15, 0.65));
+      const sock = ctx.createLinearGradient(top.x, top.y, foot.x, foot.y);
+      sock.addColorStop(0, 'rgba(255,255,255,0)');
+      sock.addColorStop(0.22, legMark.color);
+      sock.addColorStop(1, legMark.color);
+      ctx.fillStyle = sock;
+      if (!near) ctx.globalAlpha *= 0.9;
+      ctx.fill(legPath);
+    }
+    ctx.restore();
+  }
+  if (coat.edgeShade > 0) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(70,48,36,${coat.edgeShade * (near ? 0.72 : 0.45)})`;
+    ctx.lineWidth = 1.1;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke(openLimbEdge(legKnots, crest.length, legKnots.length - 2));
+    ctx.restore();
+  }
 
   ctx.save();
   ctx.globalAlpha *= 1 - gallop;
@@ -307,8 +387,9 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   ctx.lineCap = 'round';
   for (const toe of [3.0, 6.4]) {
     ctx.beginPath();
-    ctx.moveTo(toe, 4.05);
-    ctx.quadraticCurveTo(toe + 1.2, 2.5, toe + 0.8, 0.35);
+    const x = toe + (toe - 4) * fan;
+    ctx.moveTo(x, 4.05);
+    ctx.quadraticCurveTo(x + 1.2, 2.5, toe + 0.8, 0.35 - fan);
     ctx.stroke();
   }
   ctx.restore();
@@ -340,6 +421,7 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
   const right: Vec2[] = [];
   const cap: Vec2[] = [];
   const last = points.length - 1;
+  const style = coat.build?.tailStyle ?? 'normal';
   for (let i = 0; i <= last; i++) {
     const at = points[i];
     const before = points[Math.max(0, i - 1)];
@@ -347,31 +429,123 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     const length = Math.hypot(after.x - before.x, after.y - before.y) || 1;
     const tx = (after.x - before.x) / length, ty = (after.y - before.y) / length;
     const k = i / last;
-    const seated = lerp(5.5, 3.75, k);
+    const seated = style === 'thick' ? lerp(6.4, 5.1, k) : lerp(5.5, 3.75, k);
     const walking = lerp(4.8 + 3.4 * Math.sin(k * Math.PI * 0.52), 5.6, run);
-    const r = lerp(seated, walking, profile) * puff;
+    let r = lerp(seated, walking, profile) * puff * (coat.build?.tailWidth ?? 1);
+    if (style === 'thick') r *= 1.18;
+    else if (style === 'sleek') r *= 0.84;
+    else if (style === 'plume') r *= 1 + 0.46 * Math.sin(k * Math.PI * 0.85);
     left.push({ x: at.x - ty * r, y: at.y + tx * r });
     right.push({ x: at.x + ty * r, y: at.y - tx * r });
     if (i === last) {
+      const capR = style === 'plume' ? r * 0.85 : r;
       for (const angle of [Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) {
-        cap.push({ x: at.x + r * (tx * Math.sin(angle) - ty * Math.cos(angle)),
-          y: at.y + r * (ty * Math.sin(angle) + tx * Math.cos(angle)) });
+        cap.push({ x: at.x + capR * (tx * Math.sin(angle) - ty * Math.cos(angle)),
+          y: at.y + capR * (ty * Math.sin(angle) + tx * Math.cos(angle)) });
       }
     }
   }
-  closedContour(ctx, [...left, ...cap, ...right.reverse()]);
+  const tailPath = closedContour([...left, ...cap, ...right.reverse()]);
   const { seated, side } = coat.tail;
   const root = coat.tail.seatedRoot;
-  if (!profile && root === undefined) { ctx.fillStyle = mixColor(seated, seated, 0); ctx.fill(); return; }
-  // 坐姿尾巴沿尾杆渐变（尖 → 根），侧身则按上下方向
-  const fur = profile ? ctx.createLinearGradient(0, points[last].y, 0, points[0].y)
-    : ctx.createLinearGradient(points[last].x, points[last].y, points[0].x, points[0].y);
-  const base = root ?? seated;
-  fur.addColorStop(0, mixColor(seated, side[0], profile));
-  fur.addColorStop(0.62, mixColor(mixColor2(seated, base, 0.45), side[1], profile));
-  fur.addColorStop(1, mixColor(base, side[2], profile));
-  ctx.fillStyle = fur;
-  ctx.fill();
+  if (!profile && root === undefined) {
+    ctx.fillStyle = mixColor(seated, seated, 0);
+    ctx.fill(tailPath);
+  } else {
+    // 坐姿尾巴沿尾杆渐变（尖 → 根），侧身则按上下方向
+    const fur = profile ? ctx.createLinearGradient(0, points[last].y, 0, points[0].y)
+      : ctx.createLinearGradient(points[last].x, points[last].y, points[0].x, points[0].y);
+    const base = root ?? seated;
+    fur.addColorStop(0, mixColor(seated, side[0], profile));
+    fur.addColorStop(0.62, mixColor(mixColor2(seated, base, 0.45), side[1], profile));
+    fur.addColorStop(1, mixColor(base, side[2], profile));
+    ctx.fillStyle = fur;
+    ctx.fill(tailPath);
+  }
+
+  if (style === 'plume' && last >= 2) {
+    ctx.save();
+    ctx.clip(tailPath);
+    const sheen = ctx.createLinearGradient(points[0].x, points[0].y - 14, points[last].x, points[last].y + 10);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
+    sheen.addColorStop(0.55, 'rgba(255,255,255,0.06)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fill(tailPath);
+    ctx.restore();
+  }
+
+  const tailMark = coat.markings?.tail;
+  if (tailMark && last >= 2) {
+    ctx.save();
+    ctx.clip(tailPath);
+    const widthScale = coat.build?.tailWidth ?? 1;
+    const drawTailBand = (u: number, halfLen: number, color: string, alpha = 1) => {
+      const f = clamp(u, 0, 1) * last;
+      const idx = Math.min(last - 1, Math.floor(f));
+      const frac = f - idx;
+      const p = mixPoint(points[idx], points[idx + 1], frac);
+      const prev = points[Math.max(0, idx - 1)];
+      const next = points[Math.min(last, idx + 2)];
+      const dx = next.x - prev.x, dy = next.y - prev.y, len = Math.hypot(dx, dy) || 1;
+      const tx = dx / len, ty = dy / len;
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.atan2(ty, tx));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, halfLen, 14 * widthScale, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    };
+    if (tailMark.kind === 'rings') {
+      const stops = tailMark.tipColor ? [0.18, 0.34, 0.50, 0.66] : [0.22, 0.37, 0.52, 0.67, 0.81];
+      for (const u of stops) {
+        drawTailBand(u, 4.4, tailMark.color, 0.78);
+      }
+      if (tailMark.tipColor) {
+        const tipStart = points[Math.max(0, last - 3)];
+        const tipEnd = points[last];
+        const grad = ctx.createLinearGradient(tipStart.x, tipStart.y, tipEnd.x, tipEnd.y);
+        grad.addColorStop(0, 'rgba(255,255,255,0)');
+        grad.addColorStop(0.45, tailMark.tipColor);
+        grad.addColorStop(1, tailMark.tipColor);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(tipEnd.x, tipEnd.y, 20 * widthScale, 0, TAU);
+        ctx.fill();
+      }
+    } else if (tailMark.kind === 'tip') {
+      const tipStart = points[Math.max(0, last - 2)];
+      const tipEnd = points[last];
+      const grad = ctx.createLinearGradient(tipStart.x, tipStart.y, tipEnd.x, tipEnd.y);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.35, tailMark.color);
+      grad.addColorStop(1, tailMark.color);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(tipEnd.x, tipEnd.y, 20 * widthScale, 0, TAU);
+      ctx.fill();
+    } else if (tailMark.kind === 'calico') {
+      drawTailBand(0.24, 9.5, tailMark.orange, 0.94);
+      drawTailBand(0.54, 10.5, tailMark.dark, 0.94);
+      drawTailBand(0.84, 11.5, tailMark.orange, 0.94);
+    }
+    ctx.restore();
+  }
+  if (coat.edgeShade > 0) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(70,48,36,${coat.edgeShade * 0.85})`;
+    ctx.lineWidth = 1.3;
+    ctx.lineJoin = 'round';
+    ctx.stroke(tailPath);
+    ctx.restore();
+  }
+}
+
+function lerpPt(a: Vec2, b: Vec2, t: number): Vec2 {
+  return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) };
 }
 
 function mixColor2(a: number, b: number, t: number) {

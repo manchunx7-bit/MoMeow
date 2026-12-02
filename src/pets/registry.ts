@@ -1,5 +1,12 @@
+import { calico } from './calico';
+import { lihua } from './lihua';
+import { orange } from './orange';
+import { orangeWhite } from './orangeWhite';
+import { ragdoll } from './ragdoll';
+import { shorthair } from './shorthair';
 import { siamese } from './siamese';
 import { sumi } from './sumi';
+import { tuxedo } from './tuxedo';
 import type { PetDefinition } from './types';
 
 /**
@@ -8,6 +15,13 @@ import type { PetDefinition } from './types';
 export const PETS: Record<string, PetDefinition> = {
   [sumi.id]: sumi,
   [siamese.id]: siamese,
+  [orange.id]: orange,
+  [lihua.id]: lihua,
+  [shorthair.id]: shorthair,
+  [calico.id]: calico,
+  [tuxedo.id]: tuxedo,
+  [ragdoll.id]: ragdoll,
+  [orangeWhite.id]: orangeWhite,
 };
 
 export const DEFAULT_PET = sumi.id;

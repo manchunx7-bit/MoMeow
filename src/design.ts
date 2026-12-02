@@ -3,6 +3,15 @@
  * http://127.0.0.1:1420/design.html
  */
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
+import {
+  CALICO_COAT,
+  LIHUA_COAT,
+  ORANGE_TABBY_COAT,
+  ORANGE_WHITE_COAT,
+  RAGDOLL_BICOLOR_COAT,
+  SHORTHAIR_SILVER_COAT,
+  TUXEDO_COAT,
+} from './pets/sumi/breeds';
 import { SIAMESE_KITTEN, SIAMESE_SEAL, SUMI_COAT } from './pets/sumi/coat';
 import type { Coat } from './pets/sumi/coat';
 import { SumiRenderer } from './pets/sumi/renderer';
@@ -28,12 +37,23 @@ const seatRows: { name: string; note: string; coat: Coat; chips: string[] }[] = 
   { name: '墨丸 · D 环抱', note: '参考 KuroCat 3D<br>手臂从侧腹绕到前爪<br>后脚更大更扁、贴地', coat: withSeat(SUMI_COAT, 'hug'), chips: [] },
   { name: '奶团子 · D 环抱', note: '参考 KuroCat 3D<br>手臂从侧腹绕到前爪<br>后脚更大更扁、贴地', coat: withSeat(SIAMESE_KITTEN, 'hug'), chips: [] },
 ];
-const coatRows: { name: string; note: string; coat: Coat; chips: string[] }[] = [
+const siameseRows: { name: string; note: string; coat: Coat; chips: string[] }[] = [
   { name: '墨丸（现有）', note: '黑猫 · 琥珀眼<br>红项圈 + 金铃', coat: SUMI_COAT, chips: ['#1d1c26', '#ffcc3d', '#d8394c'] },
   { name: '暹罗 A（上一版）', note: '只换了颜色', coat: SIAMESE_SEAL, chips: ['#f3e6d2', '#4a3228', '#6fc0f4', '#3a72c4'] },
   { name: '暹罗 · 奶团子', note: '大头短身 · 低位大圆眼<br>小淡面罩 · 耳尖染色<br>胸前奶毛 · 呆毛 · 腮红', coat: SIAMESE_KITTEN, chips: ['#f6ead8', '#7a5646', '#62c3f5', '#4a86d6', '#f59fb2'] },
 ];
-const coats = params.has('seat') ? seatRows : coatRows;
+const breedRows: { name: string; note: string; coat: Coat; chips: string[] }[] = [
+  { name: '墨丸 · 黑猫（现有）', note: '琥珀眼 · 红项圈金铃', coat: SUMI_COAT, chips: ['#1d1c26', '#ffcc3d', '#d8394c'] },
+  { name: '奶团子 · 暹罗（现有）', note: '蓝水光眼 · 呆毛 · 蓝领结', coat: SIAMESE_KITTEN, chips: ['#f6ead8', '#7a5646', '#62c3f5', '#4a86d6'] },
+  { name: '大橘 · 橘猫', note: '佛系慵懒 · 惬意半眯笑眼<br>宽松圆耳 · 头顶小橘子', coat: ORANGE_TABBY_COAT, chips: ['#f3a74d', '#b85818', '#ff8e1c', '#4ba848'] },
+  { name: '虎仔 · 狸花猫', note: '清冷高冷 · 挑角竖瞳翡翠眼<br>冷淡抿嘴 · 红三角巾', coat: LIHUA_COAT, chips: ['#b09166', '#31241b', '#6ed45a', '#d95a46'] },
+  { name: '银豆 · 美短', note: '乖巧温润 · 柔光清亮绿眼<br>端正靶心纹 · 条纹围巾', coat: SHORTHAIR_SILVER_COAT, chips: ['#d8dde7', '#343a47', '#9bd446', '#3d5a80'] },
+  { name: '花卷 · 三花', note: '精致傲娇 · 睨视俏睫毛<br>偷露小尖牙 · 耳畔粉樱花', coat: CALICO_COAT, chips: ['#fbf7f0', '#f09440', '#302c3a', '#f5c23b'] },
+  { name: '奥利奥 · 奶牛猫', note: '纯正呆傻 · 歪头微斗鸡豆眼<br>常驻忘收小粉舌 · 歪红领结', coat: TUXEDO_COAT, chips: ['#1e1d27', '#fcfdfe', '#a8e03c', '#d63649'] },
+  { name: '泡芙 · 正八字布偶', note: '仙气软萌 · 温柔微歪头云朵<br>星光蓝眼 · 珍珠宝石项圈', coat: RAGDOLL_BICOLOR_COAT, chips: ['#f8f3eb', '#785e50', '#5cb8ff', '#9882d4'] },
+  { name: '布丁 · 加白橘猫', note: '元气奶萌 · 星光水润大眼<br>甜笑ω嘴套 · 小金鱼牌', coat: ORANGE_WHITE_COAT, chips: ['#fcf8f0', '#f39e48', '#e2c54a', '#43a094'] },
+];
+const coats = params.has('seat') ? seatRows : params.has('siamese') ? siameseRows : breedRows;
 
 type Pose = [string, Activity, Expression, Partial<PetState>?];
 const poses: Pose[] = [
@@ -74,7 +94,7 @@ function render(coat: Coat, pose: Pose, bg?: string) {
   const r = new SumiRenderer(coat);
   const state: PetState = {
     time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, nuzzle: null, ledge: false, windowSlip: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
   };
   // 固定随机数，保证每一版都停在同一帧（不会有人刚好在眨眼）
   let seed = 7;
@@ -92,7 +112,11 @@ function render(coat: Coat, pose: Pose, bg?: string) {
 }
 
 const sheet = document.getElementById('sheet')!;
-sheet.innerHTML = '<h1>新 IP · 暹罗猫 毛色设计稿</h1><div class="sub">与墨丸共用同一副骨架和全部动作，以下均为真实渲染器输出</div>';
+sheet.innerHTML = params.has('seat')
+  ? '<h1>坐姿腿部画法对比</h1><div class="sub">墨丸与奶团子的 5 种坐姿腿部方案</div>'
+  : params.has('siamese')
+    ? '<h1>新 IP · 暹罗猫 毛色设计稿</h1><div class="sub">与墨丸共用同一副骨架和全部动作，以下均为真实渲染器输出</div>'
+    : '<h1>摸鱼搭子 · 猫咪品种预览图</h1><div class="sub">现有 2 只 + 新增 7 个品种（真实 Canvas 渲染器输出）</div>';
 
 function row(title: string, note: string, chips: string[], cells: [string, HTMLCanvasElement][]) {
   const el = document.createElement('div');
@@ -112,10 +136,13 @@ const only = params.get('only');
 const shown = only ? only.split(',').map(Number).map(i => coats[i]) : coats;
 const poseSel = params.get('poses');
 const shownPoses = poseSel ? poseSel.split(',').map(Number).map(i => poses[i]) : poses.slice(0, 6);
-for (const c of shown) row(c.name, c.note, c.chips, shownPoses.map(p => [p[0], render(c.coat, p)]));
+if (!params.has('onlyread')) {
+  for (const c of shown) row(c.name, c.note, c.chips, shownPoses.map(p => [p[0], render(c.coat, p)]));
+}
 
 if (!params.has('noread')) {
-const readability: [string, HTMLCanvasElement][] = [];
-for (const c of coats.slice(2)) for (const [label, bg] of backdrops) readability.push([label, render(c.coat, poses[0], bg)]);
-row('桌面可读性', '浅色猫放到真实桌面<br>背景上的效果', [], readability);
+  const readTargets = params.has('siamese') ? coats.slice(2) : breedRows.slice(2);
+  for (const c of readTargets) {
+    row(`${c.name} · 可读性`, '白色标题栏 / 深色 / 蓝壁纸', c.chips, backdrops.map(([label, bg]) => [label, render(c.coat, poses[0], bg)]));
+  }
 }

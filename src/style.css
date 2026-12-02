@@ -30,6 +30,26 @@ body {
   touch-action: none;
 }
 
+#pet-canvas[data-cursor='pointer'] { cursor: pointer; }
+.paper-cursor {
+  position: fixed;
+  width: 13px;
+  height: 19px;
+  z-index: 30;
+  pointer-events: none;
+  background: white;
+  clip-path: polygon(0 0, 100% 62%, 55% 65%, 79% 94%, 59% 100%, 35% 71%, 0 94%);
+}
+.paper-cursor::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  background: #2a252c;
+  clip-path: inherit;
+}
+#pet-canvas[data-cursor='grab'] { cursor: grab; }
+#pet-canvas[data-cursor='grabbing'] { cursor: grabbing; }
+
 /* —— 对话气泡 —— */
 .bubble {
   position: absolute;
@@ -108,11 +128,24 @@ body.web-preview {
   cursor: move;
   user-select: none;
 }
+.fake-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
 .fake-title button {
+  width: 22px;
+  height: 24px;
+  padding: 0;
   border: 0;
   background: none;
   font-size: 14px;
+  line-height: 1;
   cursor: pointer;
+}
+.fake-title button:last-child {
+  color: #7b4f4f;
+  font-size: 17px;
 }
 .fake-body {
   padding: 14px;

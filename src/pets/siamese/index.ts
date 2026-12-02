@@ -1,5 +1,5 @@
 import type { PetDefinition } from '../types';
-import { SIAMESE_KITTEN } from '../sumi/coat';
+import { SIAMESE_KITTEN, cardboardThemeFromCoat } from '../sumi/coat';
 import { stridePixels } from '../sumi/gait';
 import { SumiRenderer } from '../sumi/renderer';
 import { createSumiVoice } from '../sumi/voice';
@@ -17,6 +17,7 @@ export const siamese: PetDefinition = {
   species: '暹罗猫',
   tagline: '蓝眼睛的暹罗小奶猫，黏人又话痨，一会儿不理它就要来找你。',
   accent: '#62c3f5',
+  cardboardTheme: cardboardThemeFromCoat(SIAMESE_KITTEN),
   stridePixels,
   personality: {
     curiosity: 0.85,
@@ -60,6 +61,7 @@ export const siamese: PetDefinition = {
     treat: ['小鱼干！谢谢谢谢！', '最最最喜欢你了喵！', '好香好香～'],
     bored: ['好无聊喵…陪团子玩嘛', '我们玩激光笔好不好？', '团子想扑东西…'],
     perchUp: ['嘿咻！团子爬上来啦', '这里看得好清楚～', '团子来陪你看屏幕！'],
+    cupInnocent: ['团子只是在看风景呀。', '咦？杯杯怎么下去了？'],
     perchIdle: ['从上面看你好可爱喵', '你的窗口暖暖的', '（尾巴晃呀晃）', '团子在这里守着你～'],
     jumpDown: ['团子下去啦～', '嘿！'],
     knockedOff: ['哇呀呀——别晃啦！', '团子被甩下来了喵…', '地震啦？！'],
@@ -76,5 +78,6 @@ export const siamese: PetDefinition = {
     treatMiss: ['没关系，掉地上的也好吃！', '团子自己走过去吃～', '嘿嘿，下次一定接住'],
     facepaw: ['删删删…团子不敢看', '（捂眼睛）', '没关系，慢慢来喵'],
     typingPause: ['卡住了吗？', '在想什么呀？', '（歪头看你）'],
+    closeThreat: ['再不摸团子，团子可要按这个叉叉啦？', '存好了吗喵？团子的爪子离叉叉好近哦…', '再忙下去，团子就要帮你关掉休息啦！'],
   },
 };

@@ -1,4 +1,5 @@
 import { AudioEngine } from './core/audio/engine';
+import { BOX_TIME, drawCardboardScene } from './core/cardboard';
 import { Brain, type FrameInput } from './core/brain';
 import { Bubble } from './core/bubble';
 import { Fx } from './core/fx';
@@ -104,10 +105,8 @@ async function main() {
   const pendingKinds = { enter: 0, back: 0, space: 0 };
   let mouseDown = false;
   platform.onGlobalInput((i) => {
-    if (i.cursorKnown) {
-      cursorScreen = { x: i.x, y: i.y };
-      cursorKnown = true;
-    }
+    cursorKnown = i.cursorKnown;
+    if (cursorKnown) cursorScreen = { x: i.x, y: i.y };
     if (i.keys) pendingCaret = i.caret;
     if (i.active) lastActivityAt = performance.now();
     pendingKeys += i.keys;
@@ -118,37 +117,52 @@ async function main() {
   });
 
   // —— 指针交互：戳 / 拖拽 ——
-  let press: { zone: HitZone; x: number; y: number; at: number } | null = null;
+  type Press = { zone: HitZone | 'box'; id: number; x: number; y: number; at: number };
+  let press: Press | null = null;
+  let armedSwat: { point: Vec2; at: number } | null = null;
   const localOf = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
     return zoom.toStage({ x: e.clientX - r.left, y: e.clientY - r.top });
   };
+  const petHit = (p: Vec2) => {
+    // 钻入后普通猫的脸和躯干已不可见，透明处的点击留给桌面。
+    const box = brain.cardboardBoxState;
+    return box && box.fold > 0 ? null : renderer.hitTest(p.x, p.y);
+  };
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || press) return;
     const p = localOf(e);
-    const zone = renderer.hitTest(p.x, p.y);
+    const zone = brain.cardboardBoxHitTest(p.x, p.y) ? 'box' : petHit(p);
     if (!zone) return;
-    press = { zone, x: e.screenX, y: e.screenY, at: performance.now() };
+    press = { zone, id: e.pointerId, x: e.screenX, y: e.screenY, at: performance.now() };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!press || world.dragging) return;
-    if (Math.hypot(e.screenX - press.x, e.screenY - press.y) > 6) {
-      world.beginDrag(cursorScreen.x, cursorScreen.y);
-      brain.startDrag();
-    }
+    if (!press || e.pointerId !== press.id || world.dragging) return;
+    if (Math.hypot(e.screenX - press.x, e.screenY - press.y) <= 6) return;
+    if (press.zone === 'box') { press = null; return; }
+    world.beginDrag(cursorScreen.x, cursorScreen.y);
+    brain.startDrag();
   });
-  const release = () => {
+  const release = (e?: PointerEvent) => {
+    if (e && press && e.pointerId !== press.id) return;
     if (world.dragging) {
       world.endDrag();
       brain.endDrag();
-    } else if (press && performance.now() - press.at < 400) {
-      brain.poke(press.zone);
+    } else if (e?.type === 'pointerup' && press && performance.now() - press.at < 400) {
+      if (press.zone === 'box') {
+        const p = localOf(e);
+        if (Math.hypot(e.screenX - press.x, e.screenY - press.y) <= 6 && brain.cardboardBoxPoke(p.x, p.y) &&
+            e.isTrusted && e.pointerType === 'mouse') {
+          armedSwat = { point: zoom.toWindow(p), at: performance.now() };
+        }
+      } else brain.poke(press.zone);
     }
     press = null;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('lostpointercapture', release);
 
   // 换角色时先改这里，再存档并重新加载；beforeunload 里的存档也会写入新角色
   let petId = pet.id;
@@ -179,7 +193,12 @@ async function main() {
     bubble.muted = brain.settings.muteChat;
     applyAudio();
     const next = brain.settings.size;
-    if (next && next !== zoom.zoom) world.rescale(zoom.setZoom(next));
+    if (next && next !== zoom.zoom) {
+      const ratio = zoom.setZoom(next);
+      world.rescale(ratio);
+      brain.rescaleCup(ratio);
+      brain.rescaleCardboard(ratio);
+    }
   }, persist, switchPet);
   const panel = await attachPanel(platform.kind, control, pet.name);
   canvas.addEventListener('contextmenu', (event) => {
@@ -189,9 +208,12 @@ async function main() {
   const onAction = async (action: MenuAction) => {
     if (action === 'quit') { persist(); platform.quit(); return; }
     const next = action === 'toggle-visible' ? (await platform.isPetVisible() ? 'hide' : 'show')
-      : action === 'toggle-laser' ? 'laser' : 'treat';
+      : action === 'toggle-laser' ? 'laser'
+      : action === 'cardboard-box' ? 'cardboardBox'
+      : 'treat';
     const result = await control({ type: 'act', action: next });
     if (result.desktop) panel.playOnDesktop(result.desktop);
+    else if (result.notice && next !== 'hide' && next !== 'show') bubble.say(result.notice, { priority: true, duration: 4 });
   };
   platform.onMenuAction(onAction);
   platform.onHotkey((key) => {
@@ -221,15 +243,16 @@ async function main() {
 
     // 第一份真实坐标是初始位置，不能把它和「尚未收到光标」之间的距离当成一次猛甩。
     const firstCursor = cursorKnown && !lastScreen;
-    const moved = lastScreen ? Math.hypot(cursorScreen.x - lastScreen.x, cursorScreen.y - lastScreen.y) : 0;
-    if (cursorKnown) lastScreen = cursorScreen;
+    const moved = cursorKnown && lastScreen ? Math.hypot(cursorScreen.x - lastScreen.x, cursorScreen.y - lastScreen.y) : 0;
+    lastScreen = cursorKnown ? cursorScreen : null;
     cursorIdle = firstCursor || moved > 0.5 ? 0 : cursorIdle + dt;
     cursorSpeed += ((moved / Math.max(dt, 1e-3)) - cursorSpeed) * (1 - Math.exp(-12 * dt));
 
     const local = world.toLocal(cursorScreen.x, cursorScreen.y);
     lastLocal = local;
-    const hover = renderer.hitTest(local.x, local.y);
-    const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, hover };
+    const boxHover = cursorKnown && brain.cardboardBoxHitTest(local.x, local.y);
+    const hover = cursorKnown && !boxHover ? petHit(local) : null;
+    const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, hover, pointerDown: mouseDown || !!press };
     pendingCaret = null;
     pendingKeys = 0;
     pendingKinds.enter = pendingKinds.back = pendingKinds.space = 0;
@@ -243,6 +266,7 @@ async function main() {
     const mode = brain.overlayMode;
     if (mode !== overlayMode) {
       overlayMode = mode;
+      if (mode === 'off') platform.sendOverlay(brain.overlayState);
       platform.setOverlay(mode);
     }
     if (mode !== 'off') platform.sendOverlay(brain.overlayState);
@@ -256,14 +280,25 @@ async function main() {
     ctx.translate(PET_X, GROUND_Y);
     ctx.scale(zoom.zoom, zoom.zoom);
     ctx.translate(-PET_X, -GROUND_Y);
+    const box = brain.cardboardBoxState;
     fx.drawProps(ctx);
-    renderer.draw(ctx);
+    if (box) drawCardboardScene(ctx, box, () => renderer.draw(ctx), pet.cardboardTheme);
+    else renderer.draw(ctx);
+    if (armedSwat) {
+      if (box?.phase !== 'swat' || performance.now() - armedSwat.at > 450) armedSwat = null;
+      else if (box.phaseTime >= BOX_TIME.contact) {
+        if (!document.hidden && !mouseDown && !press) native.swatCursor(armedSwat.point, box.swatSide);
+        armedSwat = null;
+      }
+    }
     fx.draw(ctx, brain.state.time);
     bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
 
     // 透明区域鼠标穿透：只有光标在猫身上时窗口才接收点击
-    platform.setClickThrough(!(hover || world.dragging || press));
-    canvas.style.cursor = world.dragging ? 'grabbing' : hover && !brain.state.nuzzle ? 'grab' : 'default';
+    platform.setClickThrough(!(hover || boxHover || world.dragging || press));
+    const handHover = hover && !brain.state.nuzzle;
+    const cursorStyle = world.dragging ? 'grabbing' : boxHover ? 'pointer' : handHover ? 'grab' : '';
+    if (canvas.dataset.cursor !== cursorStyle) canvas.dataset.cursor = cursorStyle;
 
   };
   const frame = (now: number) => {
@@ -276,7 +311,7 @@ async function main() {
 
   setTimeout(() => brain.greet(), 700);
   // 调试用：在控制台里 window.__pet 查看状态
-  Object.assign(window, { __pet: { brain, world, renderer, tick, lastLocal: () => lastLocal } });
+  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal } });
 }
 
 void main();
