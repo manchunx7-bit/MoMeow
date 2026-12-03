@@ -471,10 +471,11 @@ fn cardboard_swat(app: AppHandle, x: f64, y: f64, right: bool) -> Result<(), Str
     Ok(())
 }
 
-/// 弹出菜单的初始逻辑尺寸：284×362 的卡片，外加四周 10px 透明留白给阴影（前端会按实际内容微调）。
+/// 弹出菜单的初始逻辑尺寸：约 284×420 的卡片，外加四周 10px 透明留白给阴影。
 const PANEL: &str = "panel";
 const PANEL_W: f64 = 304.0;
-const PANEL_H: f64 = 382.0;
+// 初始高度只用于首次定位，前端画好卡片后会按实际尺寸调用 fit_panel 校正。
+const PANEL_H: f64 = 440.0;
 /// 舞台里猫的水平中心与脚底（与前端 core/stage.ts 一致）。
 const PET_X: f64 = 150.0;
 const GROUND_Y: f64 = 284.0;
@@ -483,7 +484,41 @@ const GROUND_Y: f64 = 284.0;
 static PANEL_BLURRED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// 猫在桌面上时，菜单贴着它身旁、底边与猫脚对齐；猫被收起时，出现在鼠标所在屏幕的右下角（托盘附近）。
-fn panel_position(app: &AppHandle) -> Option<(f64, f64)> {
+/// 自动隐藏的任务栏平时不占工作区，但鼠标一到屏幕边缘就会弹出来，盖住贴边的菜单。
+/// 返回它在这块显示器上弹出时会盖住的宽度（物理像素）：左、上、右、下。
+#[cfg(windows)]
+fn autohide_taskbar_insets((x0, y0, x1, y1): (i32, i32, i32, i32)) -> [i32; 4] {
+    use windows_sys::Win32::UI::Shell::{
+        SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE,
+        APPBARDATA,
+    };
+    let mut bar: APPBARDATA = unsafe { std::mem::zeroed() };
+    bar.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+    if (unsafe { SHAppBarMessage(ABM_GETSTATE, &mut bar) } as u32) & ABS_AUTOHIDE == 0
+        || unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut bar) } == 0
+    {
+        return [0; 4];
+    }
+    let r = bar.rc;
+    if r.right <= x0 || r.left >= x1 || r.bottom <= y0 || r.top >= y1 {
+        return [0; 4]; // 任务栏在别的显示器上
+    }
+    match bar.uEdge {
+        ABE_LEFT => [r.right - x0, 0, 0, 0],
+        ABE_TOP => [0, r.bottom - y0, 0, 0],
+        ABE_RIGHT => [0, 0, x1 - r.left, 0],
+        ABE_BOTTOM => [0, 0, 0, y1 - r.top],
+        _ => [0; 4],
+    }
+}
+
+#[cfg(not(windows))]
+fn autohide_taskbar_insets(_: (i32, i32, i32, i32)) -> [i32; 4] {
+    [0; 4]
+}
+
+/// 按菜单窗口的实际尺寸（逻辑像素）定位：卡片底边贴着猫脚，整张卡片留在工作区内。
+fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f64, f64)> {
     let main = app.get_webview_window(MAIN)?;
     let pet_shown = main.is_visible().unwrap_or(false);
     let near_cursor = || {
@@ -494,23 +529,41 @@ fn panel_position(app: &AppHandle) -> Option<(f64, f64)> {
         .or_else(|| main.primary_monitor().ok().flatten())?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
-    let (ax, ay) = (area.position.x as f64 / scale, area.position.y as f64 / scale);
-    let (aw, ah) = (area.size.width as f64 / scale, area.size.height as f64 / scale);
+    // 工作区里没扣掉的自动隐藏任务栏也要让开（物理像素里算，再换成逻辑像素）。
+    let (mx, my) = (monitor.position().x, monitor.position().y);
+    let (mw, mh) = (monitor.size().width as i32, monitor.size().height as i32);
+    let [il, it, ir, ib] = autohide_taskbar_insets((mx, my, mx + mw, my + mh));
+    let left = area.position.x.max(mx + il);
+    let top = area.position.y.max(my + it);
+    let right = (area.position.x + area.size.width as i32).min(mx + mw - ir);
+    let bottom = (area.position.y + area.size.height as i32).min(my + mh - ib);
+    let (ax, ay) = (left as f64 / scale, top as f64 / scale);
+    let (aw, ah) = ((right - left).max(0) as f64 / scale, (bottom - top).max(0) as f64 / scale);
     // 透明留白可以越过屏幕边缘，卡片本身离边缘至少 6px。
     let inset = 10.0 - 6.0;
-    let (min_x, max_x) = (ax - inset, ax + aw - PANEL_W + inset);
-    let (min_y, max_y) = (ay - inset, ay + ah - PANEL_H + inset);
+    let (min_x, max_x) = (ax - inset, ax + aw - panel_w + inset);
+    let (min_y, max_y) = (ay - inset, ay + ah - panel_h + inset);
     let (x, y) = match main.outer_position() {
         Ok(pos) if pet_shown => {
             let pos = pos.to_logical::<f64>(scale);
             let (cx, feet) = (pos.x + PET_X, pos.y + GROUND_Y);
             let right = cx + 64.0;
-            let x = if right + PANEL_W <= ax + aw + inset { right } else { cx - 64.0 - PANEL_W };
-            (x, feet - PANEL_H + 10.0)
+            let x = if right + panel_w <= ax + aw + inset { right } else { cx - 64.0 - panel_w };
+            (x, feet - panel_h + 10.0)
         }
         _ => (max_x - 6.0, max_y - 6.0),
     };
     Some((x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y))))
+}
+
+/// 菜单按卡片实际高度调整窗口时，一并重新定位。窗口从顶部往下长，不重新定位的话底部会越过任务栏。
+#[tauri::command]
+fn fit_panel(app: AppHandle, window: tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+    if let Some((x, y)) = panel_position(&app, (width, height)) {
+        window.set_position(tauri::LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 // Build on a worker so WebView2 can process window creation on the UI thread.
@@ -523,8 +576,11 @@ async fn open_panel(app: AppHandle) -> Result<(), String> {
 async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
     static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = OPENING.lock().map_err(|e| e.to_string())?;
-    let spot = panel_position(&app);
-    if let Some(panel) = app.get_webview_window(PANEL) {
+    let existing = app.get_webview_window(PANEL);
+    let size = existing.as_ref().and_then(|p| Some(p.inner_size().ok()?.to_logical::<f64>(p.scale_factor().ok()?)))
+        .map_or((PANEL_W, PANEL_H), |s| (s.width, s.height));
+    let spot = panel_position(&app, size);
+    if let Some(panel) = existing {
         if toggle && panel.is_visible().unwrap_or(false) {
             return set_shown(&panel, false).map_err(|e| e.to_string());
         }
@@ -658,6 +714,7 @@ pub fn run() {
             cardboard_swat,
             open_panel,
             set_window_shown,
+            fit_panel,
             quit_app,
             autostart_get,
             autostart_set,

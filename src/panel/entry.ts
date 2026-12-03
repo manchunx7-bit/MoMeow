@@ -1,6 +1,6 @@
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
-import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '../platform';
 import { mountUpdater } from './update';
 import { mountAutostart } from './autostart';
@@ -58,9 +58,10 @@ async function start() {
   });
   panel.open();
   // 窗口严格贴合卡片（四周 10px 留给阴影），字体渲染差异也不会多出空白或裁切。
+  // 由系统按新尺寸重新定位，卡片变高时向上长，不会越过任务栏。
   const fit = () => {
     const { width, height } = card.getBoundingClientRect();
-    void win.setSize(new LogicalSize(Math.ceil(width) + 20, Math.ceil(height) + 20));
+    void invoke('fit_panel', { width: Math.ceil(width) + 20, height: Math.ceil(height) + 20 });
   };
   new ResizeObserver(fit).observe(card);
   // 首次创建时窗口是隐藏的，等卡片画好再出现，避免白屏闪烁。
