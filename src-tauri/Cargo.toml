@@ -1,6 +1,6 @@
 [package]
 name = "desk-pals"
-version = "0.2.1"
+version = "0.2.2"
 description = "摸鱼搭子 MoyuPals - 陪你上班摸鱼的透明桌面宠物"
 edition = "2021"
 
