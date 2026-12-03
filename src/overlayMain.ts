@@ -19,12 +19,28 @@ async function main() {
   const ctx = canvas.getContext('2d')!;
   const view = new OverlayView();
   const toLocal = (x: number, y: number) => ({ x: (x - origin.x) / scale, y: (y - origin.y) / scale });
+  // 特效层铺满所有显示器，空画面时停止出帧；有新的特效状态或激光时再启动。
+  let running = false;
+  function start() {
+    if (running) return;
+    running = true;
+    requestAnimationFrame(loop);
+  }
 
   await listen<{ x: number; y: number }>('global-input', ({ payload }) => {
     view.cursor = toLocal(payload.x, payload.y);
+    if (view.scene.laser) start();
   });
   await listen<OverlayState>('overlay-state', ({ payload }) => {
     view.scene = projectOverlay(payload, 1 / scale, origin);
+    start();
+  });
+  // 隐藏期间不出帧，画布上可能还留着上一次的激光。重新显示时先清空，避免闪一下旧画面。
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    start();
   });
   // 激光笔模式下右键 = 退出
   window.addEventListener('contextmenu', (e) => {
@@ -32,7 +48,7 @@ async function main() {
     void emitTo('main', 'menu-action', 'toggle-laser');
   });
 
-  const loop = () => {
+  function loop() {
     const dpr = window.devicePixelRatio || 1;
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -42,9 +58,11 @@ async function main() {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     view.draw(ctx, w, h, performance.now() / 1000);
-    requestAnimationFrame(loop);
-  };
-  requestAnimationFrame(loop);
+    // 最后一帧已经清空了画布，停下等下一次特效。
+    if (view.busy) requestAnimationFrame(loop);
+    else running = false;
+  }
+  start();
 }
 
 void main();

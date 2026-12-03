@@ -1,4 +1,5 @@
 import { emitTo, listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { isTauri } from '../platform';
 import { mountUpdater } from './update';
@@ -38,7 +39,9 @@ async function start() {
   document.documentElement.classList.add('native-panel');
   const win = getCurrentWindow();
   // 弹出菜单不关闭只隐藏：下次打开瞬间出现，状态也不用重新加载。
-  const hide = () => void win.hide();
+  // 由系统连同网页一起隐藏，收起期间菜单里的小头像和状态刷新不会在后台空转。
+  const shown = (visible: boolean) => invoke('set_window_shown', { visible });
+  const hide = () => void shown(false);
   const panel = mountPanel(document.getElementById('den')!, request, hide);
   const card = document.querySelector<HTMLElement>('.card')!;
   const updater = mountUpdater(card, panel.announce);
@@ -62,7 +65,7 @@ async function start() {
   new ResizeObserver(fit).observe(card);
   // 首次创建时窗口是隐藏的，等卡片画好再出现，避免白屏闪烁。
   requestAnimationFrame(() => {
-    void win.show().then(() => win.setFocus());
+    void shown(true).then(() => win.setFocus());
   });
 }
 void start();

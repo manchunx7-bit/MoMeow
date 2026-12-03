@@ -199,6 +199,25 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// 显示 / 隐藏窗口时连同里面的 WebView2 一起切换。只隐藏外层窗口的话，网页仍以为自己可见，
+/// 动画帧和定时器会在后台照常空转；设为不可见后浏览器会暂停出帧并节流定时器。
+fn set_shown<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) -> tauri::Result<()> {
+    let webview: &tauri::Webview<R> = w.as_ref();
+    if visible {
+        w.show()?;
+        webview.show()
+    } else {
+        webview.hide()?;
+        w.hide()
+    }
+}
+
+/// 前端显示 / 收起自己所在的窗口（桌宠、菜单）。
+#[tauri::command]
+fn set_window_shown(window: tauri::WebviewWindow, visible: bool) -> Result<(), String> {
+    set_shown(&window, visible).map_err(|e| e.to_string())
+}
+
 fn make_device_state() -> Option<DeviceState> {
     // macOS 需要"辅助功能"权限，没有权限时 new() 会 panic，所以用 checked_new
     #[cfg(target_os = "macos")]
@@ -223,6 +242,19 @@ fn last_input_tick() -> Option<u32> {
     None
 }
 
+#[cfg(windows)]
+fn cursor_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
+}
+
+#[cfg(not(windows))]
+fn cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
 /// 60Hz 轮询全局鼠标和键盘状态，只在有变化时通知前端
 fn spawn_input_poller(app: AppHandle) {
     thread::spawn(move || {
@@ -233,7 +265,19 @@ fn spawn_input_poller(app: AppHandle) {
         let mut last_input = last_input_tick();
         let mut prev_keys: HashSet<Keycode> = HashSet::new();
         let mut last: (i32, i32, bool) = (i32::MIN, i32::MIN, false);
+        let mut idle_polls: u32 = 0;
         loop {
+            // 键鼠都没动过（系统的最后输入时间没变、没有按住的键或鼠标键、光标也没被程序挪动）时，
+            // 不必逐个查询 256 个按键。持续空闲约一秒后放慢到 30Hz，一有输入立刻恢复。
+            let tick = last_input_tick();
+            let quiet = tick.is_some() && tick == last_input && prev_keys.is_empty() && !last.2
+                && cursor_pos() == Some((last.0, last.1));
+            if quiet {
+                idle_polls = idle_polls.saturating_add(1);
+                thread::sleep(Duration::from_millis(if idle_polls > 60 { 33 } else { 16 }));
+                continue;
+            }
+            idle_polls = 0;
             let mouse = state.get_mouse();
             let keys: HashSet<Keycode> = state.get_keys().into_iter().collect();
             let pressed: Vec<Keycode> = keys.difference(&prev_keys).copied().collect();
@@ -265,18 +309,18 @@ fn spawn_input_poller(app: AppHandle) {
             // button_pressed 从 1 开始编号，1 = 左键
             let down = mouse.button_pressed.get(1).copied().unwrap_or(false);
             let (x, y) = mouse.coords;
-            let tick = last_input_tick();
             let active = tick.zip(last_input).is_some_and(|(now, prev)| now != prev)
                 || !pressed.is_empty() || (last.0 != i32::MIN && (x, y, down) != last);
             last_input = tick;
             if active || (x, y, down) != last {
                 last = (x, y, down);
-                // 发给所有窗口：主窗口（猫）和特效层（激光红点）都要用
+                // 猫的窗口总要；特效层只在激光笔模式下画红点时才用得到光标，其余时间不去唤醒它。
                 let caret = if typed > 0 { desktop::foreground_caret() } else { None };
-                let _ = app.emit(
-                    "global-input",
-                    GlobalInput { active, x, y, caret, keys: typed, enter, back, space, down },
-                );
+                let input = GlobalInput { active, x, y, caret, keys: typed, enter, back, space, down };
+                let _ = app.emit_to(MAIN, "global-input", &input);
+                if LASER.load(Ordering::Relaxed) {
+                    let _ = app.emit_to(OVERLAY, "global-input", &input);
+                }
             }
             thread::sleep(Duration::from_millis(16));
         }
@@ -310,7 +354,7 @@ fn overlay_set(app: AppHandle, mode: String) -> Result<Option<(i32, i32)>, Strin
     let w = app.get_webview_window(OVERLAY).ok_or("没有特效层窗口")?;
     LASER.store(mode == "laser", Ordering::Relaxed);
     if mode == "off" {
-        w.hide().map_err(|e| e.to_string())?;
+        set_shown(&w, false).map_err(|e| e.to_string())?;
         return Ok(None);
     }
     // 覆盖所有显示器的外接矩形
@@ -329,7 +373,7 @@ fn overlay_set(app: AppHandle, mode: String) -> Result<Option<(i32, i32)>, Strin
     w.set_position(PhysicalPosition::new(x0, y0)).map_err(|e| e.to_string())?;
     w.set_size(PhysicalSize::new((x1 - x0) as u32, (y1 - y0) as u32)).map_err(|e| e.to_string())?;
     w.set_ignore_cursor_events(mode != "laser").map_err(|e| e.to_string())?;
-    w.show().map_err(|e| e.to_string())?;
+    set_shown(&w, true).map_err(|e| e.to_string())?;
     let _ = w.set_always_on_top(true);
     Ok(Some((x0, y0)))
 }
@@ -482,7 +526,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
     let spot = panel_position(&app);
     if let Some(panel) = app.get_webview_window(PANEL) {
         if toggle && panel.is_visible().unwrap_or(false) {
-            return panel.hide().map_err(|e| e.to_string());
+            return set_shown(&panel, false).map_err(|e| e.to_string());
         }
         let just_closed = PANEL_BLURRED_AT
             .lock()
@@ -495,7 +539,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
         if let Some((x, y)) = spot {
             let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
         }
-        panel.show().map_err(|e| e.to_string())?;
+        set_shown(&panel, true).map_err(|e| e.to_string())?;
         return panel.set_focus().map_err(|e| e.to_string());
     }
     // 首次创建保持隐藏，由前端画好卡片后再显示并取得焦点，避免白屏闪烁。
@@ -523,7 +567,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
                 if let Ok(mut t) = PANEL_BLURRED_AT.lock() {
                     *t = Some(std::time::Instant::now());
                 }
-                let _ = handle.hide();
+                let _ = set_shown(&handle, false);
             }
         }
     });
@@ -613,6 +657,7 @@ pub fn run() {
             overlay_set,
             cardboard_swat,
             open_panel,
+            set_window_shown,
             quit_app,
             autostart_get,
             autostart_set,

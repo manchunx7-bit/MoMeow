@@ -15,6 +15,9 @@ export class Bubble {
   /** 一句话只在第一个说出口的字上轻声回应。 */
   onReply: (() => void) | null = null;
   private replyAt = -1;
+  // 只在内容或位置变化时读写 DOM：读尺寸会强制排版，逐帧重复写同样的样式也没有意义。
+  private size: { w: number; h: number } | null = null;
+  private placed = '';
 
   constructor() {
     this.el = document.getElementById('bubble')!;
@@ -35,6 +38,7 @@ export class Bubble {
     this.replyAt = /^\s*z{2,}[\s.…。]*$/i.test(spoken) ? -1 : spoken.search(/[\p{L}\p{N}]/u);
     this.hideAt = this.now + (opts.duration ?? 1.6 + text.length * 0.12);
     this.textEl.textContent = '';
+    this.size = null;
     this.el.classList.remove('hidden', 'pop');
     void this.el.offsetWidth; // 重启 CSS 动画
     this.el.classList.add('pop');
@@ -55,13 +59,22 @@ export class Bubble {
         this.replyAt = -1;
         this.onReply?.();
       }
-      this.textEl.textContent = this.full.slice(0, Math.ceil(this.shown));
+      const text = this.full.slice(0, Math.ceil(this.shown));
+      if (this.textEl.textContent !== text) {
+        this.textEl.textContent = text;
+        this.size = null;
+      }
     }
     if (this.now > this.hideAt) this.hide();
-    const w = this.el.offsetWidth;
-    const x = Math.max(4, Math.min(STAGE_W - w - 4, anchor.x - w / 2));
+    this.size ??= { w: this.el.offsetWidth, h: this.el.offsetHeight };
+    const { w, h } = this.size;
+    const x = Math.round(Math.max(4, Math.min(STAGE_W - w - 4, anchor.x - w / 2)) * 4) / 4;
+    const y = Math.round((anchor.y - h - 12) * 4) / 4;
     const tail = Math.max(14, Math.min(w - 14, anchor.x - x));
-    this.el.style.transform = `translate(${x}px, ${anchor.y - this.el.offsetHeight - 12}px)`;
-    this.el.style.setProperty('--tail-x', `${tail}px`);
+    const placed = `${x},${y},${tail.toFixed(1)}`;
+    if (placed === this.placed) return;
+    this.placed = placed;
+    this.el.style.transform = `translate(${x}px, ${y}px)`;
+    this.el.style.setProperty('--tail-x', `${tail.toFixed(1)}px`);
   }
 }

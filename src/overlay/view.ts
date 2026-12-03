@@ -18,6 +18,11 @@ export class OverlayView {
   cursor = { x: -9999, y: -9999 };
   private trail: { x: number; y: number; t: number }[] = [];
 
+  /** 画面上还有东西要画（含激光余晖），没有时特效层可以停止出帧。 */
+  get busy() {
+    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.trail.length);
+  }
+
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
     ctx.clearRect(0, 0, w, h);
     const fish = this.scene.fish;

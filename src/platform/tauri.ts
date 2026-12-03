@@ -111,7 +111,8 @@ export async function createTauriPlatform(): Promise<Platform> {
     },
 
     isPetVisible: () => win.isVisible(),
-    setPetVisible: (visible) => visible ? win.show() : win.hide(),
+    // 连同网页一起收起：收起期间主循环不再出帧。
+    setPetVisible: (visible) => invoke('set_window_shown', { visible }),
 
     setOverlay(mode) {
       void invoke('overlay_set', { mode });

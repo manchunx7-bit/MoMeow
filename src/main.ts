@@ -3,6 +3,7 @@ import { BOX_TIME, drawCardboardScene } from './core/cardboard';
 import { Brain, type FrameInput } from './core/brain';
 import { Bubble } from './core/bubble';
 import { Fx } from './core/fx';
+import { frameRate, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { load, save } from './core/store';
 import { World } from './core/world';
@@ -93,9 +94,16 @@ async function main() {
   window.addEventListener('pointerdown', unlock);
   window.addEventListener('keydown', unlock);
   // 窗口被隐藏时动画会停，声音也要跟着停（否则呼噜声会一直响）
-  document.addEventListener('visibilitychange', () => (document.hidden ? audio.suspend() : audio.resume()));
+  // 主循环在下方定义；输入、菜单等事件可以随时把降帧休眠中的循环叫醒。
+  let wakeLoop = () => {};
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) audio.suspend();
+    else { audio.resume(); wakeLoop(); }
+  });
 
   // —— 全局输入（光标位置在屏幕坐标，转换到舞台坐标） ——
+  /** 光标离舞台多近（逻辑像素）算是在猫附近。 */
+  const NEAR = 80;
   let cursorScreen = { x: -9999, y: -9999 };
   let cursorKnown = false;
   let pendingCaret: CaretPoint | null = null;
@@ -113,7 +121,14 @@ async function main() {
     pendingKinds.enter += i.enter;
     pendingKinds.back += i.back;
     pendingKinds.space += i.space;
+    // 按键、按下或松开鼠标、光标进入猫附近时立刻出帧：低帧率下也不会让点击漏到桌面上。
+    let urgent = i.keys > 0 || i.down !== mouseDown;
+    if (!urgent && cursorKnown) {
+      const l = world.toLocal(i.x, i.y);
+      urgent = l.x > -NEAR && l.x < STAGE_W + NEAR && l.y > -NEAR && l.y < STAGE_H + NEAR;
+    }
     mouseDown = i.down;
+    if (urgent) wakeLoop();
   });
 
   // —— 指针交互：戳 / 拖拽 ——
@@ -206,6 +221,7 @@ async function main() {
     void panel.open();
   });
   const onAction = async (action: MenuAction) => {
+    wakeLoop();
     if (action === 'quit') { persist(); platform.quit(); return; }
     const next = action === 'toggle-visible' ? (await platform.isPetVisible() ? 'hide' : 'show')
       : action === 'toggle-laser' ? 'laser'
@@ -217,6 +233,7 @@ async function main() {
   };
   platform.onMenuAction(onAction);
   platform.onHotkey((key) => {
+    wakeLoop();
     if (key === 'escape') brain.setLaser(false);
     else void onAction(key === 'feed' ? 'treat' : 'toggle-laser');
   });
@@ -300,18 +317,47 @@ async function main() {
     const cursorStyle = world.dragging ? 'grabbing' : boxHover ? 'pointer' : handHover ? 'grab' : '';
     if (canvas.dataset.cursor !== cursorStyle) canvas.dataset.cursor = cursorStyle;
 
+    const nearCursor = cursorKnown && cursorIdle < 0.6 &&
+      local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor));
   };
-  const frame = (now: number) => {
-    const elapsed = Math.max(0, (now - last) / 1000);
-    tick(Math.min(0.05, elapsed), elapsed);
-    last = now;
+
+  // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 20 帧 ——
+  // 低帧率时用定时器休眠到下一帧，而不是每个屏幕刷新周期都醒来；高刷屏上活跃帧率也不超过约 60 帧。
+  let pace: number = PACE.lively;
+  let timer = 0;
+  let queued = false;
+  const request = () => {
+    if (queued) return;
+    queued = true;
     requestAnimationFrame(frame);
   };
-  requestAnimationFrame(frame);
+  const schedule = () => {
+    const wait = 1000 / pace - (performance.now() - last);
+    if (pace >= PACE.lively || wait <= 12) request();
+    // 提前几毫秒醒来，交给下一个刷新周期出帧，节奏才均匀。
+    else timer = window.setTimeout(() => { timer = 0; request(); }, wait - 6);
+  };
+  function frame(now: number) {
+    queued = false;
+    const elapsed = Math.max(0, (now - last) / 1000);
+    if (elapsed < 0.8 / pace) { request(); return; }
+    tick(Math.min(0.05, elapsed), elapsed);
+    last = now;
+    schedule();
+  }
+  wakeLoop = () => {
+    pace = PACE.lively;
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = 0;
+    request();
+  };
+  request();
 
   setTimeout(() => brain.greet(), 700);
   // 调试用：在控制台里 window.__pet 查看状态
-  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal } });
+  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace } });
 }
 
 void main();

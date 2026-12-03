@@ -543,7 +543,8 @@ async function run() {
     brain.poke('head');
     await wait(500);
     const retort = document.querySelector('.bubble-text')?.textContent ?? '';
-    check('戳穿时嘴硬', during && !brain.state.nuzzle && pet.lines.nuzzlePoke.includes(retort), retort);
+    // 气泡逐字打出，长台词此时可能还没打完，只要求显示的是被戳台词的开头。
+    check('戳穿时嘴硬', during && !brain.state.nuzzle && retort.length > 0 && pet.lines.nuzzlePoke.some((line) => line.startsWith(retort)), retort);
 
     for (const [x, roam] of [[world.area.x + world.area.w - 66, true], [mid, false]] as const) {
       await ready(x, roam);
