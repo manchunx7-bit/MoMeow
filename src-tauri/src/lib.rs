@@ -9,6 +9,8 @@
 //!   · 自动更新（见 updater.rs）
 
 mod desktop;
+#[cfg(windows)]
+mod legacy;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -1033,6 +1035,8 @@ pub fn run() {
             spawn_window_poller(app.handle().clone());
             spawn_fullscreen_watcher(app.handle().clone());
             updater::spawn_checker(app.handle().clone());
+            #[cfg(windows)]
+            legacy::spawn(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
