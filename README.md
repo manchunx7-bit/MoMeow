@@ -5,11 +5,11 @@
   <p>它们在任务栏上散步，跳上窗口顶端打盹、钓鱼，把你窗口上的水杯推下去，<br />被你摸头时眯起眼睛，看你连按退格就用爪子捂住脸。</p>
 
   <p>
-    <a href="https://github.com/manchunx7-bit/MoMeow/releases/latest"><img src="https://img.shields.io/github/v/release/manchunx7-bit/MoMeow?style=flat-square&color=f59e0b&label=最新版" alt="最新版本" /></a>
-    <a href="https://github.com/manchunx7-bit/MoMeow/releases"><img src="https://img.shields.io/github/downloads/manchunx7-bit/MoMeow/total?style=flat-square&color=38bdf8&label=下载" alt="下载量" /></a>
+    <a href="https://github.com/manchunx7-bit/MoMeow/releases/latest"><img src="https://img.shields.io/github/v/release/manchunx7-bit/MoMeow?style=flat-square&color=f59e0b&label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版本" /></a>
+    <a href="https://github.com/manchunx7-bit/MoMeow/releases"><img src="https://img.shields.io/github/downloads/manchunx7-bit/MoMeow/total?style=flat-square&color=38bdf8&label=%E4%B8%8B%E8%BD%BD" alt="下载量" /></a>
     <a href="https://github.com/manchunx7-bit/MoMeow/stargazers"><img src="https://img.shields.io/github/stars/manchunx7-bit/MoMeow?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
-    <img src="https://img.shields.io/badge/平台-Windows%2010%2F11%20·%20macOS%2011%2B-818cf8?style=flat-square" alt="支持平台" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MIT-22c55e?style=flat-square" alt="MIT 许可" /></a>
+    <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%20%C2%B7%20macOS%2011%2B-818cf8?style=flat-square" alt="支持平台" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-22c55e?style=flat-square" alt="MIT 许可" /></a>
   </p>
 
   <p>
