@@ -1,6 +1,6 @@
 # 摸喵 MoMeow 一键安装（Windows 10 / 11 x64）
 #
-#   irm https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.ps1 | iex
 #
 # 做的事：查询 GitHub Releases 最新正式版 → 下载 x64 安装包 → 按 GitHub 提供的 SHA-256 校验
 # → 关掉正在运行的旧版本 → 静默安装到当前用户目录（无需管理员）→ 启动。
@@ -11,7 +11,7 @@
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $repo = 'manchunx7-bit/moyu-pals'
+    $repo = 'manchunx7-bit/MoMeow'
 
     if (-not [Environment]::Is64BitOperatingSystem) {
         throw '摸喵目前只提供 Windows x64 安装包，当前系统是 32 位。'

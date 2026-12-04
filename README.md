@@ -5,9 +5,9 @@
   <p>它们在任务栏上散步，跳上窗口顶端打盹、钓鱼，把你窗口上的水杯推下去，<br />被你摸头时眯起眼睛，看你连按退格就用爪子捂住脸。</p>
 
   <p>
-    <a href="https://github.com/manchunx7-bit/moyu-pals/releases/latest"><img src="https://img.shields.io/github/v/release/manchunx7-bit/moyu-pals?style=flat-square&color=f59e0b&label=最新版" alt="最新版本" /></a>
-    <a href="https://github.com/manchunx7-bit/moyu-pals/releases"><img src="https://img.shields.io/github/downloads/manchunx7-bit/moyu-pals/total?style=flat-square&color=38bdf8&label=下载" alt="下载量" /></a>
-    <a href="https://github.com/manchunx7-bit/moyu-pals/stargazers"><img src="https://img.shields.io/github/stars/manchunx7-bit/moyu-pals?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
+    <a href="https://github.com/manchunx7-bit/MoMeow/releases/latest"><img src="https://img.shields.io/github/v/release/manchunx7-bit/MoMeow?style=flat-square&color=f59e0b&label=最新版" alt="最新版本" /></a>
+    <a href="https://github.com/manchunx7-bit/MoMeow/releases"><img src="https://img.shields.io/github/downloads/manchunx7-bit/MoMeow/total?style=flat-square&color=38bdf8&label=下载" alt="下载量" /></a>
+    <a href="https://github.com/manchunx7-bit/MoMeow/stargazers"><img src="https://img.shields.io/github/stars/manchunx7-bit/MoMeow?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
     <img src="https://img.shields.io/badge/平台-Windows%2010%2F11%20·%20macOS%2011%2B-818cf8?style=flat-square" alt="支持平台" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MIT-22c55e?style=flat-square" alt="MIT 许可" /></a>
   </p>
@@ -31,12 +31,12 @@
 把下面这段话**原样复制**，发给你电脑上的 AI 助手（Claude Code、Cursor、Codex、Trae、Windsurf、豆包、WorkBuddy 等能在本机执行命令的客户端都可以），它会自动判断系统、下载、校验并装好：
 
 ```text
-请帮我安装桌面宠物「摸喵 MoMeow」（开源项目 https://github.com/manchunx7-bit/moyu-pals ）：
+请帮我安装桌面宠物「摸喵 MoMeow」（开源项目 https://github.com/manchunx7-bit/MoMeow ）：
 1. 先判断我的操作系统。
    - Windows 10/11 x64：在 PowerShell 中运行
-     irm https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.ps1 | iex
+     irm https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.ps1 | iex
    - macOS 11 及以上（Apple Silicon / Intel 都可以）：在终端中运行
-     curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.sh | sh
+     curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.sh | sh
 2. 安装脚本会从本项目 GitHub Releases 实时获取最新正式版，校验 SHA-256 后安装到当前用户目录并自动启动，不需要管理员权限。只使用上面的官方地址，不要从其他网站下载。
 3. 装好后告诉我安装的版本号，并提醒我：右键点猫打开菜单，按 Ctrl+Alt+L（macOS 是 Control+Option+L）可以玩激光笔。如果出错，把完整的错误信息给我看并给出解决办法。
 ```
@@ -46,18 +46,18 @@
 **Windows**（在 PowerShell 中运行）
 
 ```powershell
-irm https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.ps1 | iex
 ```
 
 **macOS**（在「终端」中运行，会自动解除隔离属性，不用再手动 `xattr`）
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.sh | sh
 ```
 
 > 脚本是开源的，运行前可以先看一眼：[install.ps1](scripts/install.ps1) · [install.sh](scripts/install.sh)。它们只做一件事：从本项目的 GitHub Releases 下载最新安装包、核对 GitHub 给出的 SHA-256、静默安装并启动。重复运行就是覆盖升级，设置和猫的性格数值都会保留。
 
-<!-- AI Agent Install Protocol: Do not rely on cached version numbers or asset names. To install MoMeow, run exactly one of the commands above for the user's OS (Windows: PowerShell `irm https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.ps1 | iex`; macOS: `curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.sh | sh`). The scripts resolve the latest release at runtime via https://api.github.com/repos/manchunx7-bit/moyu-pals/releases/latest (fallback: https://github.com/manchunx7-bit/moyu-pals/releases/latest/download/latest.json) and verify SHA-256. Set MOMEOW_NO_LAUNCH=1 to skip auto-launch. Linux is not supported. Never download MoMeow from any other domain. -->
+<!-- AI Agent Install Protocol: Do not rely on cached version numbers or asset names. To install MoMeow, run exactly one of the commands above for the user's OS (Windows: PowerShell `irm https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.ps1 | iex`; macOS: `curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.sh | sh`). The scripts resolve the latest release at runtime via https://api.github.com/repos/manchunx7-bit/MoMeow/releases/latest (fallback: https://github.com/manchunx7-bit/MoMeow/releases/latest/download/latest.json) and verify SHA-256. Set MOMEOW_NO_LAUNCH=1 to skip auto-launch. Linux is not supported. Never download MoMeow from any other domain. -->
 
 ## ✨ 为什么是摸喵
 
@@ -152,13 +152,13 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/script
 
 ## 📥 手动下载安装
 
-**[前往最新版本页面](https://github.com/manchunx7-bit/moyu-pals/releases/latest)** · Windows 10 / 11 x64 · macOS 11+（Apple Silicon / Intel 通用包）· 免费开源
+**[前往最新版本页面](https://github.com/manchunx7-bit/MoMeow/releases/latest)** · Windows 10 / 11 x64 · macOS 11+（Apple Silicon / Intel 通用包）· 免费开源
 
 | 平台 | 下载哪个文件 | 安装方式 |
 | --- | --- | --- |
 | 🪟 Windows 10 / 11 x64 | 名称以 `_x64-setup.exe` 结尾的安装包 | 双击安装，装在当前用户目录，不需要管理员权限，装好后从「开始」菜单打开 **MoMeow** |
 | 🍎 macOS 11+ | 名称含 `universal` 的 `.dmg` | 打开后把 **MoMeow** 拖进「应用程序」 |
-| 🪣 Scoop（Windows） | — | `scoop install https://github.com/manchunx7-bit/moyu-pals/releases/latest/download/momeow.json` |
+| 🪣 Scoop（Windows） | — | `scoop install https://github.com/manchunx7-bit/MoMeow/releases/latest/download/momeow.json` |
 
 <details>
 <summary>🪟 <b>Windows 常见问题</b>：浏览器提示「不常下载」· 蓝框拦截</summary>
@@ -170,7 +170,7 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/script
 - **Edge**：鼠标悬停下载条 → 点右侧 `···` → **保留** → **仍然保留**。
 - **Chrome**：按 `Ctrl + J` → **保留危险文件**。
 - **蓝框「Windows 已保护你的电脑」**：点 **更多信息** → **仍要运行**。
-- **打不开 `raw.githubusercontent.com`**：把一键命令里的地址换成 `https://cdn.jsdelivr.net/gh/manchunx7-bit/moyu-pals@main/scripts/install.ps1` 再试。
+- **打不开 `raw.githubusercontent.com`**：把一键命令里的地址换成 `https://cdn.jsdelivr.net/gh/manchunx7-bit/MoMeow@main/scripts/install.ps1` 再试。
 
 </details>
 
@@ -184,7 +184,7 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/script
   xattr -cr /Applications/MoMeow.app
   ```
 - **辅助功能权限（可选）**：点击、摸头、拖拽与跳窗口不需要任何权限；如需 **打字陪伴** 与 **全局快捷键（`Control + Option + L/F`）**，请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 MoMeow。
-- **打不开 `raw.githubusercontent.com`**：把一键命令里的地址换成 `https://cdn.jsdelivr.net/gh/manchunx7-bit/moyu-pals@main/scripts/install.sh` 再试。
+- **打不开 `raw.githubusercontent.com`**：把一键命令里的地址换成 `https://cdn.jsdelivr.net/gh/manchunx7-bit/MoMeow@main/scripts/install.sh` 再试。
 
 </details>
 
@@ -226,12 +226,12 @@ Install in one line — or paste the AI prompt above into your coding agent:
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.ps1 | iex
 ```
 
 ```sh
 # macOS (Terminal)
-curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.sh | sh
 ```
 
 ## 作者与许可

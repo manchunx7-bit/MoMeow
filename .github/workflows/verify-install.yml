@@ -28,7 +28,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $scoopDir = Join-Path $env:USERPROFILE 'scoop'
           $env:PATH = (Join-Path $scoopDir 'shims') + ';' + $env:PATH
-          scoop install https://github.com/manchunx7-bit/moyu-pals/releases/latest/download/momeow.json
+          scoop install https://github.com/manchunx7-bit/MoMeow/releases/latest/download/momeow.json
           if ($LASTEXITCODE -ne 0) { throw 'Scoop installation failed' }
           $app = Get-Item -LiteralPath (Join-Path $scoopDir 'apps/momeow/current/MoMeow.exe')
           $shortcut = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs/Scoop Apps/MoMeow.lnk'

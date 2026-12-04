@@ -1,7 +1,7 @@
 #!/bin/sh
 # 摸喵 MoMeow 一键安装（macOS 11+，Apple Silicon / Intel 通用）
 #
-#   curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/moyu-pals/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/install.sh | sh
 #
 # 做的事：查询 GitHub Releases 最新正式版 → 下载 Universal .dmg → 按 GitHub 提供的 SHA-256 校验
 # → 拷贝到「应用程序」（没有写权限时装到 ~/Applications）→ 解除隔离属性 → 启动。
@@ -9,7 +9,7 @@
 
 set -eu
 
-REPO="manchunx7-bit/moyu-pals"
+REPO="manchunx7-bit/MoMeow"
 
 say() { printf '%s\n' "$*"; }
 die() { printf '❌ %s\n' "$*" >&2; exit 1; }
