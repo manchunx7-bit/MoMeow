@@ -13,7 +13,7 @@ import type {
 } from '../pets/types';
 import type { CaretPoint, OverlayMode, OverlayState, WinInfo } from '../platform';
 import type { Bubble } from './bubble';
-import type { Fx } from './fx';
+import { MOUTH_FISH, type Fx } from './fx';
 import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
@@ -947,10 +947,20 @@ export class Brain {
       case 'eat':
         this.duration = 999;
         s.expression = 'happy';
-        // 刚钓上来的小鱼干已经以原大小落在这个位置，接着吃就行，不再从无到有长出来。
-        this.fx.addFish(PET_X + s.facing * 38, GROUND_Y, this.caughtFish ? 1 : 0);
-        this.caughtFish = false;
-        this.biteTimer = 2 * Math.PI / CHEW_SPEED; // 张嘴两拍后，第一次合嘴咬下。
+        if (this.caughtFish) {
+          // 刚钓上来的小鱼干已经叼在嘴里，无缝交接继续嚼。
+          const m = this.renderer.anchors.mouth;
+          this.fx.addFish(m.x + s.facing * MOUTH_FISH.dx, m.y + MOUTH_FISH.dy, 1, {
+            inMouth: true,
+            dir: s.facing,
+            rot: s.facing * MOUTH_FISH.rot,
+          });
+          this.caughtFish = false;
+          this.biteTimer = Math.PI / CHEW_SPEED;
+        } else {
+          this.fx.addFish(PET_X + s.facing * 38, GROUND_Y, 0);
+          this.biteTimer = 2 * Math.PI / CHEW_SPEED; // 张嘴两拍后，第一次合嘴咬下。
+        }
         this.sfx('happy');
         break;
       case 'chase':
@@ -1368,9 +1378,16 @@ export class Brain {
         this.sfx('land', { intensity: 0.15 });
         break;
       case 'land':
-        // 钓获从头顶飞过，啪嗒落在身后的窗沿上。
-        this.sfx('land', { intensity: 0.25 });
-        if (f.prize === 'fish' && !quiet) this.say('fishCatch', true);
+        if (f.prize === 'fish') {
+          // 钓上来的小鱼干直接用嘴接住。
+          const m = this.renderer.anchors.mouth;
+          this.fx.burst('sparkle', m.x, m.y, 5, 40);
+          this.fx.burst('heart', m.x, m.y - 10, 3, 35);
+          this.sfx('sparkle', { intensity: 0.7 });
+          if (!quiet) this.say('fishCatch', true);
+        } else {
+          this.sfx('land', { intensity: 0.25 });
+        }
         break;
       case 'cast':
         this.sfx('swat', { intensity: 0.32 });
@@ -1404,9 +1421,9 @@ export class Brain {
         break;
       case 'done':
         if (f.prize === 'fish' && !trip.wasCancelled) {
-          // 已经起身转过来，小鱼干正好在「吃」的位置：直接接着吃。
+          // 鱼已经叼在嘴里，保持朝向直接开吃。
           this.caughtFish = true;
-          s.facing = (-trip.side) as 1 | -1;
+          s.facing = trip.side;
           this.needs.fun = clamp(this.needs.fun + 10, 0, 100);
           this.go('eat');
           return;
@@ -1972,6 +1989,14 @@ export class Brain {
         this.updatePeek(dt);
         break;
       case 'eat':
+        if (this.fx.hasMouthFish) {
+          const m = this.renderer.anchors.mouth;
+          this.fx.placeFish(
+            m.x + s.facing * MOUTH_FISH.dx,
+            m.y + MOUTH_FISH.dy,
+            s.facing * MOUTH_FISH.rot + Math.sin(t * CHEW_SPEED) * 0.12,
+          );
+        }
         this.biteTimer -= dt;
         if (this.biteTimer <= 0) {
           this.biteTimer += Math.PI / CHEW_SPEED; // 合嘴点。

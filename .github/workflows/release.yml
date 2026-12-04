@@ -62,7 +62,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ env.RELEASE_TAG }}
-          releaseName: 摸鱼搭子 ${{ env.RELEASE_TAG }}
+          releaseName: 摸喵 ${{ env.RELEASE_TAG }}
           releaseBody: ${{ steps.prep.outputs.notes }}
           releaseDraft: true
           prerelease: false
@@ -74,9 +74,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $packages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*_x64-setup.exe' -File)
           if ($packages.Count -ne 1) { throw 'Expected exactly one Windows x64 installer' }
-          $appDir = Join-Path $env:RUNNER_TEMP 'MoyuPals-smoke'
+          $appDir = Join-Path $env:RUNNER_TEMP 'MoMeow-smoke'
           $process = Start-Process -FilePath $packages[0].FullName -ArgumentList "/S /D=$appDir" -Wait -PassThru
-          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $appDir 'MoyuPals.exe'))) {
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $appDir 'MoMeow.exe'))) {
             throw "Silent install failed (exit $($process.ExitCode))"
           }
 
@@ -85,7 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/package-scoop.py src-tauri/target/release/MoyuPals.exe scoop-dist $env:GITHUB_REPOSITORY $env:RELEASE_TAG
+          python scripts/package-scoop.py src-tauri/target/release/MoMeow.exe scoop-dist $env:GITHUB_REPOSITORY $env:RELEASE_TAG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assets = @(Get-ChildItem -LiteralPath scoop-dist -File | ForEach-Object FullName)
           gh release upload $env:RELEASE_TAG @assets --repo $env:GITHUB_REPOSITORY --clobber
@@ -137,7 +137,7 @@ jobs:
           CI: true
         with:
           tagName: ${{ env.RELEASE_TAG }}
-          releaseName: 摸鱼搭子 ${{ env.RELEASE_TAG }}
+          releaseName: 摸喵 ${{ env.RELEASE_TAG }}
           releaseBody: ${{ steps.prep.outputs.notes }}
           releaseDraft: true
           prerelease: false
@@ -155,6 +155,6 @@ jobs:
           test -f "${dmg[0]}"
           test -f "${tarball[0]}"
           test -f "${sig[0]}"
-          arch_info=$(lipo -info "${app[0]}/Contents/MacOS/MoyuPals")
+          arch_info=$(lipo -info "${app[0]}/Contents/MacOS/MoMeow")
           echo "$arch_info"
           [[ "$arch_info" == *"x86_64"* && "$arch_info" == *"arm64"* ]]

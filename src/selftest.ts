@@ -309,12 +309,13 @@ async function run() {
       fishing: { phase: string } | null; fishingFade: number;
       rodTip: DOMPoint | null; lineEnd: { x: number; y: number } | null; prizeAt: { x: number; y: number } | null;
       profile: number;
+      anchors: { mouth: { x: number; y: number } };
       pawL: { x: { value: number }; y: { value: number } };
       pawR: { x: { value: number }; y: { value: number } };
       g: { tailPts: { x: number; y: number }[] };
     };
     const rig = renderer as unknown as Rig;
-    const fx = (brain as unknown as { fx: { props: { x: number; y: number; appear: number }[] } }).fx;
+    const fx = (brain as unknown as { fx: { props: { x: number; y: number; appear: number; inMouth?: boolean }[] } }).fx;
     const fishing = () => brain.state.fishing;
     Object.assign(brain.settings, { quiet: false, roam: true, perch: true, muteChat: false });
     const perch = async () => {
@@ -390,11 +391,13 @@ async function run() {
     const t1 = track();
     check('开始钓鱼：先往窗口角走', brain.fishingNow('fish') && brain.state.activity === 'fishing' && fishing()?.phase === 'walk');
     let landedAt: { x: number; y: number } | null = null;
+    let fishingSide: 1 | -1 | null = null;
     let seatGap = Infinity, profileAtWait = 1, pawLiftAtWait = -Infinity, tailTipYAtWait = Infinity;
     for (let t = 0; t < 20000 && brain.state.activity === 'fishing'; t += 1000 / 60) {
       tick(1 / 60);
       t1.sample();
       const f = fishing();
+      if (f) fishingSide = f.side;
       if (f?.phase === 'ready' && !Number.isFinite(seatGap)) {
         const corner = f.side > 0 ? fake.win.x + fake.win.w : fake.win.x;
         seatGap = Math.abs(corner - world.petScreenX);
@@ -411,11 +414,13 @@ async function run() {
     check('走到窗口角，身体外缘贴着窗角坐下', seatGap < 40, `离窗角 ${seatGap.toFixed(1)}`);
     check('保持圆滚滚的坐姿，双前爪捧竿，尾巴在身后卷起', profileAtWait < 0.05 && pawLiftAtWait > 10 && tailTipYAtWait < -15,
       `profile ${profileAtWait.toFixed(2)} · 抬爪 ${pawLiftAtWait.toFixed(1)} · 尾尖y ${tailTipYAtWait.toFixed(1)}`);
-    check('依次走到角上、坐下掏竿、扬竿、抛竿、等鱼、咬钩、扬起、甩到身后、起身', t1.phases.join('>') === 'walk>ready>windup>cast>wait>bite>yank>fly>getup', t1.phases.join('>'));
+    check('依次走到角上、坐下掏竿、扬竿、抛竿、等鱼、咬钩、扬起、飞入嘴里、起身', t1.phases.join('>') === 'walk>ready>windup>cast>wait>bite>yank>fly>getup', t1.phases.join('>'));
     const prop = fx.props[0];
-    check('起身转过去，钓上的小鱼干原样交给「吃」：同一位置、原大小，不闪不跳', brain.state.activity === 'eat' && !!prop && !!landedAt &&
-      prop.appear === 1 && Math.hypot(prop.x - landedAt.x, prop.y - 6 - landedAt.y) < 0.6,
-      landedAt && prop ? `落点 ${landedAt.x.toFixed(1)},${landedAt.y.toFixed(1)} / 道具 ${prop.x.toFixed(1)},${(prop.y - 6).toFixed(1)}` : '');
+    check('小鱼干直接被猫用嘴接住并无缝交接开吃（朝向不变、在嘴边不闪不跳）', brain.state.activity === 'eat' && !!prop && !!landedAt &&
+      prop.inMouth === true && prop.appear === 1 && brain.state.facing === fishingSide &&
+      Math.hypot(prop.x - landedAt.x, prop.y - landedAt.y) < 2.0 &&
+      Math.hypot(landedAt.x - rig.anchors.mouth.x, landedAt.y - rig.anchors.mouth.y) < 24,
+      landedAt && prop ? `落点 ${landedAt.x.toFixed(1)},${landedAt.y.toFixed(1)} / 道具 ${prop.x.toFixed(1)},${prop.y.toFixed(1)} / 嘴 ${rig.anchors.mouth.x.toFixed(1)},${rig.anchors.mouth.y.toFixed(1)}` : '');
     check('竿尖、鱼线、小鱼干逐帧连续（没有速度突变），鱼线始终连着竿尖', t1.peaks.tip < 4 && t1.peaks.line < 6 && t1.peaks.prize < 6 && t1.detached === 0,
       `速度突变峰值：竿尖 ${t1.peaks.tip.toFixed(2)} · 线头 ${t1.peaks.line.toFixed(2)} · 小鱼干 ${t1.peaks.prize.toFixed(2)} · 脱节 ${t1.detached}`);
     await until(() => brain.state.activity === 'idle', 8000);

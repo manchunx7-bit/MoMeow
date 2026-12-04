@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "摸鱼搭子主窗口权限",
+  "description": "摸喵主窗口权限",
   "windows": ["main", "overlay"],
   "permissions": [
     "core:default",

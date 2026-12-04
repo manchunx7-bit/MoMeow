@@ -922,6 +922,18 @@ html.native-panel .den {
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
+.foot:has(.quit) .link {
+  padding: 4px 5px;
+  gap: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.link.quit {
+  color: var(--faint);
+}
+.link.quit:hover:not(:disabled) {
+  color: #d64545;
+}
 
 /* ———————————————————— 新版本提示 ———————————————————— */
 .update {

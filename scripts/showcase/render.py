@@ -24,7 +24,7 @@ def main():
     if urlparse(args.url).hostname not in ('127.0.0.1', 'localhost', '::1'):
         parser.error('Use the local project dev server')
     args.output.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='moyupals-frames-') as tmp:
+    with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='momeow-frames-') as tmp:
         browser = pw.chromium.launch(executable_path=args.browser)
         for key, seconds in DURATIONS.items():
             page = browser.new_page(viewport={'width':768,'height':380})

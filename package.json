@@ -2,7 +2,7 @@
   "name": "moyu-pals",
   "version": "0.2.2",
   "private": true,
-  "description": "摸鱼搭子 MoyuPals - 陪你上班摸鱼的透明桌面宠物（黑猫墨丸、暹罗奶团子……）",
+  "description": "摸喵 MoMeow - 陪你摸鱼撸猫的透明桌面宠物（黑猫墨丸、暹罗奶团子……）",
   "type": "module",
   "scripts": {
     "dev": "vite",

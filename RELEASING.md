@@ -13,7 +13,7 @@ GitHub Actions (.github/workflows/release.yml)
         ↓
 用户端：启动 30 秒后检查一次，之后每 6 小时检查一次
   https://github.com/<仓库>/releases/latest/download/latest.json
-  有新版本 → 托盘菜单变成「✨ 更新到 vX」+ 桌宠冒气泡 + 菜单面板顶部出现更新条
+  有新版本 → 托盘提示出现「有新版本 vX」+ 桌宠冒气泡 + 菜单面板顶部出现更新条
   点「更新」→ 下载 → 验签 → 静默安装 → 自动重启
 ```
 
@@ -60,7 +60,7 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat ~/.tauri/moyu-pals.key.password
 npx tauri build --target universal-apple-darwin
 ```
 
-日常开发用 `启动摸鱼搭子.bat` 或 `npm run tauri:dev`，都不需要密钥。开发构建不会自动检查更新，但点页脚的版本号仍然可以手动检查。
+日常开发用 `启动摸喵.bat` 或 `npm run tauri:dev`，都不需要密钥。开发构建不会自动检查更新，但点页脚的版本号仍然可以手动检查。
 
 ## 不要改的东西
 

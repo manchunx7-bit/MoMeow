@@ -321,3 +321,52 @@ pub fn foreground_window(scale: f64) -> Result<Option<WinInfo>, ()> {
         Ok(None)
     }
 }
+
+/// 检测宠物所在显示器上是否有其他应用正在全屏铺满整块屏幕（全屏看视频或全屏游戏）。
+pub fn is_fullscreen_at(pet_x: f64, pet_y: f64) -> bool {
+    let screen = display_bounds_at(pet_x, pet_y);
+    if screen.size.width <= 0.0 || screen.size.height <= 0.0 {
+        return false;
+    }
+    let own_pid = std::process::id() as i64;
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(
+            K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+            0,
+        );
+        if list.is_null() {
+            return false;
+        }
+        let _guard = CfGuard(list);
+        let count = CFArrayGetCount(list);
+        for i in 0..count {
+            let dict = CFArrayGetValueAtIndex(list, i);
+            if dict.is_null() {
+                continue;
+            }
+            if dict_i64(dict, kCGWindowLayer) != Some(0) {
+                continue;
+            }
+            if dict_f64(dict, kCGWindowAlpha).unwrap_or(1.0) <= 0.01 {
+                continue;
+            }
+            if dict_bool(dict, kCGWindowIsOnscreen) == Some(false) {
+                continue;
+            }
+            if dict_i64(dict, kCGWindowOwnerPID) == Some(own_pid) {
+                continue;
+            }
+            let Some(rect) = dict_rect(dict, kCGWindowBounds) else {
+                continue;
+            };
+            if rect.origin.x <= screen.origin.x + 2.0
+                && rect.origin.y <= screen.origin.y + 2.0
+                && rect.origin.x + rect.size.width >= screen.origin.x + screen.size.width - 2.0
+                && rect.origin.y + rect.size.height >= screen.origin.y + screen.size.height - 2.0
+            {
+                return true;
+            }
+        }
+        false
+    }
+}

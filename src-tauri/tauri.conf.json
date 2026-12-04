@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MoyuPals",
+  "productName": "MoMeow",
   "version": "../package.json",
   "identifier": "com.deskpals.pet",
   "build": {
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "摸鱼搭子",
+        "title": "摸喵",
         "width": 300,
         "height": 400,
         "resizable": false,
@@ -32,7 +32,7 @@
       },
       {
         "label": "overlay",
-        "title": "MoyuPals Overlay",
+        "title": "MoMeow Overlay",
         "url": "overlay.html",
         "width": 200,
         "height": 200,
@@ -57,8 +57,8 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "MoyuPals",
-    "shortDescription": "陪你上班摸鱼的透明桌面宠物",
+    "publisher": "MoMeow",
+    "shortDescription": "陪你摸鱼撸猫的透明桌面宠物",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

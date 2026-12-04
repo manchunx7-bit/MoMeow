@@ -46,6 +46,15 @@ async function start() {
   const card = document.querySelector<HTMLElement>('.card')!;
   const updater = mountUpdater(card, panel.announce);
   const autostart = mountAutostart(card, panel.announce);
+  const quit = document.createElement('button');
+  quit.type = 'button';
+  quit.className = 'link quit';
+  quit.title = '退出摸喵';
+  quit.textContent = '退出';
+  quit.addEventListener('click', () => {
+    void emitTo('main', 'menu-action', 'quit');
+  });
+  card.querySelector('.foot')!.append(quit);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') hide();
   });

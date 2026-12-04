@@ -243,6 +243,69 @@ mod imp {
         // 太小的窗口（对话框、提示框）站不下
         Ok(info.filter(|i| i.w >= 240 && i.h >= 120))
     }
+
+    /// 检测宠物所在的显示器上是否正运行全屏视频（B 站 / YouTube / 播放器）或全屏/无边框游戏。
+    /// 普通最大化窗口（保留标题栏）不会误判为全屏。
+    pub fn is_fullscreen_at(pet_x: i32, pet_y: i32) -> bool {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows_sys::Win32::UI::Shell::{
+            SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_STYLE, WS_CAPTION};
+
+        let mut qns = 0i32;
+        let quns_ok = unsafe { SHQueryUserNotificationState(&mut qns) } == 0;
+        if quns_ok && (qns == QUNS_RUNNING_D3D_FULL_SCREEN || qns == QUNS_PRESENTATION_MODE) {
+            return true;
+        }
+
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() || is_own_process(hwnd) {
+            return false;
+        }
+        unsafe {
+            if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                return false;
+            }
+        }
+        if is_cloaked(hwnd) {
+            return false;
+        }
+        let class = class_name(hwnd);
+        if SHELL_CLASSES.iter().any(|c| *c == class) {
+            return false;
+        }
+
+        let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(hwnd, &mut wr) } == 0 {
+            return false;
+        }
+        let fg_mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if fg_mon.is_null() {
+            return false;
+        }
+        let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if unsafe { GetMonitorInfoW(fg_mon, &mut mi) } == 0 {
+            return false;
+        }
+        let mr = mi.rcMonitor;
+        if wr.left > mr.left || wr.top > mr.top || wr.right < mr.right || wr.bottom < mr.bottom {
+            return false;
+        }
+
+        let pet_mon = unsafe { MonitorFromPoint(POINT { x: pet_x, y: pet_y }, MONITOR_DEFAULTTONEAREST) };
+        if !pet_mon.is_null() && pet_mon != fg_mon {
+            return false;
+        }
+
+        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+        let normal_maximized = unsafe { IsZoomed(hwnd) } != 0 && (style & WS_CAPTION) == WS_CAPTION;
+        (quns_ok && qns == QUNS_BUSY) || !normal_maximized
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -257,6 +320,10 @@ mod imp {
     pub fn foreground_window() -> Result<Option<WinInfo>, ()> {
         crate::macos::foreground_window(crate::main_scale())
     }
+    pub fn is_fullscreen_at(pet_x: i32, pet_y: i32) -> bool {
+        let s = crate::main_scale();
+        crate::macos::is_fullscreen_at(pet_x as f64 / s, pet_y as f64 / s)
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -269,11 +336,14 @@ mod imp {
     pub fn foreground_window() -> Result<Option<WinInfo>, ()> {
         Ok(None)
     }
+    pub fn is_fullscreen_at(_pet_x: i32, _pet_y: i32) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
 pub use imp::CaptionCache;
-pub use imp::{foreground_caret, foreground_window, window_info};
+pub use imp::{foreground_caret, foreground_window, is_fullscreen_at, window_info};
 
 #[cfg(test)]
 mod tests {

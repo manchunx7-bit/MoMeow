@@ -14,12 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::menu::MenuItem;
-use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// 托盘菜单里"检查更新 / 更新到 vX"那一项的 id
-pub const TRAY_ITEM: &str = "update";
 /// 启动后多久做第一次检查（别和开机时的其他程序抢网络）
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 /// 之后每隔多久再查一次
@@ -29,9 +26,6 @@ const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 pub struct UpdateState {
     pending: Mutex<Option<Update>>,
     installing: AtomicBool,
-    /// 用户点了托盘的"检查更新"：菜单面板下次打开时替用户查一次并给出结果
-    check_requested: AtomicBool,
-    tray_item: Mutex<Option<MenuItem<Wry>>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -67,20 +61,13 @@ fn info(app: &AppHandle) -> UpdateInfo {
 }
 
 fn refresh_tray(app: &AppHandle, latest: Option<&str>) {
-    let state = app.state::<UpdateState>();
-    let item = lock(&state.tray_item).clone();
-    if let Some(item) = item {
+    if let Some(tray) = app.tray_by_id("main-tray") {
         let text = match latest {
-            Some(v) => format!("✨ 更新到 v{v}"),
-            None => "检查更新".to_string(),
+            Some(v) => format!("摸喵 · 有新版本 v{v} · 左键菜单 · 右键显示/隐藏"),
+            None => "摸喵 · 左键菜单 · 右键显示/隐藏".to_string(),
         };
-        let _ = item.set_text(text);
+        let _ = tray.set_tooltip(Some(text));
     }
-}
-
-/// 托盘菜单建好后登记"检查更新"那一项，之后有新版本时改它的文字
-pub fn register_tray_item(app: &AppHandle, item: MenuItem<Wry>) {
-    *lock(&app.state::<UpdateState>().tray_item) = Some(item);
 }
 
 async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
@@ -123,16 +110,10 @@ pub fn spawn_checker(app: AppHandle) {
     });
 }
 
-/// 托盘点了"检查更新 / 更新到 vX"：记下请求，由菜单面板打开后展示结果
-pub fn request_check(app: &AppHandle) {
-    app.state::<UpdateState>().check_requested.store(true, Ordering::SeqCst);
-}
-
 /// 菜单面板打开时读取当前已知的更新状态（不联网）
 #[tauri::command]
 pub fn update_info(app: AppHandle) -> UpdateInfo {
-    let requested = app.state::<UpdateState>().check_requested.swap(false, Ordering::SeqCst);
-    UpdateInfo { check_requested: requested, ..info(&app) }
+    info(&app)
 }
 
 /// 立刻联网检查一次

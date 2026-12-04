@@ -1,6 +1,6 @@
 import { cupStroke } from '../../core/cup';
 import { CAST_RELEASE, FISHING_SECONDS, SETTLE_END, TOSS_CONTACT } from '../../core/fishing';
-import { drawFishShape } from '../../core/fx';
+import { drawFishShape, MOUTH_FISH } from '../../core/fx';
 import { CHEW_SPEED, GROOM_SPEED } from '../../core/rhythm';
 import { clamp, damp, easeInOut, invLerp, lerp, noise1, rand, chance, Spring, Spring2, TAU } from '../../core/math';
 import { GROUND_Y, PET_X } from '../../core/stage';
@@ -418,6 +418,12 @@ export class SumiRenderer implements PetRenderer {
     let mouthT = Math.max(ex.mouthOpen, stretch.yawn);
     if (this.meow >= 0) mouthT = Math.max(mouthT, Math.sin(Math.PI * clamp(this.meow / 0.5, 0, 1)) * 0.75);
     if (a === 'chase' && s.airborne > 2) mouthT = Math.max(mouthT, 0.6); // 张嘴接鱼
+    if (fishing?.phase === 'fly' && fishing.prize === 'fish') {
+      mouthT = Math.max(mouthT, easeInOut(clamp((fishing.progress - 0.3) / 0.45, 0, 1)) * 0.78);
+    }
+    if (fishing?.phase === 'getup' && fishing.prize === 'fish') {
+      mouthT = Math.max(mouthT, 0.22);
+    }
     if (a === 'yawn') mouthT = Math.sin(Math.PI * clamp(at / 1.8, 0, 1)) * 1.1;
     if (a === 'stretch') mouthT = Math.sin(Math.PI * clamp(at / 1.4, 0, 1)) * 0.6;
     if (a === 'eat') mouthT = Math.abs(Math.sin(at * CHEW_SPEED)) * 0.5;
@@ -626,6 +632,13 @@ export class SumiRenderer implements PetRenderer {
       if (fishing.phase === 'inspect') { headTX += fishing.side * 8; headTY += 8; }
       else if (fishing.phase === 'bite') { headTX += fishing.side * 4; headTY += 3; }
       else if (fishing.phase === 'yank') { headTX -= fishing.side * 4; headTY -= 4; }
+      else if (fishing.phase === 'fly' && fishing.prize === 'fish' && fishing.progress > 0.6) {
+        const lean = easeInOut(clamp((fishing.progress - 0.6) / 0.4, 0, 1));
+        headTX += fishing.side * 5 * lean;
+        headTY -= 3 * lean;
+      } else if (fishing.phase === 'getup' && fishing.prize === 'fish') {
+        headTY += Math.sin(Math.PI * clamp(fishing.progress / 0.55, 0, 1)) * 4;
+      }
     }
     headTY += s.doze * 12; // 打瞌睡：头往下掉
     if (this.shake >= 0) headTX += Math.sin(this.shake * 48) * 4 * (1 - this.shake / 0.55);
@@ -708,7 +721,7 @@ export class SumiRenderer implements PetRenderer {
     if (cupPeek > 0) this.chin.target += 0.30 * cupPeek;
     if (fishing && fishing.phase !== 'walk') {
       if (fishing.phase === 'wait' || fishing.phase === 'bite') this.chin.target += 0.07 + 0.05 * fishing.dip;
-      else if (fishing.phase === 'yank' || fishing.phase === 'fly') this.chin.target -= 0.12;
+      else if (fishing.phase === 'yank' || fishing.phase === 'fly') this.chin.target -= fishing.prize === 'fish' && fishing.phase === 'fly' ? 0.16 : 0.12;
       else if (fishing.phase === 'inspect') this.chin.target += 0.22;
     }
     if (headPet) this.chin.target -= comfort * (0.41 + 0.09 * headPet.rub - 0.12 * headPet.push);
@@ -1401,7 +1414,7 @@ export class SumiRenderer implements PetRenderer {
     o.clearRect(0, 0, this.off.width, this.off.height);
     o.setTransform(ctx.getTransform());
     // 钓上来的东西和「吃」动作的小鱼干在同一层（猫身后），交接时不会换层闪一下。
-    this.drawPrize(o);
+    this.drawPrize();
     this.rodTip = null;
     this.drawCat(o);
     this.drawFishingLine(o);
@@ -1428,7 +1441,7 @@ export class SumiRenderer implements PetRenderer {
       this.fishingFade = 1;
     } else if (this.fishing) {
       // 钓到的小鱼干已经交给「吃」动作：鱼竿早已收好，直接结束。
-      const handedOff = this.fishing.phase === 'getup' && this.fishing.prize === 'fish' && this.fishing.progress > 0.98;
+      const handedOff = this.fishing.phase === 'getup' && this.fishing.prize === 'fish' && s.activity === 'eat';
       this.fishingFade = handedOff ? 0 : Math.max(0, this.fishingFade - dt / 0.2);
       if (this.fishingFade <= 0) {
         this.fishing = null;
@@ -1539,7 +1552,9 @@ export class SumiRenderer implements PetRenderer {
     if (f.prize === 'none') return null;
     const u = f.progress;
     const landAt = { x: f.land.x, y: f.land.y - (f.prize === 'fish' ? 6 : 4) };
-    const hangRot = f.prize === 'fish' ? Math.PI / 2 : Math.PI;
+    const mouthAt = { x: this.anchors.mouth.x + f.side * MOUTH_FISH.dx, y: this.anchors.mouth.y + MOUTH_FISH.dy };
+    const hangRot = f.prize === 'fish' ? f.side * (Math.PI / 2) : Math.PI;
+    const holdRot = f.side * MOUTH_FISH.rot;
     switch (f.phase) {
       case 'yank': {
         if (!end) return null;
@@ -1547,16 +1562,20 @@ export class SumiRenderer implements PetRenderer {
         return { at: { x: end.x, y: end.y + (f.prize === 'fish' ? 24 : 12) }, rot: hangRot + wiggle, hanging: true };
       }
       case 'fly': {
-        const from = this.prizeFrom ?? landAt;
         const e = easeInOut(u);
-        // 小鱼干从窗外甩过猫的头顶，落在身后的窗沿上；虫子只是轻轻一荡，落到腿上。
-        const arc = f.prize === 'fish' ? 170 : 24;
-        const at = { x: lerp(from.x, landAt.x, e), y: lerp(from.y, landAt.y, e) - arc * Math.sin(Math.PI * e) };
-        // 空中转一圈半，落地时正好摆正，和「吃」的小鱼干一模一样。
+        if (f.prize === 'fish') {
+          const from = this.prizeFrom ?? mouthAt;
+          // 小鱼干从窗外划出一道轻快的弧线，在猫身前直接落进张开的嘴里。
+          const at = { x: lerp(from.x, mouthAt.x, e), y: lerp(from.y, mouthAt.y, e) - 95 * Math.sin(Math.PI * e) };
+          return { at, rot: lerp(hangRot, holdRot, e) - f.side * Math.PI * Math.sin(Math.PI * e) * (1 - e), hanging: false };
+        }
+        const from = this.prizeFrom ?? landAt;
+        // 虫子只是轻轻一荡，落到腿上。
+        const at = { x: lerp(from.x, landAt.x, e), y: lerp(from.y, landAt.y, e) - 24 * Math.sin(Math.PI * e) };
         return { at, rot: hangRot * (1 - e) - f.side * TAU * 0.75 * Math.sin(Math.PI * e) * (1 - e), hanging: false };
       }
       case 'getup':
-        return f.prize === 'fish' ? { at: landAt, rot: 0, hanging: false } : null;
+        return f.prize === 'fish' ? { at: mouthAt, rot: holdRot, hanging: false } : null;
       case 'inspect':
         return { at: { x: landAt.x + Math.sin(f.time * 9) * 0.5, y: landAt.y }, rot: Math.sin(f.time * 5) * 0.08, hanging: false };
       case 'toss': {
@@ -1572,18 +1591,9 @@ export class SumiRenderer implements PetRenderer {
     }
   }
 
-  /** 画在猫身后：钓上来的小鱼干 / 虫子。从水里冒出来时被水面挡住下半截。 */
-  private drawPrize(ctx: CanvasRenderingContext2D) {
-    const f = this.fishing;
+  /** 钓上来的小鱼干和虫子都画在猫身前，飞入嘴里和落腿时不会被猫遮挡。 */
+  private drawPrize() {
     this.prizeAt = null;
-    if (!f) return;
-    // 挂在线上的那一段在竿尖正下方、离猫身体很远，改由鱼线那边画在前面，和线头同一帧对齐。
-    // 虫子落在伸出去的大腿上，也画在前面。
-    if (f.phase === 'yank' || f.prize === 'bug') return;
-    const pose = this.prizePose(f, null);
-    if (!pose) return;
-    this.prizeAt = pose.at;
-    this.paintPrize(ctx, f, pose, false);
   }
 
   private paintPrize(ctx: CanvasRenderingContext2D, f: FishingState, pose: { at: Vec2; rot: number; hanging: boolean }, emerging: boolean) {
@@ -1595,7 +1605,7 @@ export class SumiRenderer implements PetRenderer {
       ctx.rect(pose.at.x - 60, pose.at.y - 80, 120, f.float.y - (pose.at.y - 80));
       ctx.clip();
     }
-    if (f.prize === 'fish') drawFishShape(ctx, pose.at.x, pose.at.y, pose.rot, 1);
+    if (f.prize === 'fish') drawFishShape(ctx, pose.at.x, pose.at.y, pose.rot, 1, f.side);
     else drawBug(ctx, pose.at.x, pose.at.y, pose.rot, f.time, pose.hanging || f.phase === 'toss');
     ctx.restore();
   }
@@ -1661,7 +1671,7 @@ export class SumiRenderer implements PetRenderer {
         end = null;
     }
     this.lineEnd = end;
-    if (f.phase === 'yank' || f.prize === 'bug') {
+    if (f.prize !== 'none') {
       const pose = this.prizePose(f, end);
       this.prizeAt = pose?.at ?? null;
       if (pose) this.paintPrize(ctx, f, pose, f.phase === 'yank');

@@ -116,7 +116,7 @@ sheet.innerHTML = params.has('seat')
   ? '<h1>坐姿腿部画法对比</h1><div class="sub">墨丸与奶团子的 5 种坐姿腿部方案</div>'
   : params.has('siamese')
     ? '<h1>新 IP · 暹罗猫 毛色设计稿</h1><div class="sub">与墨丸共用同一副骨架和全部动作，以下均为真实渲染器输出</div>'
-    : '<h1>摸鱼搭子 · 猫咪品种预览图</h1><div class="sub">现有 2 只 + 新增 7 个品种（真实 Canvas 渲染器输出）</div>';
+    : '<h1>摸喵 · 猫咪品种预览图</h1><div class="sub">现有 2 只 + 新增 7 个品种（真实 Canvas 渲染器输出）</div>';
 
 function row(title: string, note: string, chips: string[], cells: [string, HTMLCanvasElement][]) {
   const el = document.createElement('div');

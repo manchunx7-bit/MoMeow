@@ -31,6 +31,9 @@ interface Particle {
   seed: number;
 }
 
+/** 叼在嘴里的小鱼干相对嘴锚点的偏移与倾角（由 renderer 与 brain 共用，确保无缝交接）。 */
+export const MOUTH_FISH = { dx: 8, dy: 3, rot: 0.1 } as const;
+
 /** 道具：比如喂的小鱼干 */
 interface Prop {
   kind: 'fish';
@@ -39,6 +42,10 @@ interface Prop {
   /** 剩余比例 1→0（被吃掉） */
   amount: number;
   appear: number;
+  /** 叼在嘴里时画在猫前面，直接贴着嘴锚点而不是放在地面上 */
+  inMouth?: boolean;
+  dir?: 1 | -1;
+  rot?: number;
 }
 
 const PARTICLE_DEFAULTS: Record<ParticleKind, Partial<Particle>> = {
@@ -113,9 +120,22 @@ export class Fx {
     }
   }
 
-  /** appear 为 1 时直接以原大小出现（例如刚从窗面钓上来的那条）。 */
-  addFish(x: number, y: number, appear = 0) {
-    this.props = [{ kind: 'fish', x, y, amount: 1, appear }];
+  /** appear 为 1 时直接以原大小出现（例如刚钓上来叼住的那条）。 */
+  addFish(x: number, y: number, appear = 0, opts?: { inMouth?: boolean; dir?: 1 | -1; rot?: number }) {
+    this.props = [{ kind: 'fish', x, y, amount: 1, appear, ...opts }];
+  }
+
+  /** 叼在嘴里吃时每帧对齐嘴锚点与咀嚼微摆。 */
+  placeFish(x: number, y: number, rot?: number) {
+    const f = this.props[0];
+    if (!f) return;
+    f.x = x;
+    f.y = y;
+    if (rot !== undefined) f.rot = rot;
+  }
+
+  get hasMouthFish() {
+    return !!this.props[0]?.inMouth;
   }
 
   /** 吃一口，返回是否吃完 */
@@ -123,7 +143,7 @@ export class Fx {
     const f = this.props[0];
     if (!f) return true;
     f.amount -= amount;
-    this.burst('crumb', f.x, f.y - 3, 3, 40);
+    this.burst('crumb', f.x, f.inMouth ? f.y : f.y - 3, 3, 40);
     if (f.amount <= 0) {
       this.props = [];
       return true;
@@ -167,12 +187,13 @@ export class Fx {
     for (const f of this.props) f.appear = Math.min(1, f.appear + dt * 3);
   }
 
-  /** 道具画在宠物身后/脚边，粒子画在最上层 */
+  /** 地上道具画在宠物身后/脚边；嘴里叼着的鱼和粒子画在宠物前面 */
   drawProps(ctx: CanvasRenderingContext2D) {
-    for (const f of this.props) drawFish(ctx, f);
+    for (const f of this.props) if (!f.inMouth) drawFish(ctx, f);
   }
 
   draw(ctx: CanvasRenderingContext2D, time: number) {
+    for (const f of this.props) if (f.inMouth) drawFish(ctx, f);
     for (const f of this.fireflies) {
       const a = Math.min(1, f.life / 1.2) * (f.popping > 0 ? 1 - f.popping * 5 : 1) * (0.75 + Math.sin(time * 6 + f.seed) * 0.25);
       if (a <= 0) continue;
@@ -321,15 +342,17 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, time: number) 
 }
 
 function drawFish(ctx: CanvasRenderingContext2D, f: Prop) {
-  drawFishShape(ctx, f.x, f.y - 6, 0, f.appear * (0.55 + f.amount * 0.45));
+  const s = f.appear * (0.55 + f.amount * 0.45);
+  if (f.inMouth) drawFishShape(ctx, f.x, f.y, f.rot ?? 0, s, f.dir ?? 1);
+  else drawFishShape(ctx, f.x, f.y - 6, 0, s);
 }
 
-/** 小鱼干（主窗口的道具和特效层里飞的那条共用） */
-export function drawFishShape(ctx: CanvasRenderingContext2D, x: number, y: number, rot: number, s: number) {
+/** 小鱼干（主窗口的道具、钓鱼和特效层里飞的那条共用）；dir=-1 时水平镜像（嘴叼鱼头时尾巴朝外）。 */
+export function drawFishShape(ctx: CanvasRenderingContext2D, x: number, y: number, rot: number, s: number, dir: 1 | -1 = 1) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
-  ctx.scale(s, s);
+  ctx.scale(s * dir, s);
   // 小鱼干：金黄色
   const g = ctx.createLinearGradient(0, -8, 0, 8);
   g.addColorStop(0, '#ffcf73');

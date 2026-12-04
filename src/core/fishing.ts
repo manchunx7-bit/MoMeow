@@ -101,8 +101,6 @@ export class FishingTrip {
 
   get facing(): 1 | -1 {
     if (this.phase === 'walk') return this.walkFacing;
-    // 钓到小鱼干：起身时转过去，面朝身后的鱼开吃。
-    if (this.phase === 'getup' && this.prize === 'fish' && !this.cancelled && this.time > FISHING_SECONDS.getup * 0.45) return -this.side as 1 | -1;
     return this.side;
   }
 
@@ -179,7 +177,7 @@ export class FishingTrip {
       float: this.float,
       land: this.prize === 'bug'
         ? { x: PET_X + this.side * FISHING.lapDX, y: GROUND_Y - FISHING.lapDY }
-        : { x: PET_X - this.side * FISHING.landDX, y: GROUND_Y },
+        : { x: PET_X + this.side * 14, y: GROUND_Y - 50 },
       splash: { x: PET_X + this.side * FISHING.splashDX, y: GROUND_Y + FISHING.waterDY },
     };
   }
@@ -187,7 +185,6 @@ export class FishingTrip {
   /** 猫在看哪里（舞台坐标）。 */
   lookAt(cursor: Vec2 | null): Vec2 {
     const f = this.float;
-    const behind = { x: PET_X - this.side * FISHING.landDX, y: GROUND_Y - 8 };
     const lap = { x: PET_X + this.side * FISHING.lapDX, y: GROUND_Y - FISHING.lapDY };
     switch (this.phase) {
       case 'walk':
@@ -199,8 +196,8 @@ export class FishingTrip {
         const e = easeInOut(clamp(this.time / FISHING_SECONDS.fly, 0, 1));
         // 虫子落到腿上：低头看着它落下来。
         if (this.prize === 'bug') return { x: lerp(f.x, lap.x, e), y: lerp(GROUND_Y - 40, lap.y, e) };
-        // 小鱼干：目光追着它从头顶飞过去。
-        return { x: lerp(f.x - this.side * 10, behind.x, e), y: GROUND_Y - 40 - 120 * Math.sin(Math.PI * e) };
+        // 小鱼干：目光追着它迎面飞进嘴里。
+        return { x: lerp(f.x - this.side * 10, PET_X + this.side * 14, e), y: lerp(GROUND_Y - 40, GROUND_Y - 52, e) - 85 * Math.sin(Math.PI * e) };
       }
       case 'inspect':
         return lap;
@@ -210,7 +207,9 @@ export class FishingTrip {
         // 先盯着空钩发愣；如果是被你捉弄的，转头瞪你。
         return this.time > 0.7 && this.poked && cursor ? cursor : { x: f.x, y: GROUND_Y - 30 };
       case 'getup':
-        return this.prize === 'fish' && !this.cancelled ? behind : { x: f.x, y: GROUND_Y - 30 };
+        return this.prize === 'fish' && !this.cancelled
+          ? { x: PET_X + this.side * 45, y: GROUND_Y - 42 }
+          : { x: f.x, y: GROUND_Y - 30 };
       default:
         return f;
     }

@@ -1,4 +1,4 @@
-//! 摸鱼搭子 MoyuPals 桌面端外壳
+//! 摸喵 MoMeow 桌面端外壳
 //!
 //! Rust 端只做"操作系统层"的事情，所有宠物逻辑都在前端：
 //!   · 透明 / 置顶 / 无边框窗口（见 tauri.conf.json）
@@ -16,38 +16,42 @@ mod perch_events;
 mod updater;
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "macos")]
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use device_query::{DeviceQuery, DeviceState, Keycode};
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(target_os = "macos"))]
-use tauri::{PhysicalPosition, PhysicalSize};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::PhysicalSize;
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const MAIN: &str = "main";
 const OVERLAY: &str = "overlay";
 
-#[cfg(target_os = "macos")]
 static MAIN_SCALE_BITS: AtomicU64 = AtomicU64::new(f64::to_bits(1.0));
+static PET_CENTER_X: AtomicI32 = AtomicI32::new(0);
+static PET_CENTER_Y: AtomicI32 = AtomicI32::new(0);
+static USER_HIDDEN: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_HIDDEN: AtomicBool = AtomicBool::new(false);
 
-#[cfg(target_os = "macos")]
 pub(crate) fn main_scale() -> f64 {
     f64::from_bits(MAIN_SCALE_BITS.load(Ordering::Relaxed))
 }
 
-#[cfg(target_os = "macos")]
 fn set_main_scale(scale: f64) {
     if scale.is_finite() && scale > 0.0 {
         MAIN_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
     }
+}
+
+fn update_pet_center(pos: PhysicalPosition<i32>) {
+    let scale = main_scale();
+    PET_CENTER_X.store(pos.x + (PET_X * scale).round() as i32, Ordering::Relaxed);
+    PET_CENTER_Y.store(pos.y + (GROUND_Y * scale).round() as i32, Ordering::Relaxed);
 }
 
 /// 激光笔模式是否开启（开启时 Esc 才会被当作"退出激光笔"上报）
@@ -248,7 +252,78 @@ fn set_shown<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) -> t
 /// 前端显示 / 收起自己所在的窗口（桌宠、菜单）。
 #[tauri::command]
 fn set_window_shown(window: tauri::WebviewWindow, visible: bool) -> Result<(), String> {
+    if window.label() == MAIN {
+        USER_HIDDEN.store(!visible, Ordering::SeqCst);
+        FULLSCREEN_HIDDEN.store(false, Ordering::SeqCst);
+    }
     set_shown(&window, visible).map_err(|e| e.to_string())
+}
+
+fn hide_pet_overlays(app: &AppHandle) {
+    if LASER.swap(false, Ordering::Relaxed) {
+        let _ = app.emit_to(MAIN, "hotkey", "escape");
+    }
+    for label in [OVERLAY, PANEL] {
+        if let Some(w) = app.get_webview_window(label) {
+            if w.is_visible().unwrap_or(false) {
+                let _ = set_shown(&w, false);
+            }
+        }
+    }
+}
+
+fn toggle_pet_from_tray(app: &AppHandle) {
+    let Some(main) = app.get_webview_window(MAIN) else {
+        return;
+    };
+    if main.is_visible().unwrap_or(false) {
+        USER_HIDDEN.store(true, Ordering::SeqCst);
+        FULLSCREEN_HIDDEN.store(false, Ordering::SeqCst);
+        hide_pet_overlays(app);
+        let _ = set_shown(&main, false);
+    } else {
+        USER_HIDDEN.store(false, Ordering::SeqCst);
+        FULLSCREEN_HIDDEN.store(false, Ordering::SeqCst);
+        let _ = set_shown(&main, true);
+        let _ = main.set_always_on_top(true);
+    }
+}
+
+/// 后台监测全屏视频或游戏：进入全屏自动收起并暂停渲染/音频，退出全屏后自动恢复（用户手动隐藏则保持隐藏）。
+fn spawn_fullscreen_watcher(app: AppHandle) {
+    thread::spawn(move || {
+        let mut clear_ticks: u8 = 0;
+        loop {
+            thread::sleep(Duration::from_millis(350));
+            let fs = desktop::is_fullscreen_at(
+                PET_CENTER_X.load(Ordering::Relaxed),
+                PET_CENTER_Y.load(Ordering::Relaxed),
+            );
+            let Some(main) = app.get_webview_window(MAIN) else {
+                continue;
+            };
+            if fs {
+                clear_ticks = 0;
+                if !USER_HIDDEN.load(Ordering::SeqCst)
+                    && !FULLSCREEN_HIDDEN.load(Ordering::SeqCst)
+                    && main.is_visible().unwrap_or(false)
+                {
+                    FULLSCREEN_HIDDEN.store(true, Ordering::SeqCst);
+                    hide_pet_overlays(&app);
+                    let _ = set_shown(&main, false);
+                }
+            } else if FULLSCREEN_HIDDEN.load(Ordering::SeqCst) {
+                clear_ticks = clear_ticks.saturating_add(1);
+                if clear_ticks >= 2
+                    && FULLSCREEN_HIDDEN.swap(false, Ordering::SeqCst)
+                    && !USER_HIDDEN.load(Ordering::SeqCst)
+                {
+                    let _ = set_shown(&main, true);
+                    let _ = main.set_always_on_top(true);
+                }
+            }
+        }
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -834,7 +909,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
     }
     // 首次创建保持隐藏，由前端画好卡片后再显示并取得焦点，避免白屏闪烁。
     let mut builder = WebviewWindowBuilder::new(&app, PANEL, WebviewUrl::App("panel.html".into()))
-        .title("摸鱼搭子")
+        .title("摸喵")
         .inner_size(PANEL_W, PANEL_H)
         .resizable(false)
         .maximizable(false)
@@ -873,52 +948,21 @@ fn open_panel_from_tray(app: &AppHandle, toggle: bool) {
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
-    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let update = item(updater::TRAY_ITEM, "检查更新")?;
-    updater::register_tray_item(app.handle(), update.clone());
-    #[cfg(target_os = "macos")]
-    let (treat_label, laser_label) = ("扔小鱼干（⌃⌥F）", "玩激光笔（⌃⌥L）");
-    #[cfg(not(target_os = "macos"))]
-    let (treat_label, laser_label) = ("扔小鱼干（Ctrl+Alt+F）", "玩激光笔（Ctrl+Alt+L）");
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &item("open-panel", "打开菜单")?,
-            &item("toggle-visible", "显示 / 收起桌宠")?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("treat", treat_label)?,
-            &item("toggle-laser", laser_label)?,
-            &item("cardboard-box", "液体猫（纸箱暗算）")?,
-            &PredefinedMenuItem::separator(app)?,
-            &update,
-            &item("quit", "退出")?,
-        ],
-    )?;
-
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().cloned().expect("缺少应用图标"))
-        .tooltip("摸鱼搭子 MoyuPals")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open-panel" => open_panel_from_tray(app, true),
-            // 更新的结果统一在菜单面板里展示（有新版本时就是"立即更新"按钮）
-            updater::TRAY_ITEM => {
-                updater::request_check(app);
-                open_panel_from_tray(app, false);
-            }
-            "quit" => app.exit(0),
-            id => { let _ = app.emit_to(MAIN, "menu-action", id); }
-        })
+        .tooltip("摸喵 · 左键菜单 · 右键显示/隐藏")
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+                button,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                open_panel_from_tray(tray.app_handle(), true);
+                match button {
+                    MouseButton::Left => open_panel_from_tray(tray.app_handle(), true),
+                    MouseButton::Right => toggle_pet_from_tray(tray.app_handle()),
+                    _ => {}
+                }
             }
         })
         .build(app)?;
@@ -964,26 +1008,33 @@ pub fn run() {
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            {
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-                if let Some(main) = app.get_webview_window(MAIN) {
-                    if let Ok(scale) = main.scale_factor() {
-                        set_main_scale(scale);
-                    }
-                    main.on_window_event(|event| {
-                        if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
-                            set_main_scale(*scale_factor);
-                        }
-                    });
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            if let Some(main) = app.get_webview_window(MAIN) {
+                if let Ok(scale) = main.scale_factor() {
+                    set_main_scale(scale);
                 }
+                if let Ok(pos) = main.outer_position() {
+                    update_pet_center(pos);
+                }
+                main.on_window_event(|event| match event {
+                    tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                        set_main_scale(*scale_factor);
+                    }
+                    tauri::WindowEvent::Moved(pos) => {
+                        update_pet_center(*pos);
+                    }
+                    _ => {}
+                });
             }
 
             build_tray(app)?;
             spawn_input_poller(app.handle().clone());
             spawn_window_poller(app.handle().clone());
+            spawn_fullscreen_watcher(app.handle().clone());
             updater::spawn_checker(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("摸鱼搭子启动失败");
+        .expect("摸喵启动失败");
 }

@@ -60,10 +60,10 @@ jobs:
           dmg=("$bundle_dir"/dmg/*.dmg)
           app=("$bundle_dir"/macos/*.app)
           test -f "${dmg[0]}"
-          lipo -info "${app[0]}/Contents/MacOS/MoyuPals"
+          lipo -info "${app[0]}/Contents/MacOS/MoMeow"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: moyu-pals-macos-${{ inputs.arch }}
+          name: momeow-macos-${{ inputs.arch }}
           path: src-tauri/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
