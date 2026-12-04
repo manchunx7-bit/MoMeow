@@ -94,7 +94,7 @@ function render(coat: Coat, pose: Pose, bg?: string) {
   const r = new SumiRenderer(coat);
   const state: PetState = {
     time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
   };
   // 固定随机数，保证每一版都停在同一帧（不会有人刚好在眨眼）
   let seed = 7;

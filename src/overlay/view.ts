@@ -1,26 +1,29 @@
 import { drawFishShape } from '../core/fx';
+import { HandoverPlayer } from '../core/handover';
 import { TAU } from '../core/math';
-import type { CupOverlayState } from '../platform';
+import type { CupOverlayState, HandoverOverlayState } from '../platform';
 
 /** 特效层场景（本窗口的逻辑坐标） */
 export interface OverlayScene {
   laser: boolean;
   fish: { x: number; y: number; rot: number; size?: number } | null;
   cup: CupOverlayState | null;
+  handover?: HandoverOverlayState | null;
 }
 
 /**
- * 全屏特效层的绘制：激光红点（带余晖拖尾）、飞行中的小鱼干。
+ * 全屏特效层的绘制：激光红点（带余晖拖尾）、飞行中的小鱼干、换班动画。
  * Tauri 的特效层窗口和浏览器预览共用这一份代码。
  */
 export class OverlayView {
-  scene: OverlayScene = { laser: false, fish: null, cup: null };
+  scene: OverlayScene = { laser: false, fish: null, cup: null, handover: null };
   cursor = { x: -9999, y: -9999 };
   private trail: { x: number; y: number; t: number }[] = [];
+  private handoverPlayer = new HandoverPlayer();
 
   /** 画面上还有东西要画（含激光余晖），没有时特效层可以停止出帧。 */
   get busy() {
-    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.trail.length);
+    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.scene.handover || this.trail.length);
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
@@ -29,6 +32,8 @@ export class OverlayView {
     if (fish) drawFishShape(ctx, fish.x, fish.y, fish.rot, 1.15 * (fish.size ?? 1));
     const cup = this.scene.cup;
     if (cup) drawCup(ctx, cup);
+    if (this.scene.handover) this.handoverPlayer.draw(ctx, this.scene.handover);
+    else this.handoverPlayer.clear();
     if (this.scene.laser) this.drawLaser(ctx, now);
     else this.trail.length = 0;
   }

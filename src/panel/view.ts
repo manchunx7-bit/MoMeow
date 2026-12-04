@@ -13,6 +13,7 @@ import {
   type RequestPanel,
 } from './model';
 import { gauges, template } from './template';
+import { paintTheme } from './themes';
 
 const activityLabels: Record<Activity, string> = {
   idle: '安静陪着你',
@@ -41,6 +42,7 @@ const activityLabels: Record<Activity, string> = {
   chase: '正在追逐',
   facepaw: '用小爪捂着脸',
   threatClose: '举爪威胁关闭键',
+  fishing: '在窗沿上钓鱼',
 };
 
 export function mountPanel(
@@ -136,6 +138,13 @@ export function mountPanel(
       const pet = getPet(next.petId);
       find('#pet-name').textContent = pet.name;
       find('.latin').textContent = pet.nameEn;
+      paintTheme(root, next.petId);
+      // 换猫时扫过一道琉璃高光，颜色同时平滑过渡到新主题。
+      if (previous) {
+        card.classList.remove('rehue');
+        void card.offsetWidth;
+        card.classList.add('rehue');
+      }
     }
     const name = getPet(next.petId).name;
     status.textContent = !next.visible
@@ -146,7 +155,7 @@ export function mountPanel(
     card.dataset.mood = !next.visible ? 'away' : resting(next.activity) ? 'rest' : 'awake';
 
     // 收起时，第一个按钮直接变成“叫它回来”，不需要用户去找。
-    if (next.visible) setTile(stroke, 'stroke', '摸摸', 'paw', '鼠标停在两耳之间，轻轻来回挠');
+    if (next.visible) setTile(stroke, 'stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠');
     else setTile(stroke, 'show', '叫回来', 'eye', `让${name}回到桌面`);
     const asleep = next.activity === 'sleep';
     setTile(rest, asleep ? 'wake' : 'sleep', asleep ? '叫醒' : '睡觉', asleep ? 'sunrise' : 'moon', asleep ? `轻轻叫醒${name}` : '哄它睡觉');
@@ -165,6 +174,8 @@ export function mountPanel(
       meter.value = n;
       const vital = meter.parentElement!;
       vital.style.setProperty('--v', `${n}%`);
+      vital.classList.toggle('low', n < 25);
+      vital.querySelector('.vital-num')!.textContent = String(n);
       vital.title = `${vital.title.split(' ')[0]} ${n}%`;
     }
     for (const input of settings) input.checked = next.settings[input.dataset.setting as BooleanSetting];

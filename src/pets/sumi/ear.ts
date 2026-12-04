@@ -59,16 +59,29 @@ export function makeEar(side: -1 | 1, flat: number, yaw: number, opts: EarOpts =
   const inner = new Path2D();
   inner.addPath(shell, new DOMMatrix([innerWidth, 0, 0, innerHeight, root.x * (1 - innerWidth), root.y * (1 - innerHeight)]));
 
+  // 内耳更深处的一层柔和凹陷阴影，让耳朵更有立体纵深感
+  const cavityW = innerWidth * 0.62;
+  const cavityH = innerHeight * 0.68;
+  const cavity = new Path2D();
+  cavity.addPath(shell, new DOMMatrix([cavityW, 0, 0, cavityH, root.x * (1 - cavityW) + side * 0.8, root.y * (1 - cavityH) + 1.5]));
+
   let tuft: Path2D | undefined;
   if (opts.lynxTuft) {
     const dx = tip.x - root.x, dy = tip.y - root.y;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
     tuft = new Path2D();
-    tuft.moveTo(tip.x - nx * 1.7 - ux * 2.5, tip.y - ny * 1.7 - uy * 2.5);
-    tuft.quadraticCurveTo(tip.x + ux * 2.5 + side * 0.4, tip.y + uy * 2.5, tip.x + ux * 5.6 + side * 0.8, tip.y + uy * 5.6);
-    tuft.quadraticCurveTo(tip.x + ux * 2.5 - nx * 0.2, tip.y + uy * 2.5, tip.x + nx * 1.7 - ux * 2.5, tip.y + ny * 1.7 - uy * 2.5);
+    // 主纤长微弯聪明毛
+    tuft.moveTo(tip.x - nx * 1.4 - ux * 2.4, tip.y - ny * 1.4 - uy * 2.4);
+    tuft.quadraticCurveTo(tip.x + ux * 3.0 + side * 0.3, tip.y + uy * 3.0 - 0.5, tip.x + ux * 6.8 + side * 0.9, tip.y + uy * 6.8);
+    tuft.quadraticCurveTo(tip.x + ux * 2.6 - nx * 0.2, tip.y + uy * 2.6, tip.x + nx * 1.2 - ux * 2.2, tip.y + ny * 1.2 - uy * 2.2);
+    tuft.closePath();
+    // 外侧伴随的一撮短细绒毛尖
+    const sx0 = tip.x + side * nx * 0.5 - ux * 2.0, sy0 = tip.y + side * ny * 0.5 - uy * 2.0;
+    tuft.moveTo(sx0 - nx * 0.8, sy0 - ny * 0.8);
+    tuft.quadraticCurveTo(tip.x + ux * 2.2 + side * 1.6, tip.y + uy * 2.2, tip.x + ux * 4.4 + side * 2.4, tip.y + uy * 4.4);
+    tuft.quadraticCurveTo(tip.x + ux * 1.4 + side * 0.8, tip.y + uy * 1.4, sx0 + nx * 0.8, sy0 + ny * 0.8);
     tuft.closePath();
   }
-  return { shell, inner, root, tip, tuft };
+  return { shell, inner, cavity, root, tip, tuft };
 }

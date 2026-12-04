@@ -71,12 +71,28 @@ export interface CupOverlayState {
   size?: number;
 }
 
+export type HandoverStyle = 'tailPoke' | 'fishBribe' | 'highFive';
+
+export interface HandoverOverlayState {
+  id: number;
+  style: HandoverStyle;
+  fromId: string;
+  toId: string;
+  x: number;
+  y: number;
+  size?: number;
+  dir: 1 | -1;
+  time: number;
+  muted: boolean;
+}
+
 /** 特效层要画的东西（屏幕逻辑坐标） */
 export interface OverlayState {
   laser: boolean;
   /** size：小鱼干相对原画的大小，跟随桌宠大小 */
   fish: { x: number; y: number; rot: number; size?: number } | null;
   cup: CupOverlayState | null;
+  handover?: HandoverOverlayState | null;
 }
 
 export type MenuAction = 'treat' | 'toggle-laser' | 'cardboard-box' | 'toggle-visible' | 'quit';

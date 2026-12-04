@@ -1,4 +1,4 @@
-# 推送 v* tag 时：编译 Windows 安装包 → 签名 → 生成 latest.json → 上传到 Release 草稿。
+# 推送 v* tag 时：编译 Windows 与 macOS Universal 安装包 → 签名 → 生成 latest.json → 上传到 Release 草稿。
 # 在 Releases 页面点「Publish release」之后，已安装的用户才会收到更新提示。
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 里配置：
@@ -89,3 +89,72 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assets = @(Get-ChildItem -LiteralPath scoop-dist -File | ForEach-Object FullName)
           gh release upload $env:RELEASE_TAG @assets --repo $env:GITHUB_REPOSITORY --clobber
+
+  macos:
+    needs: windows
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      - name: Validate release tag
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a vX.Y.Z release tag" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: 校验版本号 · 写入更新地址 · 读取更新说明
+        id: prep
+        run: |
+          export GITHUB_REF_NAME="$RELEASE_TAG"
+          node scripts/ci-prepare.mjs
+
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CI: true
+        with:
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: 摸鱼搭子 ${{ env.RELEASE_TAG }}
+          releaseBody: ${{ steps.prep.outputs.notes }}
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          args: --target universal-apple-darwin
+
+      - name: Verify macOS universal artifacts
+        run: |
+          set -euo pipefail
+          bundle_dir="src-tauri/target/universal-apple-darwin/release/bundle"
+          dmg=("$bundle_dir"/dmg/*.dmg)
+          tarball=("$bundle_dir"/macos/*.app.tar.gz)
+          sig=("$bundle_dir"/macos/*.app.tar.gz.sig)
+          app=("$bundle_dir"/macos/*.app)
+          test -f "${dmg[0]}"
+          test -f "${tarball[0]}"
+          test -f "${sig[0]}"
+          arch_info=$(lipo -info "${app[0]}/Contents/MacOS/MoyuPals")
+          echo "$arch_info"
+          [[ "$arch_info" == *"x86_64"* && "$arch_info" == *"arm64"* ]]

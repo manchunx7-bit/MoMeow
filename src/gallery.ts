@@ -73,7 +73,7 @@ const items = animatedCases.map(([label, activity, expression, extra]) => {
   const r = pet.createRenderer();
   const state: PetState = {
     time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
   };
   if (activity === 'typing') setInterval(() => r.trigger('tap'), 180);
   return { canvas, r, state };
@@ -139,7 +139,7 @@ if (params.has('walk')) {
   const r = pet.createRenderer();
   const state: PetState = {
     time: 0, activity: (params.get('act') as PetState['activity']) || 'walk', activityTime: 1, expression: 'neutral', facing, lookAt: { x: PET_X + facing * 200, y: GROUND_Y - 120 }, moveSpeed: speed * facing,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
   };
   const fullCycle = pet.stridePixels(state.activity, speed) / (speed || pet.personality.walkSpeed);
   const cycle = Number(params.get('cycle')) || fullCycle;

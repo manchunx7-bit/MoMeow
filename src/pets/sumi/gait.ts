@@ -156,7 +156,7 @@ const PALM = 12.5;
 const PASTERN = 23.5;
 
 /** The remaining action poses use fixed segment lengths for the deeper crouch. */
-function actionLeg(fore: boolean, near: boolean, socket: Vec2, foot: Vec2, pawAngle: number, distalTilt: number): ProfileLeg {
+export function actionLeg(fore: boolean, near: boolean, socket: Vec2, foot: Vec2, pawAngle: number, distalTilt: number): ProfileLeg {
   const distal = fore ? PALM : PASTERN;
   const joint = { x: foot.x - 2 - distal * Math.sin(distalTilt), y: foot.y - PAD_DEPTH - distal * Math.cos(distalTilt) };
   const upper = fore ? 27 : 30.5;
@@ -276,7 +276,7 @@ function hockEdges(knee: Vec2, joint: Vec2, ankle: Vec2) {
   return { front: [edge(joint, joint, direction, 6.1)], back: [edge(joint, joint, direction, -6.0)] };
 }
 
-export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, coat: Coat = SUMI_COAT) {
+export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, coat: Coat = SUMI_COAT, edgeFade = 1) {
   const { fore, near, root, knee, joint, foot, pawAngle } = leg;
   const c = Math.cos(pawAngle), s = Math.sin(pawAngle);
   const pad = (x: number, y: number) => ({ x: foot.x + x * c - y * s, y: foot.y - PAD_DEPTH + x * s + y * c });
@@ -368,9 +368,21 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
     }
     ctx.restore();
   }
-  if (coat.edgeShade > 0) {
+  if (near) {
     ctx.save();
-    ctx.strokeStyle = `rgba(70,48,36,${coat.edgeShade * (near ? 0.72 : 0.45)})`;
+    ctx.clip(legPath);
+    const bodyMid = coat.body.front[1];
+    const isLight = ((bodyMid >> 16 & 255) + (bodyMid >> 8 & 255) + (bodyMid & 255)) / 3 > 128;
+    const rimGrad = ctx.createLinearGradient(knee.x + 12, knee.y, knee.x - 10, foot.y);
+    rimGrad.addColorStop(0, isLight ? 'rgba(255,255,255,0.22)' : 'rgba(210,215,245,0.09)');
+    rimGrad.addColorStop(0.55, 'rgba(255,255,255,0)');
+    ctx.fillStyle = rimGrad;
+    ctx.fill(legPath);
+    ctx.restore();
+  }
+  if (coat.edgeShade > 0 && edgeFade > 0.01) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(70,48,36,${coat.edgeShade * edgeFade * (near ? 0.72 : 0.45)})`;
     ctx.lineWidth = 1.1;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -434,7 +446,10 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     let r = lerp(seated, walking, profile) * puff * (coat.build?.tailWidth ?? 1);
     if (style === 'thick') r *= 1.18;
     else if (style === 'sleek') r *= 0.84;
-    else if (style === 'plume') r *= 1 + 0.46 * Math.sin(k * Math.PI * 0.85);
+    else if (style === 'plume') {
+      const feather = 1 + 0.09 * Math.sin(k * Math.PI * 5.5) * Math.sin(k * Math.PI);
+      r *= (1 + 0.46 * Math.sin(k * Math.PI * 0.85)) * feather;
+    }
     left.push({ x: at.x - ty * r, y: at.y + tx * r });
     right.push({ x: at.x + ty * r, y: at.y - tx * r });
     if (i === last) {
@@ -463,15 +478,36 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     ctx.fill(tailPath);
   }
 
-  if (style === 'plume' && last >= 2) {
+  if (last >= 2) {
     ctx.save();
     ctx.clip(tailPath);
-    const sheen = ctx.createLinearGradient(points[0].x, points[0].y - 14, points[last].x, points[last].y + 10);
-    sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
-    sheen.addColorStop(0.55, 'rgba(255,255,255,0.06)');
-    sheen.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sheen;
+    const isLight = coat.edgeShade > 0;
+    const rim = ctx.createLinearGradient(points[0].x, points[0].y - 16, points[last].x, points[last].y + 12);
+    if (style === 'plume') {
+      rim.addColorStop(0, 'rgba(255,254,250,0.34)');
+      rim.addColorStop(0.5, 'rgba(255,250,244,0.12)');
+      rim.addColorStop(1, 'rgba(255,255,255,0)');
+    } else {
+      rim.addColorStop(0, isLight ? 'rgba(255,255,255,0.18)' : 'rgba(205,210,245,0.12)');
+      rim.addColorStop(0.55, 'rgba(255,255,255,0)');
+    }
+    ctx.fillStyle = rim;
     ctx.fill(tailPath);
+    if (style === 'plume') {
+      // 布偶羽毛大尾内层的几抹蓬松丝毛弧光
+      ctx.strokeStyle = 'rgba(255,252,247,0.22)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (const u of [0.28, 0.52, 0.74]) {
+        const idx = Math.min(last - 1, Math.floor(u * last));
+        const p = points[idx];
+        const q = points[Math.min(last, idx + 2)];
+        ctx.beginPath();
+        ctx.moveTo(p.x - 2, p.y - 2);
+        ctx.quadraticCurveTo((p.x + q.x) / 2 - 4, (p.y + q.y) / 2 - 3, q.x - 1, q.y - 1);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   }
 
@@ -480,7 +516,7 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     ctx.save();
     ctx.clip(tailPath);
     const widthScale = coat.build?.tailWidth ?? 1;
-    const drawTailBand = (u: number, halfLen: number, color: string, alpha = 1) => {
+    const drawTailBand = (u: number, halfLen: number, color: string, alpha = 1, feathered = false) => {
       const f = clamp(u, 0, 1) * last;
       const idx = Math.min(last - 1, Math.floor(f));
       const frac = f - idx;
@@ -493,16 +529,28 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
       ctx.globalAlpha *= alpha;
       ctx.translate(p.x, p.y);
       ctx.rotate(Math.atan2(ty, tx));
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, halfLen, 14 * widthScale, 0, 0, TAU);
-      ctx.fill();
+      if (feathered) {
+        const bg = ctx.createLinearGradient(-halfLen * 1.4, 0, halfLen * 1.4, 0);
+        bg.addColorStop(0, 'rgba(0,0,0,0)');
+        bg.addColorStop(0.28, color);
+        bg.addColorStop(0.72, color);
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, halfLen * 1.4, 15 * widthScale, 0, 0, TAU);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, halfLen, 14 * widthScale, 0, 0, TAU);
+        ctx.fill();
+      }
       ctx.restore();
     };
     if (tailMark.kind === 'rings') {
       const stops = tailMark.tipColor ? [0.18, 0.34, 0.50, 0.66] : [0.22, 0.37, 0.52, 0.67, 0.81];
       for (const u of stops) {
-        drawTailBand(u, 4.4, tailMark.color, 0.78);
+        drawTailBand(u, 4.4, tailMark.color, 0.78, true);
       }
       if (tailMark.tipColor) {
         const tipStart = points[Math.max(0, last - 3)];
@@ -528,9 +576,11 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
       ctx.arc(tipEnd.x, tipEnd.y, 20 * widthScale, 0, TAU);
       ctx.fill();
     } else if (tailMark.kind === 'calico') {
-      drawTailBand(0.24, 9.5, tailMark.orange, 0.94);
-      drawTailBand(0.54, 10.5, tailMark.dark, 0.94);
-      drawTailBand(0.84, 11.5, tailMark.orange, 0.94);
+      drawTailBand(0.24, 9.5, tailMark.orange, 0.94, true);
+      drawTailBand(0.54, 10.5, tailMark.dark, 0.94, true);
+      drawTailBand(0.84, 11.5, tailMark.orange, 0.94, true);
+      // 尾尖橘色块里补一点柔和虎斑暗纹
+      drawTailBand(0.86, 2.2, 'rgba(192,90,22,0.45)', 0.9, true);
     }
     ctx.restore();
   }

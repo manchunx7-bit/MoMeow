@@ -4,6 +4,7 @@ const strokes = {
   window: 'M3.5 5h17v12.5h-17z M3.5 9h17',
   taskbar: 'M3.5 16.5h17v3.5h-17z M12 3.5v9m-3.6-3.6L12 12.5l3.6-3.6',
   cup: 'M4.5 7h12l-1 9a3.5 3.5 0 0 1-3.5 3H9a3.5 3.5 0 0 1-3.5-3z M16.5 8h2a3 3 0 0 1 0 6h-2.5 M3 21h15',
+  rod: 'M4 20.5 17.5 4 M17.5 4v11 M17.5 15a2 2 0 1 1-.01 0 M3 20.5h4',
   box: 'M3.5 7.5 12 3.5l8.5 4v9L12 20.5l-8.5-4z M3.5 7.5 12 12l8.5-4.5 M12 12v8.5 M8 5.5l8.5 4.5',
   heart: 'M12 20S2.4 14.1 2.4 8.7C2.4 3.2 9.2 2 12 7c2.8-5 9.6-3.8 9.6 1.7C21.6 14.1 12 20 12 20z',
   bolt: 'm13.6 2.6-9 11.2h6.2l-.6 7.6 9-12h-6.3z',
@@ -24,16 +25,33 @@ const strokes = {
   check: 'M5 12.5l4.2 4.2L19 7',
   download: 'M12 3.5v11m-4.5-4.5L12 14.5l4.5-4.5 M4.5 19.5h15',
   compass: 'M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0 M15.4 8.6l-1.9 4.9-4.9 1.9 1.9-4.9z',
+  /** 摸摸：被挠得眯起眼的猫脸 */
+  purr: 'M12 19.6c-4.3 0-7.5-2.5-7.5-6.4 0-1.6.4-3 1.1-4.1L5.3 4.4l4 2.4a8.6 8.6 0 0 1 5.4 0l4-2.4-.3 4.7c.7 1.1 1.1 2.5 1.1 4.1 0 3.9-3.2 6.4-7.5 6.4z M8.2 12.9q1.15-1.3 2.3 0 M13.5 12.9q1.15-1.3 2.3 0 M10.9 15.6q1.1.8 2.2 0',
+  /** 液体猫：纸箱里冒出两只耳朵 */
+  boxCat: 'M3.5 11.5h17v9h-17z M3.5 11.5 2 8.8 M20.5 11.5 22 8.8 M7 11.5l1.3-4.8 3 3q.7-.3 1.4 0l3-3 1.3 4.8 M9 15.5h6',
+  /** 推水杯：歪向边缘的杯子和溅出的水滴 */
+  cupTip: 'M3 20.5h11 M5.3 8.7l8.4-3.1 1.8 8.6a2.6 2.6 0 0 1-1.7 3l-2.4.9a2.6 2.6 0 0 1-3.2-1.2z M18.2 9.2l1.1-1.4 M19.4 12.3l1.7-.3 M17.3 5.6l.2-1.7',
 };
 const fills = {
   paw: 'M6.2 15.6c.7-1.9 2.1-2.4 3.2-4.2 1.3-2.1 3.7-2.1 5 0 1.1 1.8 2.8 2.5 3.4 4.3 1 3.1-1.4 4.3-4 3.5a6.2 6.2 0 0 0-3.8 0c-2.4.8-4.9-.4-3.8-3.6z M5.9 9.2c.7 1.7.4 3.2-.8 3.4-1.2.3-2.4-.8-2.8-2.2S2 7.6 3 7.3c1.1-.4 2.3.5 2.9 1.9z M9.8 5.5c.3 1.7-.3 3-1.4 3.2s-2.2-1-2.5-2.6.3-3 1.4-3.2 2.2 1 2.5 2.6z M17.2 6.1c-.3 1.6-1.4 2.8-2.5 2.6s-1.7-1.5-1.4-3.2 1.3-2.8 2.5-2.6 1.7 1.6 1.4 3.2z M21.5 10.4c-.4 1.4-1.6 2.5-2.8 2.2-1.2-.2-1.5-1.7-.8-3.4.6-1.4 1.8-2.3 2.9-1.9 1 .3 1.1 1.7.7 3.1z',
 };
-export type Icon = keyof typeof strokes | keyof typeof fills;
+const line = (d: string) =>
+  `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+/** 描边 + 填充的组合图标 */
+const combos = {
+  /** 举爪吓唬：一只小猫爪悬在窗口的 × 上 */
+  pawClose: `<path d="${fills.paw}" fill="currentColor" transform="translate(1.6 .4) scale(.5)"/>${line(
+    'M12.2 12.6h7.4a1.6 1.6 0 0 1 1.6 1.6v4.6a1.6 1.6 0 0 1-1.6 1.6h-7.4a1.6 1.6 0 0 1-1.6-1.6v-4.6a1.6 1.6 0 0 1 1.6-1.6z M14.3 14.9l3.2 3.2m0-3.2-3.2 3.2',
+  )}<path d="M13.2 6.2q1.6.3 2.6 1.6 M14 3.6q2.8.5 4.4 2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".55"/>`,
+};
+export type Icon = keyof typeof strokes | keyof typeof fills | keyof typeof combos;
 
 export function icon(name: Icon, className = 'ico') {
   const body =
-    name in fills
-      ? `<path d="${fills[name as keyof typeof fills]}" fill="currentColor"/>`
-      : `<path d="${strokes[name as keyof typeof strokes]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+    name in combos
+      ? combos[name as keyof typeof combos]
+      : name in fills
+        ? `<path d="${fills[name as keyof typeof fills]}" fill="currentColor"/>`
+        : line(strokes[name as keyof typeof strokes]);
   return `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
 }

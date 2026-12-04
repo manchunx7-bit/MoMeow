@@ -10,5 +10,13 @@ export function projectOverlay(state: OverlayState, scale: number, origin = { x:
   const cup = state.cup
     ? { ...state.cup, x: (state.cup.x - origin.x) * scale, y: (state.cup.y - origin.y) * scale, size: (state.cup.size ?? 1) * scale }
     : null;
-  return { laser: state.laser, fish, cup };
+  const handover = state.handover
+    ? {
+        ...state.handover,
+        x: (state.handover.x - origin.x) * scale,
+        y: (state.handover.y - origin.y) * scale,
+        size: (state.handover.size ?? 1) * scale,
+      }
+    : null;
+  return { laser: state.laser, fish, cup, handover };
 }

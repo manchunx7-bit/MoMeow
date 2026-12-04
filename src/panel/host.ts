@@ -1,7 +1,7 @@
 import type { PanelAnswer, PanelMessage, PanelReply, RequestPanel } from './model';
 
 /** Both windows communicate with the same running pet. No second Brain or save timer. */
-export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, petName: string) {
+export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, getPetName: () => string) {
   if (kind === 'tauri') {
     const { listen, emitTo } = await import('@tauri-apps/api/event');
     const { invoke } = await import('@tauri-apps/api/core');
@@ -37,18 +37,21 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       document.body.appendChild(toolbar);
       const hint = toolbar.querySelector('span')!;
       const back = toolbar.querySelector('button')!;
-      const hints = {
+      const hints = (name: string): Record<NonNullable<PanelReply['desktop']>, string> => ({
         treat: '甩动鼠标扔出小鱼干，停住也会落下。',
-        laser: `移动鼠标带${petName}追光，按 Esc 结束。`,
-        perch: `${petName}正在去窗沿的路上。`,
+        laser: `移动鼠标带${name}追光，按 Esc 结束。`,
+        perch: `${name}正在去窗沿的路上。`,
         threatClose: '等爪子悬停后，把鼠标移到 × 旁边。',
-        cardboardBox: `等${petName}钻进去，点一下纸箱。`,
-        cupPush: `留意${petName}的爪子。`,
-      };
+        cardboardBox: `等${name}钻进去，点一下纸箱。`,
+        cupPush: `留意${name}的爪子。`,
+        fishing: `等浮漂沉下去。也可以点一下浮漂逗逗${name}。`,
+        handover: `换班中：${name}正赶来接班～`,
+      });
       const leave = (reason?: PanelReply['desktop']) => {
         root.hidden = true;
         toolbar.hidden = false;
-        hint.textContent = reason ? hints[reason] : `右键${petName}也能打开菜单。`;
+        const petName = getPetName();
+        hint.textContent = reason ? hints(petName)[reason] : `右键${petName}也能打开菜单。`;
         back.focus({ preventScroll: true });
       };
       playOnDesktop = leave;

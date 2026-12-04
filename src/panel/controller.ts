@@ -9,17 +9,17 @@ type Result = Omit<PanelReply, 'state'>;
 
 /** Runs in the pet window. The panel never writes its own copy of the save. */
 export function createPanelController(
-  petId: string,
+  getPetId: () => string,
   brain: Brain,
   world: World,
   platform: Platform,
   applySettings: () => void,
   persist: () => void,
-  /** 换角色：存档并重新加载桌宠窗口 */
+  /** 换角色：触发摸鱼换班演出并热切换桌宠 */
   switchPet: (id: string) => void,
 ): RequestPanel {
-  const name = getPet(petId).name;
   async function interact(action: PetAction, visible: boolean): Promise<Result> {
+    const name = getPet(getPetId()).name;
     if (action === 'show' || action === 'hide') {
       if (action === 'hide' && brain.overlayMode !== 'off')
         return { notice: `等这轮游戏结束，再收起${name}吧。` };
@@ -45,6 +45,8 @@ export function createPanelController(
         return { notice: '等它站稳，把一扇普通窗口放在前台，右上角留出空间。' };
       case 'cupPush':
         return brain.cupPushNow() ? { desktop: 'cupPush' } : { notice: '试试打开一扇普通窗口，并在上沿留点空间。' };
+      case 'fishing':
+        return brain.fishingNow() ? { desktop: 'fishing' } : { notice: '找一扇大一点的窗口，它要把鱼线垂到窗面上。' };
       case 'cardboardBox':
         if (brain.cardboardBoxNow()) return { desktop: 'cardboardBox' };
         if (brain.cardboardBoxState) return { notice: `这只纸箱里已经有${name}了。` };
@@ -76,12 +78,18 @@ export function createPanelController(
       persist();
     } else if (command.type === 'pet') {
       if (!PETS[command.id]) throw new Error('没有这个角色');
-      if (command.id !== petId) {
+      if (command.id !== getPetId()) {
         if (brain.overlayMode !== 'off') {
           result = { notice: '等这轮游戏结束，再换角色吧。' };
+        } else if (world.inFlight || world.dragging) {
+          result = { notice: '等它落地站稳再换班吧。' };
         } else {
+          if (!visible) {
+            await platform.setPetVisible(true);
+            visible = true;
+          }
           switchPet(command.id);
-          result = { notice: `${getPet(command.id).name}马上就来～` };
+          result = { desktop: 'handover', notice: `${getPet(command.id).name}来接班啦～` };
         }
       }
     } else if (command.type === 'set') {
@@ -113,7 +121,7 @@ export function createPanelController(
       state: {
         activity,
         expression,
-        petId,
+        petId: getPetId(),
         visible,
         mode: brain.overlayMode,
         needs: { ...brain.needs },

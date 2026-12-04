@@ -24,7 +24,7 @@ function restingPose(): PetState {
     headPet: null,
     nuzzle: null,
     ledge: false,
-    windowSlip: null, ledgePrank: null,
+    windowSlip: null, ledgePrank: null, fishing: null,
     peek: 0,
     skid: 0,
     spin: false,

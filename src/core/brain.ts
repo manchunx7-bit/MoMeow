@@ -18,6 +18,7 @@ import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
 import { LedgeCup } from './cup';
+import { FishingTrip } from './fishing';
 import { BOX_TIME, MAX_BOX_SWATS, cardboardBoxHitTest as hitTestCardboardBox, sniffDip, toCardboardBoxView, type CardboardBoxState, type CardboardBoxView } from './cardboard';
 import type { KnockReason, World } from './world';
 
@@ -125,7 +126,7 @@ interface FishToss {
 }
 
 /** 不允许被"自主决策"打断的行为 */
-const LOCKED: ReadonlySet<Activity> = new Set(['dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap', 'threatClose', 'cupPush', 'cardboardBox']);
+const LOCKED: ReadonlySet<Activity> = new Set(['dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap', 'threatClose', 'cupPush', 'cardboardBox', 'fishing']);
 
 /** 探头时宠物中心越出屏幕边缘的距离：完全躲起来 / 探出半个脑袋 */
 const PEEK_HIDE = 120;
@@ -149,6 +150,8 @@ interface LeapPlan {
   closeThreat?: boolean;
   /** 落地后立刻在窗沿触发一次慢动作推水杯。 */
   cupPush?: boolean;
+  /** 落地后立刻在窗沿坐下钓鱼。 */
+  fishing?: boolean;
 }
 
 /**
@@ -174,6 +177,7 @@ export class Brain {
     ledge: false,
     windowSlip: null,
     ledgePrank: null,
+    fishing: null,
     peek: 0,
     skid: 0,
     spin: false,
@@ -265,6 +269,11 @@ export class Brain {
   /** 窗沿上的小恶作剧，既可由菜单触发，也会在闲置时偶尔出现。 */
   private cup: LedgeCup | null = null;
   private nextCupPrank = rand(18, 34);
+  private fishingTrip: FishingTrip | null = null;
+  // 固定初值：构造时不额外消耗随机数，自检里按固定种子复现的行为序列保持不变。
+  private nextFishing = 90;
+  /** 刚钓上来的小鱼干已经落在窗沿上：吃的时候直接用它，不再从无到有长出来。 */
+  private caughtFish = false;
   /** 任务栏纸箱恶作剧，纸箱坐标独立于宠物窗口。 */
   private cardboardBox: CardboardBoxState | null = null;
   private nextCardboardBoxAt = rand(24, 42);
@@ -272,7 +281,7 @@ export class Brain {
   // —— 桌面环境 ——
   private leapPlan: LeapPlan | null = null;
   /** 散步到目的地之后接着做什么 */
-  private afterWalk: 'leap' | 'peek' | 'closeThreat' | 'cupPush' | null = null;
+  private afterWalk: 'leap' | 'peek' | 'closeThreat' | 'cupPush' | 'fishing' | null = null;
   /** 指定散步目的地（否则随机） */
   private presetWalk: number | null = null;
   private peekSide: 1 | -1 = 1;
@@ -309,6 +318,78 @@ export class Brain {
     const key: LineKey = h < 5 ? 'greetNight' : h < 11 ? 'greetMorning' : h < 17 ? 'greetNoon' : h < 22 ? 'greetEvening' : 'greetNight';
     this.renderer.trigger('meow');
     this.sfx('greet');
+    this.say(key, true);
+  }
+
+  /** 开始摸鱼换班演出前收起当前动作、道具与泡泡，让在岗猫干净入场。 */
+  prepareForHandover() {
+    const s = this.state;
+    this.fish = null;
+    this.laser.on = false;
+    this.afterWalk = null;
+    this.presetWalk = null;
+    this.leapPlan = null;
+    this.seeking = false;
+    this.cup = null;
+    this.fishingTrip = null;
+    this.cardboardBox = null;
+    this.closeThreat = null;
+    this.visit = null;
+    this.workStroll = null;
+    this.typingWindow = null;
+    this.caughtFish = false;
+    this.manualSleep = false;
+    this.commanded = false;
+    this.exprOverride = null;
+    this.pendingEat = false;
+    this.doubleJoy = false;
+    this.hop = null;
+    this.voice.setLoop('purr', 0);
+    this.fx.clear();
+    this.bubble.hide();
+    Object.assign(s, {
+      activity: 'idle' as Activity,
+      activityTime: 0,
+      expression: 'neutral' as Expression,
+      moveSpeed: 0,
+      airborne: 0,
+      purring: false,
+      blush: 0,
+      headPet: null,
+      nuzzle: null,
+      windowSlip: null,
+      ledgePrank: null,
+      fishing: null,
+      handoverSwat: null,
+      closeThreatTip: undefined,
+      boxSniff: undefined,
+      walkStretch: undefined,
+      peek: 0,
+      skid: 0,
+      spin: false,
+      doze: 0,
+      workGaze: null,
+      lookAt: null,
+    });
+  }
+
+  /** 换班完成后热切换角色定义、渲染器和声音。 */
+  swapPet(pet: PetDefinition, renderer: PetRenderer, voice: PetVoice, facing: 1 | -1) {
+    this.pet = pet;
+    this.renderer = renderer;
+    this.voice = voice;
+    this.state.activity = 'idle';
+    this.state.activityTime = 0;
+    this.state.expression = 'happy';
+    this.state.facing = facing;
+    this.state.moveSpeed = 0;
+    this.state.lookAt = null;
+    this.exprOverride = null;
+    this.duration = rand(4, 7);
+    this.nextChatter = this.state.time + rand(18, 35);
+    this.renderer.trigger('meow');
+    const h = new Date().getHours();
+    const key: LineKey = h < 5 ? 'greetNight' : h < 11 ? 'greetMorning' : h < 17 ? 'greetNoon' : h < 22 ? 'greetEvening' : 'greetNight';
     this.say(key, true);
   }
 
@@ -525,6 +606,57 @@ export class Brain {
     this.cup?.rescale(ratio);
   }
 
+  /** 立刻在当前窗沿（或先跳上当前前台窗口）坐下来钓鱼。prize 只给自检用来指定结局。 */
+  fishingNow(prize?: 'fish' | 'bug' | 'none'): boolean {
+    if (LOCKED.has(this.state.activity) || this.state.activity === 'sleep' || this.playing) return false;
+    const trip = FishingTrip.start(this.world, prize);
+    if (trip) {
+      this.fishingTrip = trip;
+      this.nextFishing = this.state.time + rand(80, 150);
+      this.nextCupPrank = Math.max(this.nextCupPrank, this.state.time + rand(30, 50));
+      this.commanded = true;
+      this.go('fishing');
+      return true;
+    }
+    if (this.world.onLedge || !this.world.onGround || this.world.peekOut) return false;
+    const target = this.world.perchCandidate() ?? (this.world.perchable(this.world.fg) ? this.world.fg : null);
+    if (!target) return false;
+    const px = this.world.petScreenX;
+    const x = clamp(px, target.x + 70, target.x + target.w - 70);
+    if (Math.abs(x - px) > 420 && this.world.surface.kind === 'ground') {
+      const a = this.world.area;
+      const approach = clamp(x, a.x + 60, a.x + a.w - 60);
+      if (Math.abs(approach - px) < 8) return false;
+      this.presetWalk = approach;
+      this.afterWalk = 'fishing';
+      this.seeking = false;
+      this.commanded = true;
+      this.go('walk');
+      return true;
+    }
+    if (Math.abs(x - px) > 640) return false;
+    this.leapPlan = { x, target, fishing: true };
+    this.commanded = true;
+    this.go('prepLeap');
+    return true;
+  }
+
+  /** 光标是否停在浮漂上（舞台坐标）。 */
+  fishingHitTest(x: number, y: number): boolean {
+    return this.state.activity === 'fishing' && !!this.fishingTrip?.hitFloat({ x, y });
+  }
+
+  /** 你点了一下浮漂，假装是鱼在咬钩。 */
+  fishingPoke(x: number, y: number): boolean {
+    const trip = this.fishingTrip;
+    if (!trip || !this.fishingHitTest(x, y) || !trip.poke()) return false;
+    this.lastAttentionAt = this.state.time;
+    this.state.fishing = trip.state;
+    this.state.expression = 'surprised';
+    this.sfx('chatter', { intensity: 0.6 });
+    return true;
+  }
+
   /** 立刻去最近的屏幕边缘探头（调试用） */
   peekNow(): boolean {
     const side = this.nearestOpenEdge(99999);
@@ -586,6 +718,12 @@ export class Brain {
         this.settings.roam && this.settings.perch && s.time >= this.nextCupPrank) {
       this.nextCupPrank = s.time + rand(42, 78);
       if (chance(0.68)) this.cupPushNow();
+    }
+    // 坐在窗沿上闲着时，偶尔把鱼竿掏出来。
+    if (!this.fishingTrip && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
+        !this.working && this.settings.roam && this.settings.perch && s.time >= this.nextFishing) {
+      this.nextFishing = s.time + rand(70, 140);
+      if (chance(0.55)) this.fishingNow();
     }
     // 从屏幕外走回来之后，取消"允许越界"
     if (s.activity !== 'peek' && this.world.peekOut > 0 && this.insideScreen()) this.world.peekOut = 0;
@@ -650,9 +788,11 @@ export class Brain {
     if (prev === 'threatClose' && a !== prev) this.bubble.hide();
     if (this.afterWalk === 'closeThreat' && a !== 'walk') this.afterWalk = null;
     if (this.afterWalk === 'cupPush' && a !== 'walk') this.afterWalk = null;
+    if (this.afterWalk === 'fishing' && a !== 'walk') this.afterWalk = null;
     if (a !== 'threatClose' && !(a === 'walk' && this.afterWalk === 'closeThreat') &&
         !((a === 'prepLeap' || a === 'leap') && this.leapPlan?.closeThreat)) this.closeThreat = null;
     if (a !== 'cupPush') { this.cup = null; s.ledgePrank = null; }
+    if (a !== 'fishing') { this.fishingTrip = null; s.fishing = null; }
     if (prev === 'cardboardBox') {
       this.cardboardBox = null;
       s.boxSniff = undefined;
@@ -807,7 +947,9 @@ export class Brain {
       case 'eat':
         this.duration = 999;
         s.expression = 'happy';
-        this.fx.addFish(PET_X + s.facing * 38, GROUND_Y);
+        // 刚钓上来的小鱼干已经以原大小落在这个位置，接着吃就行，不再从无到有长出来。
+        this.fx.addFish(PET_X + s.facing * 38, GROUND_Y, this.caughtFish ? 1 : 0);
+        this.caughtFish = false;
         this.biteTimer = 2 * Math.PI / CHEW_SPEED; // 张嘴两拍后，第一次合嘴咬下。
         this.sfx('happy');
         break;
@@ -825,6 +967,14 @@ export class Brain {
       case 'cupPush':
         this.duration = 999;
         s.expression = 'smug';
+        break;
+      case 'fishing':
+        this.duration = 999;
+        s.expression = 'attentive';
+        if (this.fishingTrip) {
+          s.facing = this.fishingTrip.facing;
+          s.fishing = this.fishingTrip.state;
+        }
         break;
       case 'cardboardBox':
         this.bubble.hide();
@@ -1184,6 +1334,106 @@ export class Brain {
   }
 
   /** 计划跳上某个窗口；太远就先走到它下面 */
+  /** 窗沿钓鱼：节奏和结局由 FishingTrip 决定，这里配上表情、声音和台词。 */
+  private updateFishing(dt: number) {
+    const trip = this.fishingTrip, ledge = this.world.ledge;
+    if (!trip || !ledge || !this.world.onLedge || ledge.hwnd !== trip.hwnd) {
+      this.go('idle');
+      return;
+    }
+    // 窗口退到后台：鱼线会垂到别的窗口上，先收竿。
+    if (!this.world.perchIsForeground) trip.cancel();
+    const beforeX = this.world.petScreenX;
+    const event = trip.step(dt, this.world);
+    const s = this.state;
+    const f = trip.state;
+    s.fishing = f;
+    s.facing = trip.facing;
+    s.moveSpeed = trip.moveSpeed;
+    // 走向窗口角的脚步声，和推水杯时一样按实际走过的距离落脚。
+    const stepDx = Math.abs(this.world.petScreenX - beforeX);
+    if (Math.abs(trip.moveSpeed) > 15 && stepDx > 0) {
+      this.distanceToStep -= stepDx;
+      if (this.distanceToStep <= 0) {
+        const gaitSpeed = Math.abs(trip.moveSpeed);
+        this.distanceToStep += this.pet.stridePixels('walk', gaitSpeed) / 2;
+        this.sfx('step', { intensity: clamp(gaitSpeed / 175, 0.15, 0.55) });
+      }
+    } else {
+      this.distanceToStep = 0;
+    }
+    const quiet = this.settings.muteChat;
+    switch (event) {
+      case 'seated':
+        this.sfx('land', { intensity: 0.15 });
+        break;
+      case 'land':
+        // 钓获从头顶飞过，啪嗒落在身后的窗沿上。
+        this.sfx('land', { intensity: 0.25 });
+        if (f.prize === 'fish' && !quiet) this.say('fishCatch', true);
+        break;
+      case 'cast':
+        this.sfx('swat', { intensity: 0.32 });
+        break;
+      case 'plop':
+        this.sfx('pop', { intensity: 0.45 });
+        break;
+      case 'nibble':
+        this.sfx('tap', { intensity: 0.2 });
+        this.flashExpr('hunt', 0.6);
+        break;
+      case 'bite':
+        this.sfx('chatter', { intensity: 0.7 });
+        break;
+      case 'yank':
+        this.sfx('swat', { intensity: 0.6 });
+        if (f.prize === 'none') this.sfx('question', { intensity: 0.5 });
+        break;
+      case 'unhook':
+        this.sfx('pop', { intensity: 0.3 });
+        break;
+      case 'sniff':
+        this.sfx('annoyed', { intensity: 0.4 });
+        if (!quiet) this.say('fishJunk', true);
+        break;
+      case 'swat':
+        this.sfx('swat', { intensity: 0.5 });
+        break;
+      case 'splash':
+        this.sfx('pop', { intensity: 0.4 });
+        break;
+      case 'done':
+        if (f.prize === 'fish' && !trip.wasCancelled) {
+          // 已经起身转过来，小鱼干正好在「吃」的位置：直接接着吃。
+          this.caughtFish = true;
+          s.facing = (-trip.side) as 1 | -1;
+          this.needs.fun = clamp(this.needs.fun + 10, 0, 100);
+          this.go('eat');
+          return;
+        }
+        this.needs.fun = clamp(this.needs.fun + (f.prize === 'bug' ? 6 : 3), 0, 100);
+        this.go('idle');
+        this.flashExpr(f.poked ? 'angry' : 'smug', 1.6);
+        return;
+    }
+    if (f.phase === 'stare' && f.poked && f.time >= 0.7 && f.time - dt < 0.7) {
+      this.sfx('annoyed', { intensity: 0.5 });
+      if (!quiet) this.say('fishMiss', true);
+    }
+    // 表情：等鱼时专注，咬钩吓一跳，钓上来开心；虫子嫌弃；被你捉弄则瞪你。
+    s.expression =
+      f.phase === 'bite' ? 'surprised'
+      : f.phase === 'yank' ? (f.prize === 'none' ? 'surprised' : 'happy')
+      : f.phase === 'fly' ? (f.prize === 'fish' ? 'happy' : 'curious')
+      : f.phase === 'inspect' ? (f.time < 0.35 ? 'curious' : 'angry')
+      : f.phase === 'toss' ? 'smug'
+      : f.phase === 'stare' ? (f.poked && f.time >= 0.7 ? 'angry' : 'curious')
+      : f.phase === 'reel' ? 'neutral'
+      : f.phase === 'getup' ? (f.prize === 'fish' && !trip.wasCancelled ? 'happy' : 'neutral')
+      : f.phase === 'walk' ? 'neutral'
+      : 'attentive';
+  }
+
   /** 窗沿恶作剧：水杯滑到边缘、坠落，猫再趴下去装无辜。 */
   private updateCupPush(dt: number) {
     const cup = this.cup, ledge = this.world.ledge;
@@ -1467,7 +1717,10 @@ export class Brain {
         // 快到目的地时逐渐放慢，而不是一下子刹住
         const ease = this.seeking ? 1 : clamp(dist / 70, 0.3, 1);
         const speed = this.walkPause > 0 ? 0 : cruise * ease;
-        const atRest = s.walkStretch !== undefined && s.walkStretch >= 0;
+        // 刚从坐姿起步：先侧过身、站起来，再迈第一步。
+        const rising = (this.renderer.sitting ?? 0) > 0;
+        if (rising) this.duration += dt;
+        const atRest = rising || (s.walkStretch !== undefined && s.walkStretch >= 0);
         const requested = atRest ? 0 : damp(s.moveSpeed, dir * speed, this.walkPause > 0 ? 6 : 3.5, dt);
         const moved = this.world.moveX(requested * dt);
         s.moveSpeed = dt > 0 ? moved / dt : 0;
@@ -1507,6 +1760,7 @@ export class Brain {
           }
           if (after === 'closeThreat' && arrived && this.startCloseThreat(this.closeThreatWindow())) break;
           if (after === 'cupPush' && this.cupPushNow()) break;
+          if (after === 'fishing' && this.fishingNow()) break;
           this.go('idle');
         }
         break;
@@ -1548,6 +1802,9 @@ export class Brain {
         break;
       case 'threatClose':
         this.updateCloseThreat();
+        break;
+      case 'fishing':
+        this.updateFishing(dt);
         break;
       case 'cupPush':
         this.updateCupPush(dt);
@@ -1782,6 +2039,18 @@ export class Brain {
       if (ledge && target && this.typingWindow?.hwnd === target.hwnd && this.typingWindow.readyAt <= this.state.time &&
           this.world.fg?.hwnd === target.hwnd && this.world.perchIsForeground && this.working && this.settings.roam && this.settings.perch) {
         this.beginWorkStroll(target.hwnd);
+      }
+      return;
+    }
+    if (this.state.activity === 'leap' && this.leapPlan?.fishing) {
+      this.renderer.trigger('land');
+      this.sfx('land', { intensity: 0.3 });
+      this.fx.burst('dust', PET_X, GROUND_Y - 2, 4, 50);
+      this.leapPlan = null;
+      this.go('idle');
+      if (ledge) {
+        this.perchCooldown = rand(60, 150);
+        if (!this.fishingNow()) this.say('perchUp');
       }
       return;
     }
@@ -2517,6 +2786,10 @@ export class Brain {
       const p = this.leapPlan;
       const ty = p.target ? p.target.y : this.world.monitors[p.groundMon ?? this.world.mon].y + this.world.monitors[p.groundMon ?? this.world.mon].h;
       s.lookAt = this.world.toLocal(p.x, ty - 20);
+      return;
+    }
+    if (a === 'fishing' && this.fishingTrip) {
+      s.lookAt = this.fishingTrip.lookAt(this.input.cursorKnown ? this.world.toLocal(this.cursorScreen.x, this.cursorScreen.y) : null);
       return;
     }
     if (a === 'cupPush' && this.cup) {

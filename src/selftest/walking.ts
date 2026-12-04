@@ -79,20 +79,21 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
           if (mark) slip = Math.max(slip, distance(mark, here));
           else { marks.set(id, here); landings++; }
         } else marks.delete(id);
-        if (r.profile > 0.95) {
+        if (r.profile > 0.95 && !(r.sitting ?? 0)) {
           const bend = bendDegrees(leg);
           if (leg.fore) peakElbow = Math.max(peakElbow, bend);
           else peakStifle = Math.max(peakStifle, bend);
           if (!leg.planted && leg.foot.y < -5) lifted.add(id);
         }
       }
-      minSupport = Math.min(minSupport, planted);
+      // 坐着时臀部着地承重；只在站立时要求至少两只脚踩住。
+      if (!(r.sitting ?? 0)) minSupport = Math.min(minSupport, planted);
       if (brain.state.activity === 'walk' && i * dt > 2.6 && i * dt < 3.5 && Math.abs(brain.state.moveSpeed) < 3 && planted === 4) paused = true;
       if (paused && Math.abs(brain.state.moveSpeed) > 24) resumed = true;
       if (r.profile < 0.99) picture.sample();
     }
     const label = dir > 0 ? '向右' : '向左';
-    check(`${label}起停和坐回时，承重脚留在落点`, checkedFrames > 80 && landings >= 8 && minSupport >= 2 && slip < 0.05, `最大偏移 ${slip.toFixed(3)} px`);
+    check(`${label}起停和坐回时，承重脚留在落点`, checkedFrames > 80 && landings >= 8 && minSupport >= 2 && slip < 0.05, `最大偏移 ${slip.toFixed(3)} px · 落脚 ${landings} · 最少支撑 ${minSupport} · 帧 ${checkedFrames}`);
     // Bounds from the preferred side-view cycle, sampled at pickup, passing and push-off.
     check(`${label}四爪轮流抬起，前肘舒展、后膝有弧度`, lifted.size === 4 && peakElbow > 20 && peakElbow < 38 && peakStifle > 55 && peakStifle < 92,
       `前肘最大转角 ${peakElbow.toFixed(1)}°，后膝 ${peakStifle.toFixed(1)}°`);

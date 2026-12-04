@@ -24,6 +24,8 @@ export class WalkContacts {
   private origin = 0;
   private feet: Track[] = [];
   get active() { return this.feet.length > 0; }
+  /** 四只脚都踩在地上，没有正在迈的步子 */
+  get grounded() { return this.feet.every(f => !f.flight); }
   clear() { this.feet = []; this.origin = 0; }
 
   update(dt: number, dx: number, goals: FootGoal[], cruising: boolean, tolerance: number) {

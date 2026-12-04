@@ -2,7 +2,7 @@
 
 <img src="../public/app-icon.png" width="64" align="right" alt="摸鱼搭子 logo">
 
-**陪你上班摸鱼的毛孩子们。** 一个生动有趣的透明桌面宠物，以后会有越来越多的「搭子」入住。Logo 是一只小爪子轻轻按住一条小鱼干。
+**陪你上班摸鱼的毛孩子们。** 一个生动有趣的透明桌面宠物，以后会有越来越多的「搭子」入住。Logo 是深松绿底上探头偷瞄的黑猫墨丸，嘴角还悄悄露出一截小鱼干尾巴。
 
 目前有九只猫，可以在菜单里随时切换：
 
@@ -17,7 +17,7 @@ KuroCat 专注"陪你打字的键盘猫"，摸鱼搭子专注**角色本身的�
 
 ## 快捷菜单
 
-右键点桌宠，或左键点系统托盘里的「摸鱼搭子」图标，桌宠身旁会弹出一个小巧的菜单：头像与当前状态、精力 / 心情 / 亲密度，以及摸摸、小鱼干、激光笔、推水杯、液体猫、举爪吓唬、睡觉七个互动。点到菜单外面、按 `Esc` 或再点一次托盘图标，菜单就会收起。界面会跟随系统的浅色 / 深色模式。
+右键点桌宠，或左键点系统托盘里的「摸鱼搭子」图标，桌宠身旁会弹出一个小巧的菜单：头像与当前状态、精力 / 心情 / 亲密度，以及摸摸、小鱼干、激光笔、推水杯、钓鱼、液体猫、举爪吓唬、睡觉八个互动。点到菜单外面、按 `Esc` 或再点一次托盘图标，菜单就会收起。界面会跟随系统的浅色 / 深色模式。
 
 点菜单顶部名字旁的小箭头「换个搭子」，可以在九只猫之间切换，桌宠会重新出场，位置、需求值和设置都保留。
 
@@ -131,14 +131,14 @@ npm install
 npm run tauri:dev     # 桌面版（首次会编译 Rust，约 1~2 分钟）
 npm run dev           # 仅浏览器预览：http://127.0.0.1:1420  （不需要 Rust）
 npm run tauri:build   # 打包安装程序 → src-tauri/target/release/bundle/
-npm run icons         # 修改 scripts/icon.svg 后重新生成全部图标
+npm run icons         # 修改 scripts/icon.png 后重新生成全部图标
 ```
 
 **浏览器预览**默认在右下角弹出菜单，点到菜单外即可直接和墨丸互动；左下角「打开菜单」或右键墨丸可以再次打开。也可用 `?desktop` 直接进入模拟桌面。
 **浏览器预览里有一个可拖动的"模拟窗口"**，墨丸会跳上去；网址加 `?screens=2` 模拟双屏（右屏任务栏更高）。
 **自检** http://127.0.0.1:1420/selftest.html 会自动走一遍主要行为，控制台输出 `SELFTEST OK` 或未通过的项目：
 `?scenario=nuzzle` 专测左右脸、回头、戳破、移开光标和边缘空间。
-`?scenario=audio`（录音、静音恢复、呼噜强弱）、`?scenario=basic`（默认）、`?scenario=perch`（跳窗口 / 跟随 / 甩下来 / 最小化）、`?scenario=close-threat`（右上角举爪威胁关闭键 / 鼠标靠近后舔毛）、`?scenario=cupPush`（窗沿推水杯）、`?scenario=cardboardBox`（液体猫纸箱暗算）、`?scenario=peek`（边缘探头）、`?scenario=screens&screens=2`（跨屏）、`?scenario=quiet`（工作时安静）、`?scenario=work-company`（八分钟持续打字）、`?scenario=work-edges`（切窗、鼠标和设置）、`?scenario=work-gaze`（眼睛跟随、低精力和睡醒）、`?scenario=laser`（激光笔）、`?scenario=treat`（扔小鱼干）、`?scenario=typing`（打字陪伴）。
+`?scenario=audio`（录音、静音恢复、呼噜强弱）、`?scenario=basic`（默认）、`?scenario=perch`（跳窗口 / 跟随 / 甩下来 / 最小化）、`?scenario=close-threat`（右上角举爪威胁关闭键 / 鼠标靠近后舔毛）、`?scenario=cupPush`（窗沿推水杯）、`?scenario=fishing`（窗沿钓鱼：三种结局、点浮漂捉弄、鱼竿鱼线逐帧不脱节、被打断时收竿或淡出）、`?scenario=cardboardBox`（液体猫纸箱暗算）、`?scenario=peek`（边缘探头）、`?scenario=screens&screens=2`（跨屏）、`?scenario=quiet`（工作时安静）、`?scenario=work-company`（八分钟持续打字）、`?scenario=work-edges`（切窗、鼠标和设置）、`?scenario=work-gaze`（眼睛跟随、低精力和睡醒）、`?scenario=laser`（激光笔）、`?scenario=treat`（扔小鱼干）、`?scenario=typing`（打字陪伴）。
 **毛色设计稿** http://127.0.0.1:1420/design.html 默认把九只猫的毛色、比例并排渲染（`?siamese` 看暹罗的历代设计稿，`?seat` 看坐姿腿部画法对比），并放到白色标题栏、深色和蓝色壁纸上检查可读性（`?size=380&zoom=2.1` 看特写，`&only=2` 只看某一版，`&poses=0,1,6` 选动作，`&noread` 隐藏可读性一行）。
 **表情画廊** http://127.0.0.1:1420/gallery.html 会把所有表情/动作并排展示（`?size=400` 放大，`?light` 浅色背景），设计新角色时很有用。`?walk&frames=12&facing=left` 按实际速度把一个完整步态周期拆成 12 帧并排展示（`&facing=right` 看另一侧，`&act=chase&speed=520` 看奔跑）；`?overlay` 预览激光红点和小鱼干。
 控制台里输入 `__pet.brain.needs` 可以查看/修改它的需求值，例如 `__pet.brain.needs.energy = 10` 让它犯困。

@@ -104,6 +104,14 @@ export interface Build {
   breathRate: number;
   /** 眼神高光加成：'soft' 清亮温润 / 'star' 梦幻星光 */
   eyeSparkle: 'none' | 'soft' | 'star';
+  /** 嘴套胡须垫上的可爱小雀斑 */
+  freckles: boolean;
+  /** 腮红内的柔和斜向绒毛小短线 */
+  blushHatch: boolean;
+  /** 外眼角睫毛风格（会覆盖旧的 lashes 开关） */
+  lashStyle: 'none' | 'delicate' | 'winged';
+  /** 蝴蝶结后方垂下的两条小飘带 */
+  bowTails: boolean;
 }
 
 export const DEFAULT_BUILD: Build = {
@@ -115,6 +123,7 @@ export const DEFAULT_BUILD: Build = {
   eyeStyle: 'round', lidBias: 0, pupilScale: 1, lashes: false,
   bodyPear: 0, mane: false, cowlickStyle: 'single', tailStyle: 'normal',
   slantBias: 0, mouthRest: 'w', blepRest: 0, headTiltBias: 0, earRestBias: 0, goofyGaze: 0, breathRate: 1, eyeSparkle: 'none',
+  freckles: false, blushHatch: false, lashStyle: 'none', bowTails: false,
 };
 
 export interface CoatMarkings {
@@ -135,6 +144,7 @@ export interface CoatMarkings {
         leftShade?: string;
         rightColor: string;
         rightShade?: string;
+        calicoTabby?: string;
       }
     | {
         kind: 'tuxedoQuirky';
@@ -155,7 +165,7 @@ export interface CoatMarkings {
   body?:
     | { kind: 'tuxedo'; color: string; chestWidth?: number }
     | { kind: 'saddle'; color: string; shade?: string; frontShoulder?: number }
-    | { kind: 'calico'; orange: string; dark: string };
+    | { kind: 'calico'; orange: string; dark: string; calicoTabby?: string };
   legs?:
     | { kind: 'bands'; color: string }
     | { kind: 'socks'; color: string; height?: number };
@@ -230,6 +240,14 @@ export interface Coat {
   cowlickColor?: string;
   /** 头顶/耳边特色装饰物 */
   headProp?: 'tangerine' | 'sakura';
+  /** 头顶与脸颊的丝绒轮廓柔光 */
+  crownSheen?: string;
+  /** 鼻子底部的立体暗部色调 */
+  noseShade?: string;
+  /** 虹膜下缘月牙反光色调 */
+  irisAccent?: string;
+  /** 项圈织物工艺纹理 */
+  collarStyle?: 'plain' | 'stitched' | 'velvet' | 'cord';
   /** 斑纹、双色开脸、三花色块等花色配置 */
   markings?: CoatMarkings;
   accessory: {
@@ -243,7 +261,8 @@ export interface Coat {
 
 export const SUMI_COAT: Coat = {
   // 线条腿（参考 KuroCat）：前腿用渐隐的线暗示，后脚藏在身体后面（其他画法见 Build.seat）
-  build: { seat: 'lines' },
+  build: { seat: 'lines', eyeSparkle: 'soft', earRestBias: -0.04 },
+  crownSheen: 'rgba(175,168,220,0.16)',
   body: { front: [0x4a4858, 0x1d1c26, 0x0d0d13], side: [0x423a4a, 0x302936, 0x26212e] },
   torso: ['#3b3342', '#302937', '#282230'],
   underside: ['rgba(95,82,104,0.08)', 'rgba(110,95,119,0.52)', 'rgba(104,88,114,0.18)'],
@@ -261,15 +280,18 @@ export const SUMI_COAT: Coat = {
   lid: '#1d1c26',
   lidEdge: '#34323f',
   eyeLine: '#f2c14e',
-  iris: ['#fff6b8', '#ffcc3d', '#e0861b'],
+  iris: ['#fff9cc', '#ffca3a', '#c96b0e'],
+  irisAccent: 'rgba(255,232,128,0.48)',
   pupil: '#0a0a0d',
   nose: '#ff9db4',
+  noseShade: '#d96b86',
   mouthLine: 'rgba(215,205,235,0.8)',
   mouthIn: '#3d0d18',
   tongue: '#ff7d98',
   whisker: 'rgba(235,235,245,0.6)',
   bean: '#f7a3b8',
   edgeShade: 0,
+  collarStyle: 'stitched',
   accessory: { kind: 'bell', band: '#d8394c', bandShade: 'rgba(143,31,45,1)', trim: ['#fff1b0', '#f6c94e', '#b8862a', '#6e4a10'] },
 };
 
@@ -346,7 +368,9 @@ export const SIAMESE_KITTEN: Coat = {
   build: {
     headScale: 1.16, bodyH: 0.86, bodyW: 1.12, eyeSize: 1.2, eyeSpread: 0.47, eyeY: 4, pupilBias: 0.32, glossyEyes: true,
     cheekFluff: 1.7, chestTuft: true, earTufts: true, cowlick: true, blushBase: 0.42, lidRest: 0.22, seat: 'lines', pawScale: 1.12, muzzleScale: 0.82,
+    blushHatch: true, bowTails: true,
   },
+  crownSheen: 'rgba(255,254,250,0.48)',
   bib: 'rgba(255,253,248,0.97)',
   crease: 'rgba(110,72,48,0.34)',
   legLine: 'rgba(128,92,70,0.5)',
@@ -363,8 +387,8 @@ export const SIAMESE_KITTEN: Coat = {
   tail: { seated: 0x7a5646, seatedRoot: 0xe9d6bb, side: [0x6e4c3d, 0xa07c64, 0xe2cdb0] },
   feet: { front: [0xf1e2cc, 0xd2b294, 0xa88468], side: [0xe8d5bb, 0xc4a284, 0x9a785f] },
   points: {
-    mask: ['rgba(150,108,84,0.5)', 'rgba(175,132,104,0.2)', 'rgba(190,150,120,0)'],
-    maskRadius: 24,
+    mask: ['rgba(138,94,70,0.58)', 'rgba(168,122,92,0.28)', 'rgba(195,152,120,0)'],
+    maskRadius: 27,
     ear: '#7a5646',
     earFade: 0.8,
     stockings: 'none',
@@ -375,8 +399,15 @@ export const SIAMESE_KITTEN: Coat = {
   lidEdge: 'rgba(120,88,70,0.55)',
   eyeLine: '#5a3e30',
   iris: ['#f2fcff', '#62c3f5', '#1f5fc2'],
+  irisAccent: 'rgba(182,238,255,0.62)',
+  gloss: {
+    top: 'rgba(12,32,84,0.34)',
+    glow: 'rgba(196,244,255,0.58)',
+    rim: 'rgba(18,52,118,0.42)',
+  },
   pupil: '#0d1430',
   nose: '#e98e9e',
+  noseShade: '#c6677a',
   mouthLine: 'rgba(110,70,58,0.75)',
   whisker: 'rgba(255,255,255,0.85)',
   bean: '#f59fb2',

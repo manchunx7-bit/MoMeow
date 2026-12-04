@@ -245,7 +245,21 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{CaretPoint, WinInfo};
+    pub fn foreground_caret() -> Option<CaretPoint> {
+        None
+    }
+    pub fn window_info(hwnd: i64) -> Option<WinInfo> {
+        crate::macos::window_info(hwnd, crate::main_scale())
+    }
+    pub fn foreground_window() -> Result<Option<WinInfo>, ()> {
+        crate::macos::foreground_window(crate::main_scale())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use super::{CaretPoint, WinInfo};
     pub fn foreground_caret() -> Option<CaretPoint> { None }

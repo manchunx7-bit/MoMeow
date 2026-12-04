@@ -3,6 +3,7 @@ import { BOX_TIME, drawCardboardScene } from './core/cardboard';
 import { Brain, type FrameInput } from './core/brain';
 import { Bubble } from './core/bubble';
 import { Fx } from './core/fx';
+import { ShiftHandover, type HandoverStyle } from './core/handover';
 import { frameRate, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { load, save } from './core/store';
@@ -10,14 +11,14 @@ import { World } from './core/world';
 import { createPanelController } from './panel/controller';
 import { attachPanel } from './panel/host';
 import { getPet } from './pets/registry';
-import type { HitZone, Vec2 } from './pets/types';
+import type { HitZone, PetVoice, Vec2 } from './pets/types';
 import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode } from './platform';
 import { autoSize, withZoom } from './platform/zoom';
 
 async function main() {
   const native = await createPlatform();
   const saved = load();
-  const pet = getPet(saved.petId);
+  let pet = getPet(saved.petId);
 
   // —— 桌宠大小：首次运行由系统按屏幕挑一个不打扰的尺寸，之后用菜单里的滑块调整 ——
   // 自检页面直接对比虚拟坐标与模拟桌面坐标，固定按原尺寸运行，也不改写存档里的大小。
@@ -48,11 +49,11 @@ async function main() {
   // —— 组装 ——
   const world = new World(platform);
   await world.init(saved.x ?? null);
-  const renderer = pet.createRenderer();
+  let renderer = pet.createRenderer();
   const fx = new Fx();
   const bubble = new Bubble();
   const audio = new AudioEngine();
-  const voice = pet.createVoice(audio);
+  let voice = pet.createVoice(audio);
   const brain = new Brain(pet, renderer, world, fx, bubble, voice, {
     roam: saved.settings?.roam ?? true,
     muteChat: saved.settings?.muteChat ?? false,
@@ -147,6 +148,8 @@ async function main() {
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !e.isPrimary || press) return;
     const p = localOf(e);
+    // 钓鱼时点浮漂：按下的一瞬间就算你扮成鱼拽了一下线。
+    if (brain.fishingPoke(p.x, p.y)) return;
     const zone = brain.cardboardBoxHitTest(p.x, p.y) ? 'box' : petHit(p);
     if (!zone) return;
     press = { zone, id: e.pointerId, x: e.screenX, y: e.screenY, at: performance.now() };
@@ -179,15 +182,65 @@ async function main() {
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('lostpointercapture', release);
 
-  // 换角色时先改这里，再存档并重新加载；beforeunload 里的存档也会写入新角色
+  // 换角色时先播放摸鱼换班演出，再就地热切换角色，不重载页面也不掉下窗沿
   let petId = pet.id;
+  let handover: ShiftHandover | null = null;
+  let handoverGuestVoice: PetVoice | null = null;
+  let finishHandoverFrame = false;
   const persist = () =>
     save({ petId, needs: brain.needs, settings: brain.settings, x: world.x, savedAt: Date.now() });
-  const switchPet = (id: string) => {
+  const completeHandover = (h: ShiftHandover) => {
+    const nextPet = getPet(h.toId);
+    const nextRenderer = nextPet.createRenderer();
+    const nextVoice = handoverGuestVoice ?? nextPet.createVoice(audio);
+    const facing = (-h.dir) as 1 | -1;
+    const warmState = {
+      ...brain.state,
+      activity: 'idle' as const,
+      activityTime: 0,
+      expression: 'happy' as const,
+      facing,
+      moveSpeed: 0,
+      airborne: 0,
+      lookAt: null,
+      headPet: null,
+      nuzzle: null,
+      fishing: null,
+      ledgePrank: null,
+      handoverSwat: null,
+      ledge: world.onLedge,
+    };
+    for (let i = 0; i < 45; i++) {
+      nextRenderer.update(1 / 60, { ...warmState, time: i / 60 }, 0);
+    }
+    pet = nextPet;
+    renderer = nextRenderer;
+    voice = nextVoice;
+    brain.swapPet(nextPet, nextRenderer, nextVoice, facing);
+    const dbg = (window as unknown as { __pet?: Record<string, unknown> }).__pet;
+    if (dbg) Object.assign(dbg, { pet, renderer });
+    finishHandoverFrame = true;
+  };
+  const switchPet = (id: string, style?: HandoverStyle) => {
+    if (id === petId && !handover) return;
+    if (handover) {
+      if (!finishHandoverFrame) completeHandover(handover);
+      handover = null;
+      handoverGuestVoice = null;
+      finishHandoverFrame = false;
+      if (id === pet.id) {
+        petId = id;
+        persist();
+        return;
+      }
+    }
     petId = id;
     persist();
-    // 先让面板收到回复，再重新加载桌宠
-    setTimeout(() => location.reload(), 300);
+    brain.prepareForHandover();
+    handover = new ShiftHandover(pet.id, id, world, brain.settings.muteChat, style);
+    handoverGuestVoice = getPet(id).createVoice(audio);
+    finishHandoverFrame = false;
+    wakeLoop();
   };
   setInterval(persist, 10_000);
   window.addEventListener('beforeunload', persist);
@@ -204,7 +257,7 @@ async function main() {
     });
   }
 
-  const control = createPanelController(pet.id, brain, world, platform, () => {
+  const control = createPanelController(() => petId, brain, world, platform, () => {
     bubble.muted = brain.settings.muteChat;
     applyAudio();
     const next = brain.settings.size;
@@ -215,7 +268,7 @@ async function main() {
       brain.rescaleCardboard(ratio);
     }
   }, persist, switchPet);
-  const panel = await attachPanel(platform.kind, control, pet.name);
+  const panel = await attachPanel(platform.kind, control, () => getPet(petId).name);
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     void panel.open();
@@ -258,6 +311,67 @@ async function main() {
     }
     world.update(dt);
 
+    // 摸鱼换班演出：接管全屏特效层绘出双猫同框，结束后无缝热切回主窗口。
+    if (handover) {
+      if (finishHandoverFrame) {
+        handover = null;
+        handoverGuestVoice = null;
+        finishHandoverFrame = false;
+      } else {
+        world.flush();
+        if (handover.wasOnLedge && !world.onLedge) {
+          completeHandover(handover);
+          handover = null;
+          handoverGuestVoice = null;
+          finishHandoverFrame = false;
+        } else {
+          const active = handover;
+          const cues = active.step(dt, world);
+          if (brain.settings.sound) {
+            for (const cue of cues) {
+              const actorVoice = cue.actor === 'resident' ? voice : handoverGuestVoice;
+              void actorVoice?.play(cue.sound, cue.intensity !== undefined ? { intensity: cue.intensity } : undefined);
+            }
+          }
+          if (overlayMode !== 'passive') {
+            overlayMode = 'passive';
+            platform.setOverlay('passive');
+          }
+          platform.sendOverlay({ ...brain.overlayState, handover: active.overlay });
+          const dpr = window.devicePixelRatio || 1;
+          if (active.done) {
+            completeHandover(active);
+            renderer.update(0, brain.state, 0);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+            ctx.translate(PET_X, GROUND_Y);
+            ctx.scale(zoom.zoom, zoom.zoom);
+            ctx.translate(-PET_X, -GROUND_Y);
+            renderer.draw(ctx);
+            bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
+            pace = PACE.lively;
+            return;
+          }
+          if (active.time >= 0.05) {
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+            platform.setClickThrough(true);
+            if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
+          } else {
+            renderer.update(dt, brain.state, 0);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+            ctx.translate(PET_X, GROUND_Y);
+            ctx.scale(zoom.zoom, zoom.zoom);
+            ctx.translate(-PET_X, -GROUND_Y);
+            renderer.draw(ctx);
+          }
+          pace = PACE.lively;
+          return;
+        }
+      }
+    }
+
     // 第一份真实坐标是初始位置，不能把它和「尚未收到光标」之间的距离当成一次猛甩。
     const firstCursor = cursorKnown && !lastScreen;
     const moved = cursorKnown && lastScreen ? Math.hypot(cursorScreen.x - lastScreen.x, cursorScreen.y - lastScreen.y) : 0;
@@ -267,7 +381,7 @@ async function main() {
 
     const local = world.toLocal(cursorScreen.x, cursorScreen.y);
     lastLocal = local;
-    const boxHover = cursorKnown && brain.cardboardBoxHitTest(local.x, local.y);
+    const boxHover = cursorKnown && (brain.cardboardBoxHitTest(local.x, local.y) || brain.fishingHitTest(local.x, local.y));
     const hover = cursorKnown && !boxHover ? petHit(local) : null;
     const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, hover, pointerDown: mouseDown || !!press };
     pendingCaret = null;
@@ -357,7 +471,7 @@ async function main() {
 
   setTimeout(() => brain.greet(), 700);
   // 调试用：在控制台里 window.__pet 查看状态
-  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace } });
+  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace, switchPet, isHandover: () => !!handover } });
 }
 
 void main();

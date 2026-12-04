@@ -18,5 +18,7 @@ const CALM: ReadonlySet<Activity> = new Set<Activity>([
 export function frameRate(state: PetState, busy: boolean): number {
   if (busy || state.airborne > 0 || state.moveSpeed !== 0 || state.headPet || state.nuzzle) return PACE.lively;
   if (state.activity === 'sleep') return PACE.asleep;
+  // 钓鱼时只有等鱼这一段是浮漂慢慢起伏，其余抛竿、扬竿、飞鱼都要满帧。
+  if (state.activity === 'fishing') return state.fishing?.phase === 'wait' && state.fishing.dip < 0.05 ? PACE.calm : PACE.lively;
   return CALM.has(state.activity) ? PACE.calm : PACE.lively;
 }

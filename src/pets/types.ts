@@ -42,7 +42,8 @@ export type Activity =
   | 'cardboardBox' // 钻进纸箱，等着拍开你的光标
   | 'chase' // 追激光红点 / 追飞过来的小鱼干：冲刺、急刹、转圈
   | 'facepaw' // 双爪捂脸（你狂按退格时）
-  | 'threatClose'; // 蹲在窗口右上角，举爪威胁关闭键
+  | 'threatClose' // 蹲在窗口右上角，举爪威胁关闭键
+  | 'fishing'; // 坐在窗沿上，把鱼线垂到窗面上钓鱼
 
 /** 表情（渲染器把它映射到眼睛、嘴巴、耳朵、胡须等） */
 export type Expression =
@@ -96,6 +97,33 @@ export interface LedgePrankState {
   peek: number;
 }
 
+/** 窗沿钓鱼的阶段：走到窗口角、坐下垂腿掏竿、扬竿、抛竿、等鱼、咬钩、扬起、甩到身后，以及虫子 / 空钩 / 收竿和起身。 */
+export type FishingPhase =
+  | 'walk' | 'ready' | 'windup' | 'cast' | 'wait' | 'bite' | 'yank' | 'fly' | 'inspect' | 'toss' | 'stare' | 'reel' | 'getup';
+/** 钓上来的东西：小鱼干、一只 bug，或者空钩。 */
+export type FishingPrize = 'fish' | 'bug' | 'none';
+
+/** 钓鱼的进度与舞台坐标，供角色渲染器在同一帧里画出鱼竿、鱼线、浮漂和钓上来的东西。 */
+export interface FishingState {
+  phase: FishingPhase;
+  /** 当前阶段已进行的秒数和 0~1 进度 */
+  time: number;
+  progress: number;
+  /** 鱼线垂在猫的哪一侧 */
+  side: 1 | -1;
+  prize: FishingPrize;
+  /** 这次空钩是不是你点浮漂捉弄出来的 */
+  poked: boolean;
+  /** 浮漂下沉量：0 浮着，轻啄约 0.38，真咬钩到 1 整个没入水中 */
+  dip: number;
+  /** 水面上浮漂的位置 */
+  float: Vec2;
+  /** 钓上来的东西落在身后窗沿上的位置（猫转身后，与「吃」动作里小鱼干的位置一致） */
+  land: Vec2;
+  /** 虫子被拍回水里的位置 */
+  splash: Vec2;
+}
+
 export interface PetState {
   time: number;
   activity: Activity;
@@ -133,6 +161,20 @@ export interface PetState {
   windowSlip: number | null;
   /** 窗沿推水杯动作的分段姿态。 */
   ledgePrank: LedgePrankState | null;
+  /** 窗沿钓鱼；不在钓鱼时为 null */
+  fishing: FishingState | null;
+  /** 换班动作演出：抬爪、拍尾、抛鱼或双爪击掌。 */
+  handoverSwat?: {
+    side: 1 | -1;
+    reach: number;
+    lift: number;
+    reachX?: number;
+    liftY?: number;
+    reachY?: number;
+    lean?: number;
+    crouch?: number;
+    bean?: number;
+  } | null;
   /** 探头：-1 躲在左边缘外，1 躲在右边缘外，0 不在探头 */
   peek: number;
   /** 0~1 急刹滑铲 */
@@ -159,6 +201,8 @@ export interface PetRenderer {
   crownAt?(point: Vec2, holding: boolean): number | null;
   /** 举爪威胁关闭键时，脚底中心到悬爪的水平距离（舞台像素）。身体越宽站得越远，爪子才不会落在自己肚皮上。 */
   readonly closePawGap?: number;
+  /** 0 站着 ~ 1 坐着。从坐姿起步时，大脑等它侧过身站起来再迈步，免得坐着滑出去。 */
+  readonly sitting?: number;
   /** 本帧在落脚面上实际走过的水平距离。展廊可用速度模拟移动的地面。 */
   update(dt: number, state: PetState, groundDx?: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
@@ -234,7 +278,10 @@ export type LineKey =
   | 'treatMiss' // 没接住，装作若无其事
   | 'facepaw' // 你狂按退格
   | 'typingPause' // 你打着打着停下来想事情
-  | 'closeThreat'; // 举爪威胁关闭键
+  | 'closeThreat' // 举爪威胁关闭键
+  | 'fishCatch' // 钓上小鱼干
+  | 'fishJunk' // 钓上来一只 bug
+  | 'fishMiss'; // 被你点浮漂骗了，扬竿扑空
 
 export type Lines = Record<LineKey, readonly string[]>;
 

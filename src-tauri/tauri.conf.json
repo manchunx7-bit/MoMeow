@@ -44,6 +44,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "focus": false,
+        "visibleOnAllWorkspaces": true,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],

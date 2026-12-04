@@ -9,12 +9,16 @@
 //!   · 自动更新（见 updater.rs）
 
 mod desktop;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod perch_events;
 mod updater;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,11 +27,28 @@ use device_query::{DeviceQuery, DeviceState, Keycode};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
+use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const MAIN: &str = "main";
 const OVERLAY: &str = "overlay";
+
+#[cfg(target_os = "macos")]
+static MAIN_SCALE_BITS: AtomicU64 = AtomicU64::new(f64::to_bits(1.0));
+
+#[cfg(target_os = "macos")]
+pub(crate) fn main_scale() -> f64 {
+    f64::from_bits(MAIN_SCALE_BITS.load(Ordering::Relaxed))
+}
+
+#[cfg(target_os = "macos")]
+fn set_main_scale(scale: f64) {
+    if scale.is_finite() && scale > 0.0 {
+        MAIN_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    }
+}
 
 /// 激光笔模式是否开启（开启时 Esc 才会被当作"退出激光笔"上报）
 static LASER: AtomicBool = AtomicBool::new(false);
@@ -59,39 +80,51 @@ struct Rect {
     h: u32,
 }
 
-/// 返回包含该点（物理像素）的显示器工作区，即去掉任务栏后的区域
-#[tauri::command]
-fn work_area_at(app: AppHandle, x: f64, y: f64) -> Result<Rect, String> {
-    let monitor = app
-        .monitor_from_point(x, y)
-        .map_err(|e| e.to_string())?
-        .or_else(|| app.primary_monitor().ok().flatten())
-        .ok_or_else(|| "找不到显示器".to_string())?;
-    let wa = monitor.work_area();
-    Ok(Rect {
+/// 将显示器工作区转换为前端主窗口坐标系（macOS 统一按主窗口缩放倍率归一化，适配多屏/Retina）。
+fn monitor_work_area(m: &tauri::Monitor) -> Rect {
+    let wa = m.work_area();
+    #[cfg(target_os = "macos")]
+    {
+        let ratio = main_scale() / m.scale_factor();
+        return Rect {
+            x: (wa.position.x as f64 * ratio).round() as i32,
+            y: (wa.position.y as f64 * ratio).round() as i32,
+            w: (wa.size.width as f64 * ratio).round().max(0.0) as u32,
+            h: (wa.size.height as f64 * ratio).round().max(0.0) as u32,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    Rect {
         x: wa.position.x,
         y: wa.position.y,
         w: wa.size.width,
         h: wa.size.height,
-    })
+    }
+}
+
+/// 返回包含该点（物理像素）的显示器工作区，即去掉任务栏后的区域
+#[tauri::command]
+fn work_area_at(app: AppHandle, x: f64, y: f64) -> Result<Rect, String> {
+    #[cfg(target_os = "macos")]
+    let (px, py) = {
+        let s = main_scale();
+        (x / s, y / s)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (px, py) = (x, y);
+    let monitor = app
+        .monitor_from_point(px, py)
+        .map_err(|e| e.to_string())?
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .ok_or_else(|| "找不到显示器".to_string())?;
+    Ok(monitor_work_area(&monitor))
 }
 
 /// 所有显示器的工作区（物理像素）
 #[tauri::command]
 fn monitors(app: AppHandle) -> Result<Vec<Rect>, String> {
     let list = app.available_monitors().map_err(|e| e.to_string())?;
-    Ok(list
-        .iter()
-        .map(|m| {
-            let wa = m.work_area();
-            Rect {
-                x: wa.position.x,
-                y: wa.position.y,
-                w: wa.size.width,
-                h: wa.size.height,
-            }
-        })
-        .collect())
+    Ok(list.iter().map(monitor_work_area).collect())
 }
 
 /// 换窗或离开时更换订阅，即使两次采样之间离开又跳回同一个 HWND 也能重新落脚。
@@ -218,16 +251,9 @@ fn set_window_shown(window: tauri::WebviewWindow, visible: bool) -> Result<(), S
     set_shown(&window, visible).map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn make_device_state() -> Option<DeviceState> {
-    // macOS 需要"辅助功能"权限，没有权限时 new() 会 panic，所以用 checked_new
-    #[cfg(target_os = "macos")]
-    {
-        DeviceState::checked_new()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Some(DeviceState::new())
-    }
+    Some(DeviceState::new())
 }
 
 #[cfg(windows)]
@@ -237,7 +263,7 @@ fn last_input_tick() -> Option<u32> {
     (unsafe { GetLastInputInfo(&mut info) } != 0).then_some(info.dwTime)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn last_input_tick() -> Option<u32> {
     None
 }
@@ -250,16 +276,16 @@ fn cursor_pos() -> Option<(i32, i32)> {
     (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
 /// 60Hz 轮询全局鼠标和键盘状态，只在有变化时通知前端
+#[cfg(not(target_os = "macos"))]
 fn spawn_input_poller(app: AppHandle) {
     thread::spawn(move || {
         let Some(state) = make_device_state() else {
-            eprintln!("[deskpals] 无法读取全局输入（macOS 请在系统设置中授予辅助功能权限）");
             return;
         };
         let mut last_input = last_input_tick();
@@ -284,7 +310,10 @@ fn spawn_input_poller(app: AppHandle) {
 
             // 快捷键：Ctrl+Alt+L 激光笔、Ctrl+Alt+F 扔小鱼干；激光笔开着时 Esc 退出
             let ctrl = keys.contains(&Keycode::LControl) || keys.contains(&Keycode::RControl);
-            let alt = keys.contains(&Keycode::LAlt) || keys.contains(&Keycode::RAlt);
+            let alt = keys.contains(&Keycode::LAlt)
+                || keys.contains(&Keycode::RAlt)
+                || keys.contains(&Keycode::LOption)
+                || keys.contains(&Keycode::ROption);
             let mut hotkey = false;
             for k in &pressed {
                 let name = match k {
@@ -327,6 +356,100 @@ fn spawn_input_poller(app: AppHandle) {
     });
 }
 
+/// macOS 轮询：鼠标坐标与按键状态通过 CGEvent 读取，无需辅助功能权限即可点击/摸头/拖拽；
+/// 键盘监听与全局快捷键在授予"辅助功能"权限后自动生效，未授权前也保持鼠标通道存活。
+#[cfg(target_os = "macos")]
+fn spawn_input_poller(app: AppHandle) {
+    thread::spawn(move || {
+        let mut state = DeviceState::checked_new();
+        if state.is_none() {
+            eprintln!("[deskpals] 未授予辅助功能权限，全局快捷键与打字陪伴暂不可用；鼠标交互仍可正常工作");
+        }
+        let mut last_ax_check = Instant::now();
+        let mut prev_keys: HashSet<Keycode> = HashSet::new();
+        let mut last: (i32, i32, bool) = (i32::MIN, i32::MIN, false);
+        let mut idle_polls: u32 = 0;
+        loop {
+            if state.is_none() && last_ax_check.elapsed() >= Duration::from_secs(2) {
+                last_ax_check = Instant::now();
+                if macos::is_accessibility_trusted() {
+                    state = DeviceState::checked_new();
+                }
+            }
+
+            let (lx, ly) = macos::cursor_location();
+            let scale = main_scale();
+            let (x, y) = ((lx * scale).round() as i32, (ly * scale).round() as i32);
+            let down = macos::left_button_down();
+            let idle_secs = macos::seconds_since_last_input();
+            let quiet = idle_secs > 0.25 && prev_keys.is_empty() && !down && (x, y, down) == last;
+            if quiet {
+                idle_polls = idle_polls.saturating_add(1);
+                thread::sleep(Duration::from_millis(if idle_polls > 60 { 33 } else { 16 }));
+                continue;
+            }
+            idle_polls = 0;
+
+            let keys: HashSet<Keycode> = state
+                .as_ref()
+                .map(|s| s.get_keys().into_iter().collect())
+                .unwrap_or_default();
+            let pressed: Vec<Keycode> = keys.difference(&prev_keys).copied().collect();
+
+            // macOS 快捷键：Control+Option+L 激光笔、Control+Option+F 扔小鱼干；激光笔开着时 Esc 退出
+            let ctrl = keys.contains(&Keycode::LControl) || keys.contains(&Keycode::RControl);
+            let alt = keys.contains(&Keycode::LAlt)
+                || keys.contains(&Keycode::RAlt)
+                || keys.contains(&Keycode::LOption)
+                || keys.contains(&Keycode::ROption);
+            let mut hotkey = false;
+            for k in &pressed {
+                let name = match k {
+                    Keycode::L if ctrl && alt => Some("laser"),
+                    Keycode::F if ctrl && alt => Some("feed"),
+                    Keycode::Escape if LASER.load(Ordering::Relaxed) => Some("escape"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    hotkey = true;
+                    let _ = app.emit_to(MAIN, "hotkey", name);
+                }
+            }
+
+            let count = |f: &dyn Fn(&Keycode) -> bool| pressed.iter().filter(|k| f(k)).count() as u32;
+            let typed = if hotkey { 0 } else { count(&|k| !is_modifier(k)) };
+            let enter = count(&|k| matches!(k, Keycode::Enter | Keycode::NumpadEnter));
+            let back = count(&|k| matches!(k, Keycode::Backspace));
+            let space = count(&|k| matches!(k, Keycode::Space));
+            prev_keys = keys;
+
+            let active = idle_secs < 0.08
+                || !pressed.is_empty()
+                || (last.0 != i32::MIN && (x, y, down) != last);
+            if active || (x, y, down) != last {
+                last = (x, y, down);
+                let caret = if typed > 0 { desktop::foreground_caret() } else { None };
+                let input = GlobalInput {
+                    active,
+                    x,
+                    y,
+                    caret,
+                    keys: typed,
+                    enter,
+                    back,
+                    space,
+                    down,
+                };
+                let _ = app.emit_to(MAIN, "global-input", &input);
+                if LASER.load(Ordering::Relaxed) {
+                    let _ = app.emit_to(OVERLAY, "global-input", &input);
+                }
+            }
+            thread::sleep(Duration::from_millis(16));
+        }
+    });
+}
+
 fn is_modifier(k: &Keycode) -> bool {
     matches!(
         k,
@@ -357,25 +480,47 @@ fn overlay_set(app: AppHandle, mode: String) -> Result<Option<(i32, i32)>, Strin
         set_shown(&w, false).map_err(|e| e.to_string())?;
         return Ok(None);
     }
-    // 覆盖所有显示器的外接矩形
-    let mons = app.available_monitors().map_err(|e| e.to_string())?;
-    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-    for m in &mons {
-        let (p, s) = (m.position(), m.size());
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x + s.width as i32);
-        y1 = y1.max(p.y + s.height as i32);
+    #[cfg(target_os = "macos")]
+    {
+        // macOS 上跨屏全尺寸覆盖层会被 Space 裁剪，这里对齐主窗口所在屏幕，按逻辑坐标定位。
+        let monitor = app
+            .get_webview_window(MAIN)
+            .and_then(|m| m.current_monitor().ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten())
+            .ok_or("找不到显示器")?;
+        let ms = monitor.scale_factor();
+        let p = monitor.position().to_logical::<f64>(ms);
+        let s = monitor.size().to_logical::<f64>(ms);
+        w.set_position(tauri::LogicalPosition::new(p.x, p.y)).map_err(|e| e.to_string())?;
+        w.set_size(tauri::LogicalSize::new(s.width, s.height)).map_err(|e| e.to_string())?;
+        w.set_ignore_cursor_events(mode != "laser").map_err(|e| e.to_string())?;
+        set_shown(&w, true).map_err(|e| e.to_string())?;
+        let _ = w.set_always_on_top(true);
+        let scale = main_scale();
+        return Ok(Some(((p.x * scale).round() as i32, (p.y * scale).round() as i32)));
     }
-    if mons.is_empty() {
-        return Err("找不到显示器".into());
+    #[cfg(not(target_os = "macos"))]
+    {
+        // 覆盖所有显示器的外接矩形
+        let mons = app.available_monitors().map_err(|e| e.to_string())?;
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for m in &mons {
+            let (p, s) = (m.position(), m.size());
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x + s.width as i32);
+            y1 = y1.max(p.y + s.height as i32);
+        }
+        if mons.is_empty() {
+            return Err("找不到显示器".into());
+        }
+        w.set_position(PhysicalPosition::new(x0, y0)).map_err(|e| e.to_string())?;
+        w.set_size(PhysicalSize::new((x1 - x0) as u32, (y1 - y0) as u32)).map_err(|e| e.to_string())?;
+        w.set_ignore_cursor_events(mode != "laser").map_err(|e| e.to_string())?;
+        set_shown(&w, true).map_err(|e| e.to_string())?;
+        let _ = w.set_always_on_top(true);
+        Ok(Some((x0, y0)))
     }
-    w.set_position(PhysicalPosition::new(x0, y0)).map_err(|e| e.to_string())?;
-    w.set_size(PhysicalSize::new((x1 - x0) as u32, (y1 - y0) as u32)).map_err(|e| e.to_string())?;
-    w.set_ignore_cursor_events(mode != "laser").map_err(|e| e.to_string())?;
-    set_shown(&w, true).map_err(|e| e.to_string())?;
-    let _ = w.set_always_on_top(true);
-    Ok(Some((x0, y0)))
 }
 
 /// 纸箱里的黑爪拍开鼠标。真实桌面由系统光标完成一次短促、带有退让保护的位移。
@@ -466,7 +611,84 @@ fn cardboard_swat(app: AppHandle, x: f64, y: f64, right: bool) -> Result<(), Str
             }
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let Some(main) = app.get_webview_window(MAIN) else {
+            return Ok(());
+        };
+        if !main.is_visible().unwrap_or(false) {
+            return Ok(());
+        }
+        let scale = main.scale_factor().unwrap_or(1.0);
+        let Ok(outer) = main.outer_position() else {
+            return Ok(());
+        };
+        let outer_logical = outer.to_logical::<f64>(scale);
+        let expected_x = outer_logical.x + x;
+        let expected_y = outer_logical.y + y;
+
+        if macos::left_button_down() || macos::right_button_down() {
+            return Ok(());
+        }
+        let start = macos::cursor_location();
+        if (start.0 - expected_x).hypot(start.1 - expected_y) > 28.0 {
+            return Ok(());
+        }
+
+        let monitor = app
+            .monitor_from_point(start.0, start.1)
+            .ok()
+            .flatten()
+            .or_else(|| app.primary_monitor().ok().flatten());
+        let (mx0, my0, mx1, my1) = match monitor {
+            Some(m) => {
+                let ms = m.scale_factor();
+                let p = m.position().to_logical::<f64>(ms);
+                let s = m.size().to_logical::<f64>(ms);
+                (p.x, p.y, p.x + s.width, p.y + s.height)
+            }
+            None => (-1e6, -1e6, 1e6, 1e6),
+        };
+
+        let mut dir = if right { 1.0 } else { -1.0 };
+        let room_right = mx1 - start.0;
+        let room_left = start.0 - mx0;
+        let min_room = 36.0;
+        if (dir > 0.0 && room_right < min_room) || (dir < 0.0 && room_left < min_room) {
+            dir = -dir;
+        }
+        let push_x = 92.0 * dir;
+        let push_y = -34.0;
+        let margin = 8.0;
+        let tx = (start.0 + push_x).clamp(mx0 + margin, (mx1 - margin).max(mx0 + margin));
+        let ty = (start.1 + push_y).clamp(my0 + margin, (my1 - margin).max(my0 + margin));
+        let dx = tx - start.0;
+        let dy = ty - start.1;
+        let tol = 14.0;
+
+        thread::spawn(move || {
+            let mut expected = start;
+            for step in 1..=7 {
+                thread::sleep(Duration::from_millis(12));
+                if macos::left_button_down() || macos::right_button_down() {
+                    break;
+                }
+                let cur = macos::cursor_location();
+                if (cur.0 - expected.0).hypot(cur.1 - expected.1) > tol {
+                    break;
+                }
+                let u = step as f64 / 7.0;
+                let eased = 1.0 - (1.0 - u).powi(3);
+                let nx = start.0 + dx * eased;
+                let ny = start.1 + dy * eased;
+                if !macos::warp_cursor(nx, ny) {
+                    break;
+                }
+                expected = (nx, ny);
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (app, x, y, right);
     Ok(())
 }
@@ -522,6 +744,12 @@ fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f6
     let main = app.get_webview_window(MAIN)?;
     let pet_shown = main.is_visible().unwrap_or(false);
     let near_cursor = || {
+        #[cfg(target_os = "macos")]
+        {
+            let (cx, cy) = macos::cursor_location();
+            return app.monitor_from_point(cx, cy).ok().flatten();
+        }
+        #[cfg(not(target_os = "macos"))]
         app.cursor_position().ok().and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
     };
     let monitor = if pet_shown { main.current_monitor().ok().flatten() } else { near_cursor() }
@@ -543,15 +771,21 @@ fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f6
     let inset = 10.0 - 6.0;
     let (min_x, max_x) = (ax - inset, ax + aw - panel_w + inset);
     let (min_y, max_y) = (ay - inset, ay + ah - panel_h + inset);
+    let main_scale_factor = main.scale_factor().unwrap_or(scale);
     let (x, y) = match main.outer_position() {
         Ok(pos) if pet_shown => {
-            let pos = pos.to_logical::<f64>(scale);
+            let pos = pos.to_logical::<f64>(main_scale_factor);
             let (cx, feet) = (pos.x + PET_X, pos.y + GROUND_Y);
             let right = cx + 64.0;
             let x = if right + panel_w <= ax + aw + inset { right } else { cx - 64.0 - panel_w };
             (x, feet - panel_h + 10.0)
         }
-        _ => (max_x - 6.0, max_y - 6.0),
+        _ => {
+            #[cfg(target_os = "macos")]
+            { (max_x - 6.0, min_y + 6.0) }
+            #[cfg(not(target_os = "macos"))]
+            { (max_x - 6.0, max_y - 6.0) }
+        }
     };
     Some((x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y))))
 }
@@ -609,6 +843,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
         .transparent(true)
         .shadow(false)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .visible(false);
     builder = match spot {
@@ -641,14 +876,19 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let update = item(updater::TRAY_ITEM, "检查更新")?;
     updater::register_tray_item(app.handle(), update.clone());
+    #[cfg(target_os = "macos")]
+    let (treat_label, laser_label) = ("扔小鱼干（⌃⌥F）", "玩激光笔（⌃⌥L）");
+    #[cfg(not(target_os = "macos"))]
+    let (treat_label, laser_label) = ("扔小鱼干（Ctrl+Alt+F）", "玩激光笔（Ctrl+Alt+L）");
+
     let menu = Menu::with_items(
         app,
         &[
             &item("open-panel", "打开菜单")?,
             &item("toggle-visible", "显示 / 收起桌宠")?,
             &PredefinedMenuItem::separator(app)?,
-            &item("treat", "扔小鱼干（Ctrl+Alt+F）")?,
-            &item("toggle-laser", "玩激光笔（Ctrl+Alt+L）")?,
+            &item("treat", treat_label)?,
+            &item("toggle-laser", laser_label)?,
             &item("cardboard-box", "液体猫（纸箱暗算）")?,
             &PredefinedMenuItem::separator(app)?,
             &update,
@@ -724,7 +964,19 @@ pub fn run() {
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Some(main) = app.get_webview_window(MAIN) {
+                    if let Ok(scale) = main.scale_factor() {
+                        set_main_scale(scale);
+                    }
+                    main.on_window_event(|event| {
+                        if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+                            set_main_scale(*scale_factor);
+                        }
+                    });
+                }
+            }
 
             build_tray(app)?;
             spawn_input_poller(app.handle().clone());

@@ -10,6 +10,8 @@
  *   ?scenario=close-threat  跳到窗口右上角举爪威胁关闭键，鼠标靠近后收爪舔毛
  *   ?scenario=cupPush  窗沿出现水杯、三次推杯、坠落碎裂和探头收尾
  *   ?scenario=cardboardBox  纸箱掉落、嗅闻、跃入暗算、连拍三次与装死收尾
+ *   ?scenario=fishing  窗沿钓鱼：走到窗口角坐下、双爪捧竿、三种结局、点浮漂捉弄、逐帧不脱节、被打断时收竿或淡出
+ *   ?scenario=handover  摸鱼换班：切猫时按性格触发拍尾抢班 / 小鱼干贿赂 / 击掌交接并就地热切换（含窗沿换班）
  *   ?scenario=peek    走到屏幕边缘 → 躲起来 → 探头 → 光标靠近后的反应
  *   ?scenario=screens&screens=2   从低的屏幕跳到高的屏幕
  *   ?scenario=quiet   工作时保持安静：键鼠活动、停手散步或跳窗，以及恢复操作时安全收住
@@ -45,6 +47,8 @@ interface Pet {
   world: World;
   renderer: unknown;
   tick: (dt: number) => void;
+  switchPet: (id: string, style?: 'tailPoke' | 'fishBribe' | 'highFive') => void;
+  isHandover: () => boolean;
 }
 interface FakeDesktop {
   win: WinInfo & { hidden: boolean };
@@ -55,7 +59,8 @@ interface FakeDesktop {
 async function run() {
   while (!('__pet' in window)) await sleep(50);
   await sleep(100);
-  const { pet, brain, world, tick, renderer } = (window as unknown as { __pet: Pet }).__pet;
+  const api = (window as unknown as { __pet: Pet }).__pet;
+  const { pet, brain, world, tick, renderer } = api;
   const fake = (window as unknown as { __fakeDesktop: FakeDesktop }).__fakeDesktop;
   // 自己推进时间（无头浏览器里 requestAnimationFrame 不一定会触发）
   const wait = async (ms: number) => {
@@ -297,6 +302,170 @@ async function run() {
     check('从任务栏一键触发推水杯', brain.cupPushNow());
     check('自动跳上窗沿后出现水杯', await until(() => world.onLedge && brain.state.activity === 'cupPush' && cupPhase() === 'appear', 5000));
     check('一键推杯完整收尾', await until(() => brain.state.activity === 'idle' && !brain.overlayState.cup && brain.overlayMode === 'off', 12000));
+  }
+
+  if (scenario === 'fishing') {
+    type Rig = {
+      fishing: { phase: string } | null; fishingFade: number;
+      rodTip: DOMPoint | null; lineEnd: { x: number; y: number } | null; prizeAt: { x: number; y: number } | null;
+      profile: number;
+      pawL: { x: { value: number }; y: { value: number } };
+      pawR: { x: { value: number }; y: { value: number } };
+      g: { tailPts: { x: number; y: number }[] };
+    };
+    const rig = renderer as unknown as Rig;
+    const fx = (brain as unknown as { fx: { props: { x: number; y: number; appear: number }[] } }).fx;
+    const fishing = () => brain.state.fishing;
+    Object.assign(brain.settings, { quiet: false, roam: true, perch: true, muteChat: false });
+    const perch = async () => {
+      fake.setHidden(false);
+      fake.win.w = 420;
+      fake.win.h = 240;
+      fake.move(230, 304);
+      if (!world.onLedge) {
+        world.setPetX(fake.win.x + fake.win.w / 2);
+        await wait(300);
+        brain.perchNow();
+      }
+      return until(() => world.onLedge && brain.state.activity === 'idle', 8000);
+    };
+    // 逐帧记录竿尖、线头、钓获的位置。穿帮（脱节、瞬移、闪一下）表现为速度突变：
+    // 比较相邻两帧的位移差（二阶差分），快速但平滑的甩竿不会被误判。
+    const canvasEl = document.querySelector<HTMLCanvasElement>('#pet-canvas')!;
+    const toStage = (p: DOMPoint) => {
+      const k = canvasEl.width / 300; // 舞台 300 宽
+      return { x: p.x / k, y: p.y / k };
+    };
+    const track = () => {
+      let last: Record<string, { x: number; y: number }> = {};
+      let vel: Record<string, { x: number; y: number }> = {};
+      const peaks: Record<string, number> = { tip: 0, line: 0, prize: 0 };
+      const phases: string[] = [];
+      let detached = 0;
+      return {
+        sample() {
+          const f = fishing();
+          if (f && phases[phases.length - 1] !== f.phase) {
+            phases.push(f.phase);
+            last = {}; // 阶段交界处的连续性由下一帧接着比
+            vel = {};
+          }
+          const now: Record<string, { x: number; y: number } | null> = {
+            tip: rig.rodTip ? toStage(rig.rodTip) : null, line: rig.lineEnd, prize: rig.prizeAt,
+          };
+          for (const k of Object.keys(now)) {
+            const p = now[k];
+            if (p && last[k]) {
+              const v = { x: p.x - last[k].x, y: p.y - last[k].y };
+              if (vel[k]) peaks[k] = Math.max(peaks[k], Math.hypot(v.x - vel[k].x, v.y - vel[k].y));
+              vel[k] = v;
+            } else delete vel[k];
+            if (p) last[k] = p; else delete last[k];
+          }
+          // 鱼线必须从竿尖出发：画线时的起点就是本帧竿尖，竿子画出来却没有线头才算脱节。
+          if (rig.rodTip && f && f.phase !== 'inspect' && f.phase !== 'toss' && !rig.lineEnd) detached++;
+        },
+        peaks, phases, get detached() { return detached; },
+      };
+    };
+
+    // 逐帧慢慢挪窗口，猫跟着窗口走，不会被当成甩下来。
+    const slide = async (x: number, w: number) => {
+      const [x0, w0] = [fake.win.x, fake.win.w];
+      for (let i = 1; i <= 40; i++) {
+        fake.win.w = Math.round(w0 + (w - w0) * i / 40);
+        fake.move(Math.round(x0 + (x - x0) * i / 40), fake.win.y);
+        tick(1 / 60);
+      }
+      await wait(200);
+    };
+    check('先坐上便笺窗沿', await perch());
+    const home = { x: fake.win.x, w: fake.win.w };
+    await slide(world.area.x + 10, world.area.w - 20);
+    check('窗口两个角都贴着屏幕边、外面没地方时不钓', world.onLedge && !brain.fishingNow() && brain.state.activity !== 'fishing');
+    await slide(home.x, home.w);
+    check('窗口挪回来后仍坐在窗沿上', await perch());
+
+    // —— 结局一：钓到小鱼干，接着吃 ——
+    const t1 = track();
+    check('开始钓鱼：先往窗口角走', brain.fishingNow('fish') && brain.state.activity === 'fishing' && fishing()?.phase === 'walk');
+    let landedAt: { x: number; y: number } | null = null;
+    let seatGap = Infinity, profileAtWait = 1, pawLiftAtWait = -Infinity, tailTipYAtWait = Infinity;
+    for (let t = 0; t < 20000 && brain.state.activity === 'fishing'; t += 1000 / 60) {
+      tick(1 / 60);
+      t1.sample();
+      const f = fishing();
+      if (f?.phase === 'ready' && !Number.isFinite(seatGap)) {
+        const corner = f.side > 0 ? fake.win.x + fake.win.w : fake.win.x;
+        seatGap = Math.abs(corner - world.petScreenX);
+      }
+      if (f?.phase === 'fly' || f?.phase === 'getup') landedAt = rig.prizeAt ?? landedAt;
+      if (f?.phase === 'wait') {
+        profileAtWait = Math.min(profileAtWait, rig.profile);
+        pawLiftAtWait = Math.max(pawLiftAtWait, Math.min(-rig.pawL.y.value, -rig.pawR.y.value));
+        const tip = rig.g.tailPts[rig.g.tailPts.length - 1];
+        if (tip) tailTipYAtWait = Math.min(tailTipYAtWait, tip.y);
+      }
+    }
+    await sleep(0);
+    check('走到窗口角，身体外缘贴着窗角坐下', seatGap < 40, `离窗角 ${seatGap.toFixed(1)}`);
+    check('保持圆滚滚的坐姿，双前爪捧竿，尾巴在身后卷起', profileAtWait < 0.05 && pawLiftAtWait > 10 && tailTipYAtWait < -15,
+      `profile ${profileAtWait.toFixed(2)} · 抬爪 ${pawLiftAtWait.toFixed(1)} · 尾尖y ${tailTipYAtWait.toFixed(1)}`);
+    check('依次走到角上、坐下掏竿、扬竿、抛竿、等鱼、咬钩、扬起、甩到身后、起身', t1.phases.join('>') === 'walk>ready>windup>cast>wait>bite>yank>fly>getup', t1.phases.join('>'));
+    const prop = fx.props[0];
+    check('起身转过去，钓上的小鱼干原样交给「吃」：同一位置、原大小，不闪不跳', brain.state.activity === 'eat' && !!prop && !!landedAt &&
+      prop.appear === 1 && Math.hypot(prop.x - landedAt.x, prop.y - 6 - landedAt.y) < 0.6,
+      landedAt && prop ? `落点 ${landedAt.x.toFixed(1)},${landedAt.y.toFixed(1)} / 道具 ${prop.x.toFixed(1)},${(prop.y - 6).toFixed(1)}` : '');
+    check('竿尖、鱼线、小鱼干逐帧连续（没有速度突变），鱼线始终连着竿尖', t1.peaks.tip < 4 && t1.peaks.line < 6 && t1.peaks.prize < 6 && t1.detached === 0,
+      `速度突变峰值：竿尖 ${t1.peaks.tip.toFixed(2)} · 线头 ${t1.peaks.line.toFixed(2)} · 小鱼干 ${t1.peaks.prize.toFixed(2)} · 脱节 ${t1.detached}`);
+    await until(() => brain.state.activity === 'idle', 8000);
+    check('吃完后鱼竿鱼线都已收好，坐姿也已恢复', !rig.fishing && !rig.rodTip && rig.profile < 0.05);
+
+    // —— 结局二：钓到 bug，拍回水里 ——
+    await perch();
+    const t2 = track();
+    check('再钓一次（钓到 bug）', brain.fishingNow('bug'));
+    for (let t = 0; t < 16000 && brain.state.activity === 'fishing'; t += 1000 / 60) { tick(1 / 60); t2.sample(); }
+    await sleep(0);
+    check('bug 落到窗角爪边、被嫌弃、伸爪拍回水里', t2.phases.slice(-5).join('>') === 'yank>fly>inspect>toss>getup' && brain.state.activity === 'idle',
+      t2.phases.join('>'));
+    check('拍 bug 的全过程同样连续', t2.peaks.tip < 4 && t2.peaks.line < 6 && t2.peaks.prize < 6,
+      `速度突变峰值：竿尖 ${t2.peaks.tip.toFixed(2)} · 线头 ${t2.peaks.line.toFixed(2)} · bug ${t2.peaks.prize.toFixed(2)}`);
+
+    // —— 你扮成鱼：点浮漂 ——
+    await wait(400);
+    check('第三次开钓', brain.fishingNow('fish'));
+    check('等到浮漂落水', await until(() => fishing()?.phase === 'wait', 4000));
+    const float = fishing()!.float;
+    check('浮漂可以点中，旁边点不中', brain.fishingHitTest(float.x, float.y - 3) && !brain.fishingHitTest(float.x + 30, float.y));
+    check('点浮漂：猫以为咬钩，立刻扬竿', brain.fishingPoke(float.x, float.y - 3) && fishing()?.phase === 'bite' && fishing()?.prize === 'none');
+    check('扬上来是空钩', await until(() => fishing()?.phase === 'stare', 2000));
+    check('转头瞪你，说出被骗的台词', await until(() => brain.state.expression === 'angry' && pet.lines.fishMiss.some((l) => l.startsWith(document.querySelector('.bubble-text')?.textContent || '\u0000')), 2500),
+      document.querySelector('.bubble-text')?.textContent ?? '');
+    check('收竿回到平常', await until(() => brain.state.activity === 'idle' && !rig.fishing, 4000));
+
+    // —— 被打断：窗口变窄 → 收竿；窗口消失 → 淡出 ——
+    await wait(400);
+    check('第四次开钓', brain.fishingNow('fish'));
+    await until(() => fishing()?.phase === 'wait', 4000);
+    // 把窗口推到屏幕边上，猫坐的那个角外面没有水面了。
+    const side = fishing()!.side;
+    const pushed = side > 0 ? world.area.x + world.area.w - fake.win.w - 6 : world.area.x + 6;
+    for (let i = 1; i <= 20; i++) { fake.move(Math.round(fake.win.x + (pushed - fake.win.x) * i / 20), fake.win.y); tick(1 / 60); }
+    check('窗口角被推到屏幕边、外面没有水面：先收竿', await until(() => fishing()?.phase === 'reel', 600));
+    check('收竿、收腿后自然结束', await until(() => brain.state.activity !== 'fishing', 2500) && !brain.state.fishing && fishing() === null);
+    await slide(home.x, home.w);
+    check('窗口挪回来，猫还在窗沿上', await perch());
+    await wait(300);
+    check('第五次开钓', brain.fishingNow('fish'));
+    await until(() => fishing()?.phase === 'wait', 4000);
+    fake.setHidden(true);
+    await wait(50);
+    const fadeStart = rig.fishingFade;
+    await wait(300);
+    check('窗口消失：猫掉下去，鱼竿鱼线 0.3 秒内淡出而不是瞬间消失', brain.state.activity !== 'fishing' && fadeStart > 0.4 && fadeStart < 1 && rig.fishingFade === 0,
+      `50ms 后 ${fadeStart.toFixed(2)} → 350ms 后 ${rig.fishingFade.toFixed(2)}`);
+    fake.setHidden(false);
   }
 
   if (scenario === 'cardboardBox') {
@@ -707,6 +876,39 @@ async function run() {
     b.presetWalk = world.monitors[0].x + world.monitors[0].w - 250;
     b.go('walk');
     check('从高屏走回低屏（直接掉下去）', await until(() => world.mon === 0 && world.onGround, 15000), `脚底 y=${world.petScreenY.toFixed(0)}`);
+  }
+
+  if (scenario === 'handover') {
+    brain.settings.quiet = false;
+    brain.settings.roam = brain.settings.perch = true;
+    world.setPetX(world.area.x + Math.round(world.area.w * 0.45));
+    await wait(300);
+    const startX = world.petScreenX;
+    api.switchPet('siamese', 'tailPoke');
+    tick(1 / 60);
+    tick(1 / 60);
+    check('切猫触发「拍尾抢班」演出', api.isHandover());
+    await wait(2200);
+    check('拍尾与对峙阶段仍在演出中', api.isHandover());
+    check('拍尾换班结束并就地热切换到奶团子', await until(() => !api.isHandover(), 9500) && api.pet.id === 'siamese', `当前角色 ${api.pet.id}`);
+    check('原地接班且特效层已收起', brain.state.activity === 'idle' && brain.overlayMode === 'off' && Math.abs(world.petScreenX - startX) < 2);
+
+    fake.setHidden(false);
+    fake.move(230, 304);
+    await wait(200);
+    brain.perchNow();
+    check('跳上窗沿准备窗沿换班', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+    api.switchPet('orange', 'fishBribe');
+    tick(1 / 60);
+    check('窗沿上触发「小鱼干贿赂」换班', api.isHandover() && world.onLedge);
+    check('小鱼干贿赂完成后仍稳稳站在窗沿上', await until(() => !api.isHandover(), 9500) && api.pet.id === 'orange' && world.onLedge && brain.state.activity === 'idle',
+      `当前角色 ${api.pet.id}`);
+
+    api.switchPet('ragdoll', 'highFive');
+    tick(1 / 60);
+    check('窗沿上触发「击掌交接」换班', api.isHandover() && world.onLedge);
+    check('击掌交接完成后热切换到泡芙且仍在窗沿上', await until(() => !api.isHandover(), 9500) && api.pet.id === 'ragdoll' && world.onLedge && brain.state.activity === 'idle',
+      `当前角色 ${api.pet.id}`);
   }
 
   console.log(`SELFTEST [${scenario}]:\n` + log.join('\n'));

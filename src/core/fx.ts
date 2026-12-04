@@ -113,8 +113,9 @@ export class Fx {
     }
   }
 
-  addFish(x: number, y: number) {
-    this.props = [{ kind: 'fish', x, y, amount: 1, appear: 0 }];
+  /** appear 为 1 时直接以原大小出现（例如刚从窗面钓上来的那条）。 */
+  addFish(x: number, y: number, appear = 0) {
+    this.props = [{ kind: 'fish', x, y, amount: 1, appear }];
   }
 
   /** 吃一口，返回是否吃完 */
@@ -132,6 +133,12 @@ export class Fx {
 
   get hasProp() {
     return this.props.length > 0;
+  }
+
+  clear() {
+    this.particles = [];
+    this.props = [];
+    this.fireflies.length = 0;
   }
 
   update(dt: number) {
