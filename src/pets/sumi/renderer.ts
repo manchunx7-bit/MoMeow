@@ -1,5 +1,5 @@
 import { cupStroke } from '../../core/cup';
-import { CAST_RELEASE, FISHING_SECONDS, SETTLE_END, TOSS_CONTACT } from '../../core/fishing';
+import { CAST_RELEASE, FISHING_SECONDS, SETTLE_END, TOSS_CONTACT, isTreasurePrize } from '../../core/fishing';
 import { drawFishShape, MOUTH_FISH } from '../../core/fx';
 import { CHEW_SPEED, GROOM_SPEED } from '../../core/rhythm';
 import { clamp, damp, easeInOut, invLerp, lerp, noise1, rand, chance, Spring, Spring2, TAU } from '../../core/math';
@@ -14,7 +14,7 @@ import { mixColor, mixPoint, torsoOutline, torsoProfile, turnToward } from './tu
 import { DEFAULT_BUILD, SUMI_COAT } from './coat';
 import type { Build, Coat, Ramp } from './coat';
 export { STRIDE } from './gait';
-import type { Expression, FishingState, HitZone, PetAnchors, PetRenderer, PetState, PetTrigger, Vec2 } from '../types';
+import type { AccessoryId, Expression, FishingState, HitZone, PetAnchors, PetRenderer, PetState, PetTrigger, TreasureId, Vec2 } from '../types';
 
 /**
  * 黑猫「墨丸」渲染器
@@ -257,6 +257,7 @@ export class SumiRenderer implements PetRenderer {
   };
 
   private off: HTMLCanvasElement = document.createElement('canvas');
+  private treasureAlpha = 0;
 
   trigger(t: PetTrigger) {
     switch (t) {
@@ -333,8 +334,13 @@ export class SumiRenderer implements PetRenderer {
     const at = s.activityTime;
     const ex = EXPR[s.expression];
     this.threatLean = damp(this.threatLean, a === 'threatClose' ? 1 : 0, a === 'threatClose' ? 7 : 19, dt);
-    if (s.walkStretch !== undefined) {
-      this.stretchTime = s.walkStretch;
+    const activeStretchTime = s.walkStretch !== undefined
+      ? s.walkStretch
+      : a === 'stretch'
+        ? at - 0.42
+        : undefined;
+    if (activeStretchTime !== undefined) {
+      this.stretchTime = activeStretchTime;
       this.stretchWeight = 1;
       this.stretch = stretchPose(this.stretchTime);
     } else if (this.stretchWeight > 0) {
@@ -354,6 +360,14 @@ export class SumiRenderer implements PetRenderer {
         cupPrank.phase === 'push2' || cupPrank.phase === 'push3');
     const cupPushing = a === 'cupPush' && cupPrank != null &&
       (cupPrank.phase === 'push1' || cupPrank.phase === 'push2' || cupPrank.phase === 'push3') && !!cupPrank.tip;
+    const showTreasure = !!(
+      s.displayTreasure &&
+      !s.fishing &&
+      s.airborne <= 0.5 &&
+      Math.abs(s.moveSpeed) < 5 &&
+      (a === 'idle' || a === 'loaf' || a === 'sleep' || a === 'groom')
+    );
+    this.treasureAlpha = damp(this.treasureAlpha, showTreasure ? 1 : 0, 9, dt);
     const cupStrokeReach = cupPushing
       ? cupStroke(cupPrank.progress, cupPrank.phase === 'push3')
       : null;
@@ -388,8 +402,11 @@ export class SumiRenderer implements PetRenderer {
       : fishing.phase === 'stare' ? 0.08
       : 0.06;
     const swatCrouch = swat ? (swat.crouch ?? 0) : 0;
+    const stretchCrouch = a === 'stretch'
+      ? clamp(this.stretch.bow * 0.20 + this.stretch.gather * 0.12, 0, 0.24)
+      : 0;
     const crouchT =
-      a === 'hunt' || a === 'prepLeap' ? 1 : a === 'threatClose' ? 0.34 : a === 'peek' ? 0.75 : chaseIdle ? 0.45 : a === 'stretch' && at < 1.5 ? 0.9 : a === 'eat' ? 0.35 : a === 'angry' ? 0.3 : Math.max(cupCrouch, sniff * 0.86, fishCrouch, swatCrouch);
+      a === 'hunt' || a === 'prepLeap' ? 1 : a === 'threatClose' ? 0.34 : a === 'peek' ? 0.75 : chaseIdle ? 0.45 : a === 'eat' ? 0.35 : a === 'angry' ? 0.3 : Math.max(cupCrouch, sniff * 0.86, fishCrouch, swatCrouch, stretchCrouch);
     this.crouch = damp(this.crouch, crouchT, a === 'hunt' ? 4 : a === 'prepLeap' ? 9 : a === 'threatClose' ? 8 : 7, dt);
     // 站在窗口顶上时尾巴垂下去，不卷到身前
     this.wrap = damp(this.wrap, (a === 'sleep' || a === 'loaf') && !s.ledge ? 1 : 0, 3, dt);
@@ -425,7 +442,10 @@ export class SumiRenderer implements PetRenderer {
       mouthT = Math.max(mouthT, 0.22);
     }
     if (a === 'yawn') mouthT = Math.sin(Math.PI * clamp(at / 1.8, 0, 1)) * 1.1;
-    if (a === 'stretch') mouthT = Math.sin(Math.PI * clamp(at / 1.4, 0, 1)) * 0.6;
+    if (a === 'stretch') {
+      // 先让身体进入弓背阶段，再让嘴巴跟着哈欠峰值打开，收尾时一起合上。
+      mouthT = this.stretch.yawn * 0.78;
+    }
     if (a === 'eat') mouthT = Math.abs(Math.sin(at * CHEW_SPEED)) * 0.5;
     if (a === 'angry') mouthT *= 0.85 + Math.sin(t * 30) * 0.15;
     this.mouthOpen = damp(this.mouthOpen, mouthT, 18, dt);
@@ -462,7 +482,7 @@ export class SumiRenderer implements PetRenderer {
     const speed = Math.abs(s.moveSpeed);
     const cupWalking = (a === 'cupPush' && cupPrank?.phase === 'walk') || (a === 'fishing' && s.fishing?.phase === 'walk');
     const boxWalking = a === 'cardboardBox' && speed > 0;
-    const strolling = a === 'walk' || a === 'nuzzle' || cupWalking || boxWalking;
+    const strolling = a === 'walk' || a === 'nuzzle' || cupWalking || boxWalking || a === 'stretch';
     const press = s.nuzzle?.press ?? 0;
     const rubWave = Math.sin(at * 7.6);
     const rubAngle = s.facing * (0.20 + 0.13 * rubWave);
@@ -479,7 +499,7 @@ export class SumiRenderer implements PetRenderer {
     if (this.gallopWeight > 0) this.gallopPose = gallopCarriage(this.walkPhase);
     // 进入散步就转成侧身（途中停下张望也保持侧身，结束散步才转回正面）
     const profileT = s.nuzzle ? (speed > 1 || s.nuzzle.turn > 0 ? 1 - Math.max(press, s.nuzzle.turn) : 0)
-      : a === 'walk' || cupWalking || boxWalking || boxLeaping || (a === 'chase' && !s.spin && (speed > 25 || s.skid > 0 || s.airborne > 2)) ? 1 : 0;
+      : a === 'walk' || a === 'stretch' || cupWalking || boxWalking || boxLeaping || (a === 'chase' && !s.spin && (speed > 25 || s.skid > 0 || s.airborne > 2)) ? 1 : 0;
     const fishingGather = a === 'fishing' && s.fishing?.phase === 'ready' && this.rodReveal(s.fishing) <= 0.01;
     // Keep the flank over a wide supporting paw while the opposite diagonal gathers under the body.
     const gatheringFeet = (a === 'idle' || fishingGather) && this.contacts.active;
@@ -523,6 +543,10 @@ export class SumiRenderer implements PetRenderer {
     if (strolling) {
       const forward = s.facing * (0.62 + carriage.turn);
       turnT = lerp(forward, s.facing * 0.28 + lx * 0.62, glance);
+    }
+    if (a === 'stretch') {
+      const stretchTurn = clamp(this.stretch.gather * 0.10 + this.stretch.bow * 0.36 + this.stretch.release * 0.16, 0, 0.50);
+      turnT = s.facing * (0.28 + stretchTurn) + lx * 0.18;
     }
     turnT = lerp(turnT, this.bodyYaw * 0.76 + lx * 0.11, this.gallopWeight);
     // 蹭脸时把鼻尖稍稍转开，给光标让出脸颊。
@@ -788,7 +812,7 @@ export class SumiRenderer implements PetRenderer {
 
     // —— 爪子 ——
     // 走向水杯 / 纸箱也是真正的散步：脚掌按步幅落地，而不是被拽回坐姿位置。
-    this.strollGait = boxWalking || cupWalking || a === 'walk';
+    this.strollGait = boxWalking || cupWalking || a === 'walk' || a === 'stretch';
     // 停下后（发呆、盯杯子、刚坐定钓鱼）先把错开的脚收拢，再切回坐姿。
     const gathering = a === 'idle' || fishingGather || (a === 'cupPush' && !cupPushing && cupPrank?.phase !== 'peek');
     const plantedWalk = this.strollGait || (gathering && this.contacts.active);
@@ -886,7 +910,11 @@ export class SumiRenderer implements PetRenderer {
     const p = this.profile, d = this.bodySide, sq = this.squash.value;
     const scaleX = 1 / Math.sqrt(sq);
     const walking = this.strollGait;
-    const stretchTime = this.st.walkStretch;
+    const stretchTime = this.st.walkStretch !== undefined
+      ? this.st.walkStretch
+      : this.st.activity === 'stretch'
+        ? this.st.activityTime - 0.42
+        : undefined;
     const reaching = stretchTime !== undefined && stretchTime >= 0;
     const cruising = walking && p > 0.90 && d * this.st.moveSpeed > 12;
     const sittingDown = !walking && this.sit > 0;
@@ -1416,7 +1444,9 @@ export class SumiRenderer implements PetRenderer {
     // 钓上来的东西和「吃」动作的小鱼干在同一层（猫身后），交接时不会换层闪一下。
     this.drawPrize();
     this.rodTip = null;
+    this.drawDisplayedTreasure(o);
     this.drawCat(o);
+    this.drawFocusReward(o);
     this.drawFishingLine(o);
 
     ctx.save();
@@ -1575,7 +1605,7 @@ export class SumiRenderer implements PetRenderer {
         return { at, rot: hangRot * (1 - e) - f.side * TAU * 0.75 * Math.sin(Math.PI * e) * (1 - e), hanging: false };
       }
       case 'getup':
-        return f.prize === 'fish' ? { at: mouthAt, rot: holdRot, hanging: false } : null;
+        return f.prize === 'fish' || isTreasurePrize(f.prize) ? { at: f.prize === 'fish' ? mouthAt : landAt, rot: f.prize === 'fish' ? holdRot : 0, hanging: false } : null;
       case 'inspect':
         return { at: { x: landAt.x + Math.sin(f.time * 9) * 0.5, y: landAt.y }, rot: Math.sin(f.time * 5) * 0.08, hanging: false };
       case 'toss': {
@@ -1596,7 +1626,38 @@ export class SumiRenderer implements PetRenderer {
     this.prizeAt = null;
   }
 
+  private drawDisplayedTreasure(ctx: CanvasRenderingContext2D) {
+    const treasure = this.st.displayTreasure;
+    if (!treasure || this.treasureAlpha <= 0.01) return;
+    const x = PET_X - 68;
+    const y = GROUND_Y - 7;
+    ctx.save();
+    ctx.globalAlpha = 0.22 * this.treasureAlpha;
+    ctx.fillStyle = '#241b2b';
+    ctx.beginPath();
+    ctx.ellipse(x, GROUND_Y - 1, 13, 3.2, 0, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 0.94 * this.treasureAlpha;
+    drawTreasureShape(ctx, treasure, x, y, Math.sin(this.t * 0.8) * 0.035, this.t);
+    ctx.restore();
+  }
+
+  private drawFocusReward(ctx: CanvasRenderingContext2D) {
+    const reward = this.st.focusReward ?? 0;
+    if (reward <= 0.01) return;
+    const rise = (1 - reward) * 26;
+    const fx = PET_X + 54;
+    const fy = GROUND_Y - 124 - rise + Math.sin(this.t * 6) * 3;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, reward * 2.5);
+    ctx.shadowColor = 'rgba(255, 212, 86, 0.9)';
+    ctx.shadowBlur = 12;
+    drawFishShape(ctx, fx, fy, Math.sin(this.t * 4) * 0.08, 0.56, this.st.facing);
+    ctx.restore();
+  }
+
   private paintPrize(ctx: CanvasRenderingContext2D, f: FishingState, pose: { at: Vec2; rot: number; hanging: boolean }, emerging: boolean) {
+    if (f.prize === 'none') return;
     ctx.save();
     ctx.globalAlpha *= this.fishingFade;
     if (emerging) {
@@ -1606,7 +1667,8 @@ export class SumiRenderer implements PetRenderer {
       ctx.clip();
     }
     if (f.prize === 'fish') drawFishShape(ctx, pose.at.x, pose.at.y, pose.rot, 1, f.side);
-    else drawBug(ctx, pose.at.x, pose.at.y, pose.rot, f.time, pose.hanging || f.phase === 'toss');
+    else if (f.prize === 'bug') drawBug(ctx, pose.at.x, pose.at.y, pose.rot, f.time, pose.hanging || f.phase === 'toss');
+    else drawTreasureShape(ctx, f.prize, pose.at.x, pose.at.y, pose.rot, f.time);
     ctx.restore();
   }
 
@@ -1837,6 +1899,7 @@ export class SumiRenderer implements PetRenderer {
     const hook = this.drawCollar(ctx);
     this.drawHead(ctx);
     this.drawPendant(ctx, hook);
+    if (s.wardrobe?.item === 'starCharm') this.drawCharm(ctx, '#ffdf62', 'star');
     this.drawPads(ctx, true);
 
     ctx.restore();
@@ -4343,7 +4406,108 @@ export class SumiRenderer implements PetRenderer {
       ctx.translate(0, -g.faceY);
       this.drawHeadProp(ctx, psi, ears[1].root);
     }
+    ctx.translate(0, -g.faceY);
+    this.drawWardrobeAccessory(ctx, s.wardrobe?.item ?? null, psi);
 
+    ctx.restore();
+  }
+
+  private drawWardrobeAccessory(ctx: CanvasRenderingContext2D, item: AccessoryId | 'focusGlasses' | null, psi: number) {
+    if (!item) return;
+    const headY = -HEAD_RY / Math.sqrt(this.b.headAspect);
+    if (item === 'strawHat') {
+      ctx.save();
+      ctx.translate(Math.sin(psi) * 10, headY - 5);
+      ctx.rotate(-this.g.headAngle * 0.2);
+      ctx.fillStyle = '#e7b75b';
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 36, 8, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#f2cc78';
+      ctx.beginPath();
+      ctx.ellipse(0, -2, 23, 14, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#e07a45';
+      ctx.fillRect(-22, 1, 44, 4);
+      ctx.restore();
+      return;
+    }
+    if (item === 'sleepCap') {
+      ctx.save();
+      ctx.translate(Math.sin(psi) * 10, headY - 4);
+      ctx.fillStyle = '#6b79c9';
+      ctx.beginPath();
+      ctx.moveTo(-23, 5);
+      ctx.quadraticCurveTo(-22, -22, 2, -25);
+      ctx.quadraticCurveTo(14, -27, 24, -16);
+      ctx.quadraticCurveTo(14, -5, 18, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f8e9ff';
+      ctx.beginPath();
+      ctx.arc(4, -25, 4, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    if (item === 'festivalBow') {
+      ctx.save();
+      ctx.translate(34 + Math.sin(psi) * 8, headY + 5);
+      ctx.rotate(-0.15);
+      ctx.fillStyle = '#f06a85';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(side * 7, 0, 8, 5, side * 0.4, 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffd76a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    if (item === 'sunglasses' || item === 'focusGlasses') {
+      ctx.save();
+      ctx.translate(0, this.b.eyeY + 1);
+      ctx.strokeStyle = item === 'focusGlasses' ? '#8d6b42' : '#1f2635';
+      ctx.fillStyle = item === 'focusGlasses' ? 'rgba(237,220,180,0.32)' : 'rgba(24,30,43,0.86)';
+      ctx.lineWidth = item === 'focusGlasses' ? 1.6 : 2.2;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(side * 22, 0, 14, 9, 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(8, 0);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    if (item === 'starCharm') return;
+  }
+
+  private drawCharm(ctx: CanvasRenderingContext2D, color: string, kind: 'star') {
+    ctx.save();
+    ctx.translate(this.g.bodyX + this.st.facing * 2, 42);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(92,57,32,0.55)';
+    ctx.lineWidth = 0.8;
+    if (kind === 'star') {
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? 2.3 : 5.2;
+        const angle = -Math.PI / 2 + i * Math.PI / 5;
+        const x = Math.cos(angle) * r;
+        const y = Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -4847,6 +5011,44 @@ export class SumiRenderer implements PetRenderer {
     ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
 
+    const stretchYawn = this.st.activity === 'stretch' || this.stretch.yawn > 0.06;
+    if (stretchYawn && open > 0.06 && ex.mouth !== 'hiss') {
+      const k = clamp(Math.max(open, this.stretch.yawn) / 0.86, 0, 1);
+      const w = 4.4 + 2.6 * k;
+      const top = 13.8 - 0.35 * k;
+      const bottom = 17.0 + 5.4 * k;
+      ctx.beginPath();
+      ctx.moveTo(nx - w * 0.70, top);
+      ctx.quadraticCurveTo(nx - w * 0.26, top - 0.95 * k, nx, top + 0.12);
+      ctx.quadraticCurveTo(nx + w * 0.26, top - 0.95 * k, nx + w * 0.70, top);
+      ctx.quadraticCurveTo(nx + w * 0.96, top + 2.1 * k, nx + w * 0.58, bottom - 1.35);
+      ctx.quadraticCurveTo(nx, bottom + 0.9, nx - w * 0.58, bottom - 1.35);
+      ctx.quadraticCurveTo(nx - w * 0.96, top + 2.1 * k, nx - w * 0.70, top);
+      ctx.fillStyle = this.coat.mouthIn;
+      ctx.fill();
+      ctx.stroke();
+
+      const tongueW = w * (0.34 + 0.08 * k);
+      ctx.fillStyle = this.coat.tongue;
+      ctx.beginPath();
+      ctx.moveTo(nx - tongueW, bottom - 2.0);
+      ctx.quadraticCurveTo(nx, bottom - 0.55, nx + tongueW, bottom - 2.0);
+      ctx.quadraticCurveTo(nx + tongueW * 0.72, bottom + 1.35, nx, bottom + 1.55);
+      ctx.quadraticCurveTo(nx - tongueW * 0.72, bottom + 1.35, nx - tongueW, bottom - 2.0);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(180,55,85,0.28)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(nx, bottom - 1.75);
+      ctx.lineTo(nx, bottom + 0.85);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath();
+      ctx.ellipse(nx - tongueW * 0.30, bottom - 1.65, tongueW * 0.17, 0.42, -0.15, 0, TAU);
+      ctx.fill();
+      return;
+    }
+
     if (open > 0.06) {
       const hiss = ex.mouth === 'hiss';
       const yawn = this.stretch.yawn;
@@ -5058,6 +5260,85 @@ function smoothClosed(pts: Vec2[]): Path2D {
   }
   path.closePath();
   return path;
+}
+
+function drawTreasureShape(ctx: CanvasRenderingContext2D, id: TreasureId, x: number, y: number, rot: number, t: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(50,36,48,0.66)';
+  ctx.lineWidth = 1;
+  if (id === 'wetSlipper') {
+    ctx.fillStyle = '#6d93bd';
+    ctx.beginPath();
+    ctx.moveTo(-11, 6);
+    ctx.quadraticCurveTo(-3, -5, 6, -5);
+    ctx.quadraticCurveTo(12, -4, 11, 2);
+    ctx.quadraticCurveTo(7, 9, -7, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(220,246,255,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.quadraticCurveTo(0, 3, 6, 0);
+    ctx.stroke();
+  } else if (id === 'driftBottle') {
+    ctx.fillStyle = '#bde8da';
+    ctx.beginPath();
+    ctx.ellipse(0, 3, 7, 8, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9d6c47';
+    ctx.fillRect(-3, -8, 6, 4);
+    ctx.fillStyle = '#fff2bf';
+    ctx.fillRect(-3, 0, 6, 4);
+  } else if (id === 'glowStar') {
+    const pulse = 1 + Math.sin(t * 5) * 0.08;
+    ctx.scale(pulse, pulse);
+    ctx.shadowColor = 'rgba(255,224,92,0.95)';
+    ctx.shadowBlur = 9;
+    ctx.fillStyle = '#ffe36b';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 3.2 : 8;
+      const angle = -Math.PI / 2 + i * Math.PI / 5;
+      const px = Math.cos(angle) * r;
+      const py = Math.sin(angle) * r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'octopus') {
+    ctx.fillStyle = '#e88cc2';
+    ctx.beginPath();
+    ctx.arc(0, -2, 6, Math.PI, TAU);
+    ctx.quadraticCurveTo(8, 4, 5, 7);
+    ctx.quadraticCurveTo(2, 4, 0, 8);
+    ctx.quadraticCurveTo(-2, 4, -5, 7);
+    ctx.quadraticCurveTo(-8, 4, -6, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#49334d';
+    ctx.beginPath();
+    ctx.arc(-2.2, -2, 0.9, 0, TAU);
+    ctx.arc(2.2, -2, 0.9, 0, TAU);
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = '#b77c58';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-10, 5);
+    ctx.bezierCurveTo(-2, -7, 5, 8, 12, -4);
+    ctx.stroke();
+    ctx.strokeStyle = '#f1b08a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** 红白浮漂。浮在水面上时，水面以下那截看不见。 */

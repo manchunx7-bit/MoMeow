@@ -2,8 +2,11 @@ import { AudioEngine } from './core/audio/engine';
 import { BOX_TIME, drawCardboardScene } from './core/cardboard';
 import { Brain, type FrameInput } from './core/brain';
 import { Bubble } from './core/bubble';
+import { CompanionBook } from './core/companion';
+import { TypingHud } from './core/typing-hud';
 import { Fx } from './core/fx';
 import { ShiftHandover, type HandoverStyle } from './core/handover';
+import { CatVisit, type VisitStyle } from './core/visit';
 import { frameRate, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { load, save } from './core/store';
@@ -18,6 +21,7 @@ import { autoSize, withZoom } from './platform/zoom';
 async function main() {
   const native = await createPlatform();
   const saved = load();
+  const companion = new CompanionBook(saved.companion);
   let pet = getPet(saved.petId);
 
   // —— 桌宠大小：首次运行由系统按屏幕挑一个不打扰的尺寸，之后用菜单里的滑块调整 ——
@@ -52,6 +56,7 @@ async function main() {
   let renderer = pet.createRenderer();
   const fx = new Fx();
   const bubble = new Bubble();
+  const typingHud = new TypingHud();
   const audio = new AudioEngine();
   let voice = pet.createVoice(audio);
   const brain = new Brain(pet, renderer, world, fx, bubble, voice, {
@@ -64,7 +69,8 @@ async function main() {
     quiet: saved.settings?.quiet ?? true,
     idleBeforeRoam: saved.settings?.idleBeforeRoam ?? 30,
     size: selftest ? saved.settings?.size : size,
-  });
+  }, companion);
+  brain.restoreTyping(saved.typing);
   if (saved.needs) {
     brain.needs = { ...saved.needs };
     // 离开期间它自己睡了一觉
@@ -109,6 +115,7 @@ async function main() {
   let cursorKnown = false;
   let pendingCaret: CaretPoint | null = null;
   let pendingKeys = 0;
+  let pendingText = '';
   let lastActivityAt: number | null = null;
   let userIdle = 0;
   const pendingKinds = { enter: 0, back: 0, space: 0 };
@@ -119,6 +126,7 @@ async function main() {
     if (i.keys) pendingCaret = i.caret;
     if (i.active) lastActivityAt = performance.now();
     pendingKeys += i.keys;
+    if (i.text) pendingText += i.text;
     pendingKinds.enter += i.enter;
     pendingKinds.back += i.back;
     pendingKinds.space += i.space;
@@ -187,8 +195,31 @@ async function main() {
   let handover: ShiftHandover | null = null;
   let handoverGuestVoice: PetVoice | null = null;
   let finishHandoverFrame = false;
+  let activeVisit: CatVisit | null = null;
+  let visitGuestVoice: PetVoice | null = null;
+  let nextVisitAt = 110 + Math.random() * 90;
+  let overlayMode: OverlayMode = 'off';
+  const cancelVisit = () => {
+    if (!activeVisit) return;
+    activeVisit = null;
+    visitGuestVoice = null;
+    nextVisitAt = brain.state.time + 90 + Math.random() * 90;
+    if (brain.overlayMode === 'off' && overlayMode !== 'off') {
+      overlayMode = 'off';
+      platform.sendOverlay({ ...brain.overlayState, visit: null });
+      platform.setOverlay('off');
+    }
+  };
+  const triggerVisit = (style?: VisitStyle): boolean => {
+    if (handover || activeVisit || !brain.canStartVisit()) return false;
+    brain.prepareForVisit();
+    activeVisit = new CatVisit(pet.id, world, brain.settings.muteChat, style);
+    visitGuestVoice = getPet(activeVisit.guestId).createVoice(audio);
+    wakeLoop();
+    return true;
+  };
   const persist = () =>
-    save({ petId, needs: brain.needs, settings: brain.settings, x: world.x, savedAt: Date.now() });
+    save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, x: world.x, savedAt: Date.now() });
   const completeHandover = (h: ShiftHandover) => {
     const nextPet = getPet(h.toId);
     const nextRenderer = nextPet.createRenderer();
@@ -222,6 +253,7 @@ async function main() {
     finishHandoverFrame = true;
   };
   const switchPet = (id: string, style?: HandoverStyle) => {
+    cancelVisit();
     if (id === petId && !handover) return;
     if (handover) {
       if (!finishHandoverFrame) completeHandover(handover);
@@ -268,13 +300,17 @@ async function main() {
       brain.rescaleCardboard(ratio);
     }
   }, persist, switchPet);
-  const panel = await attachPanel(platform.kind, control, () => getPet(petId).name);
+  const panel = await attachPanel(platform.kind, async (cmd) => {
+    if (cmd.type === 'act' || cmd.type === 'pet') cancelVisit();
+    return control(cmd);
+  }, () => getPet(petId).name);
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     void panel.open();
   });
   const onAction = async (action: MenuAction) => {
     wakeLoop();
+    cancelVisit();
     if (action === 'quit') { persist(); platform.quit(); return; }
     const next = action === 'toggle-visible' ? (await platform.isPetVisible() ? 'hide' : 'show')
       : action === 'toggle-laser' ? 'laser'
@@ -287,6 +323,7 @@ async function main() {
   platform.onMenuAction(onAction);
   platform.onHotkey((key) => {
     wakeLoop();
+    cancelVisit();
     if (key === 'escape') brain.setLaser(false);
     else void onAction(key === 'feed' ? 'treat' : 'toggle-laser');
   });
@@ -296,7 +333,6 @@ async function main() {
   let lastLocal = { x: -9999, y: -9999 };
   let cursorSpeed = 0;
   let cursorIdle = 99;
-  let overlayMode: OverlayMode = 'off';
   let lastScreen: Vec2 | null = null;
 
   /** 推进一帧：感知 → 决策 → 动画 → 绘制 */
@@ -372,6 +408,66 @@ async function main() {
       }
     }
 
+    // 搭子串门演出：同样走全屏特效层渲染真双猫，结束后无缝接回主窗口。
+    if (activeVisit) {
+      if (brain.focusMode || brain.overlayMode !== 'off' || world.dragging || (activeVisit.wasOnLedge && !world.onLedge)) {
+        cancelVisit();
+      } else {
+        world.flush();
+        const visit = activeVisit;
+        const cues = visit.step(dt, world);
+        if (brain.settings.sound) {
+          for (const cue of cues) {
+            const actorVoice = cue.actor === 'resident' ? voice : visitGuestVoice;
+            void actorVoice?.play(cue.sound, cue.intensity !== undefined ? { intensity: cue.intensity } : undefined);
+          }
+        }
+        if (overlayMode !== 'passive') {
+          overlayMode = 'passive';
+          platform.setOverlay('passive');
+        }
+        platform.sendOverlay({ ...brain.overlayState, visit: visit.overlay });
+        const dpr = window.devicePixelRatio || 1;
+        if (visit.done) {
+          activeVisit = null;
+          visitGuestVoice = null;
+          nextVisitAt = brain.state.time + 120 + Math.random() * 120;
+          brain.finishVisit();
+          if (brain.overlayMode === 'off') {
+            overlayMode = 'off';
+            platform.sendOverlay({ ...brain.overlayState, visit: null });
+            platform.setOverlay('off');
+          }
+          renderer.update(0, brain.state, 0);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+          ctx.translate(PET_X, GROUND_Y);
+          ctx.scale(zoom.zoom, zoom.zoom);
+          ctx.translate(-PET_X, -GROUND_Y);
+          renderer.draw(ctx);
+          bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
+          pace = PACE.lively;
+          return;
+        }
+        if (visit.time >= 0.05) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+          platform.setClickThrough(true);
+          if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
+        } else {
+          renderer.update(dt, brain.state, 0);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+          ctx.translate(PET_X, GROUND_Y);
+          ctx.scale(zoom.zoom, zoom.zoom);
+          ctx.translate(-PET_X, -GROUND_Y);
+          renderer.draw(ctx);
+        }
+        pace = PACE.lively;
+        return;
+      }
+    }
+
     // 第一份真实坐标是初始位置，不能把它和「尚未收到光标」之间的距离当成一次猛甩。
     const firstCursor = cursorKnown && !lastScreen;
     const moved = cursorKnown && lastScreen ? Math.hypot(cursorScreen.x - lastScreen.x, cursorScreen.y - lastScreen.y) : 0;
@@ -383,15 +479,25 @@ async function main() {
     lastLocal = local;
     const boxHover = cursorKnown && (brain.cardboardBoxHitTest(local.x, local.y) || brain.fishingHitTest(local.x, local.y));
     const hover = cursorKnown && !boxHover ? petHit(local) : null;
-    const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, hover, pointerDown: mouseDown || !!press };
+    const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, text: pendingText, hover, pointerDown: mouseDown || !!press };
     pendingCaret = null;
     pendingKeys = 0;
+    pendingText = '';
     pendingKinds.enter = pendingKinds.back = pendingKinds.space = 0;
 
     const beforeStep = world.petScreenX;
     brain.update(dt, input);
     const groundDx = world.petScreenX - beforeStep;
     world.flush(); // 本帧的脚和透明窗口一起移动。
+
+    // 自由活动空闲时，偶尔触发一次真双猫搭子串门。
+    if (!handover && !activeVisit && brain.state.time >= nextVisitAt) {
+      if (brain.canStartVisit() && Math.random() < 0.45) {
+        triggerVisit();
+        return;
+      }
+      nextVisitAt = brain.state.time + 45 + Math.random() * 45;
+    }
 
     // 全屏特效层：激光红点、飞行中的小鱼干
     const mode = brain.overlayMode;
@@ -402,6 +508,8 @@ async function main() {
     }
     if (mode !== 'off') platform.sendOverlay(brain.overlayState);
     renderer.update(dt, brain.state, groundDx);
+    const typing = brain.typingStatus;
+    typingHud.update(brain.state.time, typing, zoom.toWindow(renderer.anchors.headTop), typing.lastInputAt > brain.state.time - 4.5);
     fx.update(dt);
 
     const dpr = window.devicePixelRatio || 1;
@@ -471,7 +579,7 @@ async function main() {
 
   setTimeout(() => brain.greet(), 700);
   // 调试用：在控制台里 window.__pet 查看状态
-  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace, switchPet, isHandover: () => !!handover } });
+  Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace, switchPet, triggerVisit, isHandover: () => !!handover, isVisit: () => !!activeVisit } });
 }
 
 void main();

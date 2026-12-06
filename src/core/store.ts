@@ -1,4 +1,5 @@
-import type { Needs, Settings } from './brain';
+import type { CompanionSave } from './companion';
+import type { Needs, Settings, TypingSave } from './brain';
 
 const KEY = 'deskpals.save.v1';
 
@@ -6,6 +7,8 @@ export interface SaveData {
   petId: string;
   needs: Needs;
   settings: Settings;
+  companion: CompanionSave;
+  typing?: TypingSave;
   x: number | null;
   savedAt: number;
 }

@@ -9,7 +9,9 @@ import type {
   PetVoice,
   PlayOptions,
   SoundKey,
+  TreasureId,
   Vec2,
+  FishingPrize,
 } from '../pets/types';
 import type { CaretPoint, OverlayMode, OverlayState, WinInfo } from '../platform';
 import type { Bubble } from './bubble';
@@ -18,6 +20,7 @@ import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
 import { LedgeCup } from './cup';
+import { CompanionBook } from './companion';
 import { FishingTrip } from './fishing';
 import { BOX_TIME, MAX_BOX_SWATS, cardboardBoxHitTest as hitTestCardboardBox, sniffDip, toCardboardBoxView, type CardboardBoxState, type CardboardBoxView } from './cardboard';
 import type { KnockReason, World } from './world';
@@ -40,6 +43,8 @@ export interface FrameInput {
   enter: number;
   back: number;
   space: number;
+  /** 本帧实际输入的可显示字符。 */
+  text: string;
   /** 左键按住时由戳、拖拽处理。 */
   pointerDown: boolean;
   /** 光标下是宠物的哪个部位 */
@@ -53,6 +58,16 @@ export interface Needs {
   fun: number;
   /** 亲密：被撸、喂食上升 */
   affection: number;
+}
+
+export interface TypingSave {
+  date: string;
+  count: number;
+}
+
+export interface TypingStatus extends TypingSave {
+  recent: string;
+  lastInputAt: number;
 }
 
 export interface Settings {
@@ -88,7 +103,7 @@ const FISH_G = 1700;
 /** 激光笔模式最长持续时间：玩够了就累了 */
 const LASER_MAX = 90;
 /** 专注多久提醒休息（番茄钟） */
-const FOCUS_BREAK = 25 * 60;
+export const FOCUS_BREAK = 25 * 60;
 const CLOSE_THREAT_COOLDOWN = 150;
 const CLOSE_PAW_GAP = 49; // 脚底中心到悬爪的默认距离（舞台像素），渲染器可按体型给出 closePawGap
 const ease = (value: number) => {
@@ -182,6 +197,9 @@ export class Brain {
     skid: 0,
     spin: false,
     doze: 0,
+    wardrobe: { item: null },
+    displayTreasure: null,
+    focusReward: 0,
   };
   needs: Needs = { energy: 85, fun: 70, affection: 60 };
 
@@ -251,6 +269,10 @@ export class Brain {
   private fireflyKeys = 0;
   private swatCd = 0;
   private pendingPop: { f: import('./fx').Firefly; t: number } | null = null;
+  private typingDay = this.dayKey();
+  private typingToday = 0;
+  private typingRecent = '';
+  private typingLastInputAt = -Infinity;
   /** 连续专注的时长（番茄钟） */
   private focusT = 0;
   private wanderLook: Vec2 | null = null;
@@ -277,6 +299,7 @@ export class Brain {
   /** 任务栏纸箱恶作剧，纸箱坐标独立于宠物窗口。 */
   private cardboardBox: CardboardBoxState | null = null;
   private nextCardboardBoxAt = rand(24, 42);
+  private focusModeEnabled = false;
 
   // —— 桌面环境 ——
   private leapPlan: LeapPlan | null = null;
@@ -293,7 +316,7 @@ export class Brain {
   private perchCooldown = 10;
   /** 站着的窗口不再是前台窗口的时长 */
   private awayT = 0;
-  private input: FrameInput = { cursor: { x: -999, y: -999 }, cursorKnown: false, caret: null, cursorSpeed: 0, cursorIdle: 99, userIdle: 0, keys: 0, enter: 0, back: 0, space: 0, pointerDown: false, hover: null };
+  private input: FrameInput = { cursor: { x: -999, y: -999 }, cursorKnown: false, caret: null, cursorSpeed: 0, cursorIdle: 99, userIdle: 0, keys: 0, enter: 0, back: 0, space: 0, text: '', pointerDown: false, hover: null };
 
   constructor(
     private pet: PetDefinition,
@@ -303,12 +326,133 @@ export class Brain {
     private bubble: Bubble,
     private voice: PetVoice,
     public settings: Settings,
+    private readonly companion: CompanionBook = new CompanionBook(),
   ) {
     world.onLand = (impact, surface) => this.onLand(impact, surface.kind === 'ledge');
     world.onKnocked = (reason) => this.onKnocked(reason);
     world.onMonitorChange = () => {
       if (this.state.activity !== 'dragged' && chance(0.6)) this.say('newScreen');
     };
+  }
+
+  get typingStatus(): TypingStatus {
+    this.rollTypingDay();
+    return { date: this.typingDay, count: this.typingToday, recent: this.typingRecent, lastInputAt: this.typingLastInputAt };
+  }
+
+  get typingSave(): TypingSave {
+    this.rollTypingDay();
+    return { date: this.typingDay, count: this.typingToday };
+  }
+
+  restoreTyping(record?: TypingSave) {
+    this.rollTypingDay();
+    if (!record || record.date !== this.typingDay) return;
+    this.typingToday = Number.isFinite(record.count) ? Math.max(0, Math.round(record.count)) : 0;
+  }
+
+  get companionState() {
+    return this.companion.panelState;
+  }
+
+  get companionSnapshot() {
+    return this.companion.snapshot;
+  }
+
+  get focusMode() {
+    return this.focusModeEnabled;
+  }
+
+  get focusRemaining() {
+    return this.focusModeEnabled ? Math.max(0, FOCUS_BREAK - this.focusT) : 0;
+  }
+
+  toggleFocusMode(): boolean {
+    if (this.focusModeEnabled) {
+      this.focusModeEnabled = false;
+      this.focusT = 0;
+      this.commanded = false;
+      this.state.wardrobe = this.companion.wardrobe(new Date(), false);
+      if (LOCKED.has(this.state.activity) || this.state.activity === 'loaf' || this.state.activity === 'idle') this.go('idle');
+      return true;
+    }
+    if (this.playing || this.state.activity === 'dragged' || this.state.activity === 'falling') return false;
+    this.focusModeEnabled = true;
+    this.focusT = 0;
+    this.commanded = true;
+    this.state.wardrobe = this.companion.wardrobe(new Date(), true);
+    this.cup = null;
+    this.fishingTrip = null;
+    this.state.ledgePrank = null;
+    this.state.fishing = null;
+    if (this.state.activity !== 'loaf') this.go('loaf');
+    return true;
+  }
+
+  equipAccessory(id: import('../pets/types').AccessoryId | null): boolean {
+    const ok = this.companion.equip(id);
+    if (ok) this.state.wardrobe = this.companion.wardrobe(new Date(), this.focusModeEnabled);
+    return ok;
+  }
+
+  setDisplayedTreasure(id: TreasureId | null): boolean {
+    const ok = this.companion.setDisplayedTreasure(id);
+    if (ok) this.state.displayTreasure = this.companion.snapshot.displayedTreasure;
+    return ok;
+  }
+
+  celebrateTicket(): boolean {
+    if (this.state.activity === 'sleep' || this.focusModeEnabled || LOCKED.has(this.state.activity)) return false;
+    this.renderer.trigger('hop');
+    this.renderer.trigger('meow');
+    this.sfx('happy');
+    this.fx.burst('sparkle', this.renderer.anchors.headTop.x, this.renderer.anchors.headTop.y + 18, 8, 56);
+    this.flashExpr('happy', 2.4);
+    this.bubble.say(
+      pick([
+        '小票打好啦，快发群里炫耀一下本喵！',
+        '盖好猫爪章了，本周摸鱼认证通过～',
+        '嘿嘿，这周的战绩本喵都很满意！',
+      ]),
+      { priority: true, duration: 4.2 },
+    );
+    return true;
+  }
+
+  canStartVisit(): boolean {
+    const s = this.state;
+    const surfaceReady = this.world.onGround || this.world.onLedge;
+    const resting = s.activity === 'idle' || s.activity === 'loaf' || s.activity === 'groom';
+    return (
+      this.settings.roam &&
+      !this.focusModeEnabled &&
+      !this.working &&
+      !this.playing &&
+      this.overlayMode === 'off' &&
+      surfaceReady &&
+      this.world.peekOut <= 0 &&
+      !this.cardboardBox &&
+      !this.fishingTrip &&
+      !this.cup &&
+      resting
+    );
+  }
+
+  prepareForVisit() {
+    this.prepareForHandover();
+  }
+
+  finishVisit() {
+    this.companion.recordVisit();
+    this.needs.fun = clamp(this.needs.fun + 6, 0, 100);
+    this.state.activity = 'idle';
+    this.state.activityTime = 0;
+    this.state.expression = 'happy';
+    this.state.moveSpeed = 0;
+    this.state.lookAt = null;
+    this.exprOverride = null;
+    this.duration = rand(4, 7);
+    this.flashExpr('happy', 1.6);
   }
 
   // ───────────────────────────── 对外事件 ─────────────────────────────
@@ -486,7 +630,7 @@ export class Brain {
 
   /** 喂小鱼干：鱼先挂在光标上，甩一下扔出去，或者停住不动时自然落下 */
   feed() {
-    if (this.fish || this.laser.on || LOCKED.has(this.state.activity)) return;
+    if (this.focusModeEnabled || this.fish || this.laser.on || LOCKED.has(this.state.activity)) return;
     const c = this.treatOrigin();
     this.fish = {
       phase: 'held', x: c.x + 10, y: c.y + 22, vx: 0, vy: 0, rot: 0, vr: 0, t: 0,
@@ -502,6 +646,7 @@ export class Brain {
   }
 
   setLaser(on: boolean) {
+    if (on && this.focusModeEnabled) return;
     if (on === this.laser.on) return;
     const L = this.laser;
     if (on) {
@@ -553,7 +698,7 @@ export class Brain {
 
   /** 立刻尝试跳上当前前台窗口（菜单 / 调试用） */
   perchNow(): boolean {
-    if (LOCKED.has(this.state.activity) || this.world.onLedge) return false;
+    if (this.focusModeEnabled || LOCKED.has(this.state.activity) || this.world.onLedge) return false;
     const c = this.world.perchCandidate();
     if (!c || !this.planPerch(c, true)) return false;
     this.commanded = true;
@@ -562,6 +707,7 @@ export class Brain {
 
   /** 立刻执行一次“窗口右上角举爪威胁”动作，供菜单调试和自检使用。 */
   threatCloseNow(): boolean {
+    if (this.focusModeEnabled) return false;
     const started = this.startCloseThreat(this.world.fg);
     if (started) this.nextCloseThreatAt = this.state.time + CLOSE_THREAT_COOLDOWN;
     return started;
@@ -569,7 +715,7 @@ export class Brain {
 
   /** 立刻在当前窗沿（或自动跳上当前前台窗沿）执行一次慢动作推水杯。 */
   cupPushNow(): boolean {
-    if (LOCKED.has(this.state.activity) || this.state.activity === 'sleep' || this.playing) return false;
+    if (this.focusModeEnabled || LOCKED.has(this.state.activity) || this.state.activity === 'sleep' || this.playing) return false;
     const cup = LedgeCup.place(this.world, this.state.facing);
     if (cup) {
       this.cup = cup;
@@ -607,11 +753,12 @@ export class Brain {
   }
 
   /** 立刻在当前窗沿（或先跳上当前前台窗口）坐下来钓鱼。prize 只给自检用来指定结局。 */
-  fishingNow(prize?: 'fish' | 'bug' | 'none'): boolean {
-    if (LOCKED.has(this.state.activity) || this.state.activity === 'sleep' || this.playing) return false;
+  fishingNow(prize?: FishingPrize): boolean {
+    if (LOCKED.has(this.state.activity) || this.state.activity === 'sleep' || this.playing || this.focusModeEnabled) return false;
     const trip = FishingTrip.start(this.world, prize);
     if (trip) {
       this.fishingTrip = trip;
+      this.companion.recordFishingTrip();
       this.nextFishing = this.state.time + rand(80, 150);
       this.nextCupPrank = Math.max(this.nextCupPrank, this.state.time + rand(30, 50));
       this.commanded = true;
@@ -680,7 +827,12 @@ export class Brain {
     this.input = input;
     s.time += dt;
     s.activityTime += dt;
+    this.recordTyping(input.text);
     this.startleCooldown -= dt;
+    this.companion.observe(Date.now(), input.keys > 0 || input.userIdle < 2);
+    this.companion.recordKeys(this.typingRate);
+    this.state.wardrobe = this.companion.wardrobe(new Date(), this.focusModeEnabled);
+    this.state.displayTreasure = this.companion.snapshot.displayedTreasure;
 
     if (input.cursorKnown) this.trackCursor(dt, hadCursor);
     // 恢复工作时停下的这个位置不算邀请，把光标重新递到脸边仍能蹭脸。
@@ -702,6 +854,7 @@ export class Brain {
     this.detectPetting(dt);
     const typingResumed = input.keys > 0 && s.time - this.lastKeyAt >= 2;
     this.detectTyping(dt);
+    this.companion.recordKeys(this.typingRate);
     this.updateWorkCompany(dt, typingResumed);
     this.detectStartle();
     this.detectNuzzle();
@@ -714,13 +867,13 @@ export class Brain {
     s.ledge = this.world.onLedge;
     s.windowSlip = this.world.windowSlip;
     s.peek = s.activity === 'peek' && (this.peekPhase === 'in' || this.peekPhase === 'watch' || this.peekPhase === 'retreat') ? this.peekSide : 0;
-    if (!this.cup && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing && !this.working &&
+    if (!this.focusModeEnabled && !this.cup && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing && !this.working &&
         this.settings.roam && this.settings.perch && s.time >= this.nextCupPrank) {
       this.nextCupPrank = s.time + rand(42, 78);
       if (chance(0.68)) this.cupPushNow();
     }
     // 坐在窗沿上闲着时，偶尔把鱼竿掏出来。
-    if (!this.fishingTrip && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
+    if (!this.focusModeEnabled && !this.fishingTrip && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
         !this.working && this.settings.roam && this.settings.perch && s.time >= this.nextFishing) {
       this.nextFishing = s.time + rand(70, 140);
       if (chance(0.55)) this.fishingNow();
@@ -784,6 +937,7 @@ export class Brain {
     if (a !== 'walk') this.workStroll = null;
     if (a !== 'prepLeap' && a !== 'leap') this.leapPlan = null;
     if (a === 'petted' || a === 'dragged' || a === 'eat' || a === 'chase') this.lastAttentionAt = s.time;
+    if (a === 'facepaw') this.companion.recordFacepaw();
     if (a !== 'threatClose') s.closeThreatTip = undefined;
     if (prev === 'threatClose' && a !== prev) this.bubble.hide();
     if (this.afterWalk === 'closeThreat' && a !== 'walk') this.afterWalk = null;
@@ -867,7 +1021,7 @@ export class Brain {
         s.expression = 'blissful';
         break;
       case 'stretch':
-        this.duration = 2.2;
+        this.duration = WALK_STRETCH_SECONDS + 0.15;
         s.expression = 'happy';
         break;
       case 'yawn':
@@ -1296,6 +1450,7 @@ export class Brain {
   }
 
   cardboardBoxNow(): boolean {
+    if (this.focusModeEnabled) return false;
     const started = this.startCardboardBox();
     if (started) this.commanded = true;
     return started;
@@ -1410,8 +1565,15 @@ export class Brain {
         this.sfx('pop', { intensity: 0.3 });
         break;
       case 'sniff':
-        this.sfx('annoyed', { intensity: 0.4 });
-        if (!quiet) this.say('fishJunk', true);
+        if (f.prize === 'bug') {
+          this.sfx('annoyed', { intensity: 0.4 });
+          this.companion.recordBug();
+          if (!quiet) this.say('fishJunk', true);
+        } else {
+          this.sfx('sparkle', { intensity: 0.75 });
+          this.fx.burst('sparkle', this.renderer.anchors.headTop.x, this.renderer.anchors.headTop.y + 18, 7, 50);
+          if (!quiet) this.say('fishTreasure', true);
+        }
         break;
       case 'swat':
         this.sfx('swat', { intensity: 0.5 });
@@ -1428,7 +1590,8 @@ export class Brain {
           this.go('eat');
           return;
         }
-        this.needs.fun = clamp(this.needs.fun + (f.prize === 'bug' ? 6 : 3), 0, 100);
+        if (f.prize !== 'fish' && f.prize !== 'bug' && f.prize !== 'none') this.companion.recordTreasure(f.prize);
+        this.needs.fun = clamp(this.needs.fun + (f.prize === 'bug' ? 6 : f.prize === 'none' ? 3 : 12), 0, 100);
         this.go('idle');
         this.flashExpr(f.poked ? 'angry' : 'smug', 1.6);
         return;
@@ -1464,6 +1627,7 @@ export class Brain {
       this.go('idle');
       if (event === 'done') {
         this.needs.fun = clamp(this.needs.fun + 9, 0, 100);
+        this.companion.recordCupPush();
         this.flashExpr('smug', 1.8);
       }
       return;
@@ -2319,6 +2483,28 @@ export class Brain {
       : this.world.toLocal(c.x, c.y);
   }
 
+  private dayKey(at = new Date()) {
+    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+  }
+
+  private rollTypingDay() {
+    const today = this.dayKey();
+    if (today === this.typingDay) return;
+    this.typingDay = today;
+    this.typingToday = 0;
+    this.typingRecent = '';
+    this.typingLastInputAt = -Infinity;
+  }
+
+  private recordTyping(text: string) {
+    this.rollTypingDay();
+    if (!text) return;
+    const chars = Array.from(text);
+    this.typingToday += chars.length;
+    this.typingRecent = `${this.typingRecent}${text}`.slice(-36);
+    this.typingLastInputAt = this.state.time;
+  }
+
   /** 打字节奏：slow 断断续续 / normal 正常 / fast 飞快 */
   private get tempo(): 'slow' | 'normal' | 'fast' {
     return this.typingRate < 2.2 ? 'slow' : this.typingRate > 5.5 ? 'fast' : 'normal';
@@ -2420,6 +2606,24 @@ export class Brain {
 
   /** 番茄钟：连续专注 25 分钟，提醒你起来伸个懒腰 */
   private updateFocus(dt: number) {
+    this.state.focusReward = Math.max(0, (this.state.focusReward ?? 0) - dt / 3);
+    if (this.focusModeEnabled) {
+      this.focusT += dt;
+      if (this.focusT >= FOCUS_BREAK) {
+        this.focusModeEnabled = false;
+        this.focusT = 0;
+        this.commanded = false;
+        this.state.wardrobe = this.companion.wardrobe(new Date(), false);
+        this.companion.recordFocusRound();
+        this.state.focusReward = 1;
+        this.needs.fun = clamp(this.needs.fun + 10, 0, 100);
+        this.sfx('jingle');
+        this.fx.burst('sparkle', this.renderer.anchors.headTop.x, this.renderer.anchors.headTop.y + 20, 10, 68);
+        this.bubble.say('陪学 25 分钟完成啦！奖励金色小鱼干，起来伸个懒腰吧～', { priority: true, duration: 6 });
+        this.go('stretch');
+      }
+      return;
+    }
     if (this.userIdleSeconds < 60) this.focusT += dt;
     else if (this.userIdleSeconds > 300 && this.focusT < FOCUS_BREAK) this.focusT = 0;
     // 安静模式把提醒留到停手后，再趁猫坐定时伸个懒腰。
@@ -2881,11 +3085,11 @@ export class Brain {
 
   /** 你正在工作（且开启了"工作时安静"） */
   get working() {
-    return this.settings.quiet && !this.playing && this.userIdleSeconds < this.settings.idleBeforeRoam;
+    return this.focusModeEnabled || (this.settings.quiet && !this.playing && this.userIdleSeconds < this.settings.idleBeforeRoam);
   }
 
   private get keepAwake() {
-    return this.working || (!this.playing && this.userIdleSeconds < 2);
+    return this.focusModeEnabled || this.working || (!this.playing && this.userIdleSeconds < 2);
   }
 
   /** 你停手了多少秒（调试 / 显示用） */

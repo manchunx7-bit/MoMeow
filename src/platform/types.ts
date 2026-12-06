@@ -12,7 +12,7 @@ export interface CaretPoint {
   y: number;
 }
 
-/** 全局输入快照（逻辑像素，屏幕坐标）。出于隐私，只上报"按键次数"，从不上报按了什么键 */
+/** 全局输入快照（逻辑像素，屏幕坐标）。文本只保留最近一轮的可显示字符。 */
 export interface GlobalInput {
   /** 这次快照前有真实键鼠输入，包括滚轮、重复按键和细微移动。 */
   active: boolean;
@@ -24,10 +24,12 @@ export interface GlobalInput {
   y: number;
   /** 自上次快照以来新按下的键数（不含修饰键） */
   keys: number;
-  /** 其中回车 / 退格 / 空格各几次（只区分这三类，不知道按了哪个字母） */
+  /** 其中回车 / 退格 / 空格各几次 */
   enter: number;
   back: number;
   space: number;
+  /** 本轮实际输入的可显示字符，无法从系统键盘布局解析的按键为空。 */
+  text: string;
   /** 鼠标左键是否按住（用于兜底结束拖拽） */
   down: boolean;
 }
@@ -86,6 +88,21 @@ export interface HandoverOverlayState {
   muted: boolean;
 }
 
+export type VisitStyle = 'fishSnatch' | 'playPoke' | 'cozyLoaf';
+
+export interface VisitOverlayState {
+  id: number;
+  style: VisitStyle;
+  residentId: string;
+  guestId: string;
+  x: number;
+  y: number;
+  size?: number;
+  dir: 1 | -1;
+  time: number;
+  muted: boolean;
+}
+
 /** 特效层要画的东西（屏幕逻辑坐标） */
 export interface OverlayState {
   laser: boolean;
@@ -93,6 +110,7 @@ export interface OverlayState {
   fish: { x: number; y: number; rot: number; size?: number } | null;
   cup: CupOverlayState | null;
   handover?: HandoverOverlayState | null;
+  visit?: VisitOverlayState | null;
 }
 
 export type MenuAction = 'treat' | 'toggle-laser' | 'cardboard-box' | 'toggle-visible' | 'quit';

@@ -17,6 +17,7 @@ export function createWebPlatform(): Platform {
   let enter = 0;
   let back = 0;
   let space = 0;
+  let text = '';
   let down = false;
   let active = false;
   const hotkeyListeners: ((k: Hotkey) => void)[] = [];
@@ -53,17 +54,26 @@ export function createWebPlatform(): Platform {
       hotkeyListeners.forEach((l) => l(hot));
       return;
     }
+    if (e.isComposing || k === 'process') return;
     if (['shift', 'control', 'alt', 'meta', 'capslock'].includes(k)) return;
     keys++;
     if (k === 'enter') enter++;
     if (k === 'backspace') back++;
     if (k === ' ') space++;
+    if (e.key.length === 1) text += e.key;
+  });
+  window.addEventListener('compositionend', (e) => {
+    active = true;
+    if (!e.data) return;
+    text += e.data;
+    keys += Array.from(e.data).length;
   });
   // 模拟 Rust 端 60Hz 轮询
   setInterval(() => {
-    const snap = { ...cursor, cursorKnown, caret: null, keys, enter, back, space, down, active };
+    const snap = { ...cursor, cursorKnown, caret: null, keys, enter, back, space, text, down, active };
     active = false;
     keys = enter = back = space = 0;
+    text = '';
     listeners.forEach((l) => l(snap));
   }, 16);
 

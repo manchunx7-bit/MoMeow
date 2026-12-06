@@ -101,7 +101,7 @@ export async function createTauriPlatform(): Promise<Platform> {
     onGlobalInput(cb: (input: GlobalInput) => void) {
       void listen<Omit<GlobalInput, 'cursorKnown'>>('global-input', ({ payload }) => {
         const c = payload.caret;
-        cb({ ...payload, cursorKnown: true, x: payload.x / scale, y: payload.y / scale,
+        cb({ ...payload, text: payload.text ?? '', cursorKnown: true, x: payload.x / scale, y: payload.y / scale,
           caret: c ? { hwnd: c.hwnd, x: c.x / scale, y: c.y / scale } : null });
       });
     },

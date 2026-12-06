@@ -1,6 +1,8 @@
 import type { Needs } from '../core/brain';
 import { BRAND } from '../brand';
+import { ACCESSORY_META, TREASURE_META } from '../core/companion';
 import { PETS } from '../pets/registry';
+import type { AccessoryId, TreasureId } from '../pets/types';
 import { icon, type Icon } from './icons';
 import { themeOf } from './themes';
 import type { BooleanSetting, PetAction } from './model';
@@ -12,6 +14,22 @@ export const gauges: { key: keyof Needs; label: string; icon: Icon }[] = [
   { key: 'affection', label: '亲密', icon: 'heart' },
 ];
 
+const ACCESSORY_ICONS: Record<AccessoryId, Icon> = {
+  strawHat: 'hat',
+  sunglasses: 'shades',
+  starCharm: 'starCharm',
+  sleepCap: 'sleepCap',
+  festivalBow: 'bow',
+};
+
+const TREASURE_ICONS: Record<TreasureId, Icon> = {
+  wetSlipper: 'slipper',
+  driftBottle: 'bottle',
+  glowStar: 'glowStar',
+  octopus: 'octopus',
+  otherCatTail: 'catTail',
+};
+
 const tile = (action: PetAction, name: string, glyph: Icon, hint: string) => `
   <button class="tile ${action}" type="button" data-act="${action}" title="${hint}">
     <span class="tile-icon">${icon(glyph)}</span><span class="tile-name">${name}</span></button>`;
@@ -20,6 +38,17 @@ const toggle = (key: BooleanSetting, name: string, glyph: Icon, hint: string, ex
   <label class="row" for="sw-${key}" title="${hint}">
     <span class="row-icon">${icon(glyph)}</span><span class="row-name">${name}</span>${extra}
     <input class="switch" type="checkbox" role="switch" id="sw-${key}" data-setting="${key}" aria-label="${name}"></label>`;
+
+const STAMP_SVG = `<svg viewBox="0 0 100 100" aria-hidden="true">
+  <circle cx="50" cy="50" r="44" fill="none" stroke="#c84b3e" stroke-width="3.2"/>
+  <circle cx="50" cy="50" r="38" fill="none" stroke="#c84b3e" stroke-width="1.3"/>
+  <ellipse cx="50" cy="53" rx="11" ry="8.5" fill="#c84b3e"/>
+  <ellipse cx="38" cy="43" rx="3.6" ry="4.8" transform="rotate(-12 38 43)" fill="#c84b3e"/>
+  <ellipse cx="45.5" cy="37" rx="3.6" ry="4.8" transform="rotate(-4 45.5 37)" fill="#c84b3e"/>
+  <ellipse cx="54.5" cy="37" rx="3.6" ry="4.8" transform="rotate(4 54.5 37)" fill="#c84b3e"/>
+  <ellipse cx="62" cy="43" rx="3.6" ry="4.8" transform="rotate(12 62 43)" fill="#c84b3e"/>
+  <text x="50" y="76" text-anchor="middle" fill="#c84b3e" font-size="10.5" font-weight="700" font-family="Microsoft YaHei UI, PingFang SC, sans-serif">摸喵认证</text>
+</svg>`;
 
 export function template() {
   const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
@@ -30,76 +59,189 @@ export function template() {
   return `
 <div class="card">
   <div class="aura" aria-hidden="true"><i class="sweep"></i></div>
-  <header class="head">
-    <div class="avatar"><canvas class="avatar-pet" aria-hidden="true"></canvas><span class="presence" aria-hidden="true"></span></div>
-    <div class="who">
-      <button class="pet-switch" type="button" ${many ? 'aria-haspopup="listbox" aria-expanded="false" title="换个搭子"' : 'disabled'}>
-        <span id="pet-name"></span><i class="latin" lang="en"></i>${many ? icon('chevron', 'ico chevron') : ''}</button>
-      <p class="status" id="activity" role="status">正在联系…</p>
-    </div>
-    <button class="ghost visibility" type="button" data-act="hide" title="收起" aria-label="收起">${icon('eyeOff')}</button>
-  </header>
 
-  ${
-    many
-      ? `<div class="pet-list" role="listbox" aria-label="换个搭子" hidden>
-    <div class="list-title"><img src="/app-icon.png" alt="">${BRAND.name}<span>换个搭子</span></div>
-    ${pets
+  <div class="view-main">
+    <header class="head">
+      <div class="avatar"><canvas class="avatar-pet" aria-hidden="true"></canvas><span class="presence" aria-hidden="true"></span></div>
+      <div class="who">
+        <button class="pet-switch" type="button" ${many ? 'aria-haspopup="listbox" aria-expanded="false" title="换个搭子"' : 'disabled'}>
+          <span id="pet-name"></span><i class="latin" lang="en"></i>${many ? icon('chevron', 'ico chevron') : ''}</button>
+        <p class="status" id="activity" role="status">正在联系…</p>
+      </div>
+      <div class="head-actions">
+        <button class="ghost pocket-btn" type="button" data-pocket-open title="衣橱与钓鱼图鉴" aria-label="衣橱与钓鱼图鉴">${icon('pocket')}</button>
+        <button class="ghost visibility" type="button" data-act="hide" title="收起" aria-label="收起">${icon('eyeOff')}</button>
+      </div>
+    </header>
+
+    ${
+      many
+        ? `<div class="pet-list" role="listbox" aria-label="换个搭子" hidden>
+      <div class="list-title"><img src="/app-icon.png" alt="">${BRAND.name}<span>换个搭子</span></div>
+      ${pets
+        .map(
+          (pet) => `<button type="button" role="option" aria-selected="false" data-pet="${pet.id}">
+        <canvas class="face" data-face="${pet.id}" aria-hidden="true" style="--hue:${themeOf(pet.id).glow}"></canvas>
+        <span class="pet-copy"><span class="pet-head"><strong>${pet.name}</strong><em class="pet-species">${pet.species}</em><span class="pet-hue" style="--hue:${themeOf(pet.id).deep}">${themeOf(pet.id).name}</span></span><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
+        )
+        .join('')}
+    </div>`
+        : ''
+    }
+
+    <div class="vitals">${gauges
       .map(
-        (pet) => `<button type="button" role="option" aria-selected="false" data-pet="${pet.id}">
-      <canvas class="face" data-face="${pet.id}" aria-hidden="true" style="--hue:${themeOf(pet.id).glow}"></canvas>
-      <span class="pet-copy"><span class="pet-head"><strong>${pet.name}</strong><em class="pet-species">${pet.species}</em><span class="pet-hue" style="--hue:${themeOf(pet.id).deep}">${themeOf(pet.id).name}</span></span><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
+        ({ key, label, icon: glyph }) => `
+      <div class="vital ${key}" title="${label}"><i class="fill" aria-hidden="true"></i>${icon(glyph)}<span class="vital-name">${label}</span><b class="vital-num">0</b>
+        <meter id="g-${key}" min="0" max="100" value="0" aria-label="${label}"></meter></div>`,
       )
-      .join('')}
-  </div>`
-      : ''
-  }
+      .join('')}</div>
 
-  <div class="vitals">${gauges
-    .map(
-      ({ key, label, icon: glyph }) => `
-    <div class="vital ${key}" title="${label}"><i class="fill" aria-hidden="true"></i>${icon(glyph)}<span class="vital-name">${label}</span><b class="vital-num">0</b>
-      <meter id="g-${key}" min="0" max="100" value="0" aria-label="${label}"></meter></div>`,
-    )
-    .join('')}</div>
+    <nav class="acts" aria-label="互动">
+      <div class="group daily" role="group" aria-label="日常陪伴">
+        <span class="group-tag" aria-hidden="true">日常陪伴</span>
+        ${tile('stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠')}
+        ${tile('treat', '小鱼干', 'fish', `扔小鱼干 · ${feedShortcut}`)}
+        ${tile('laser', '激光笔', 'laser', `玩激光笔 · ${laserShortcut}`)}
+        ${tile('sleep', '睡觉', 'moon', '哄它睡觉')}
+      </div>
+      <div class="group prank" role="group" aria-label="摸鱼整活">
+        <span class="group-tag" aria-hidden="true">摸鱼整活</span>
+        ${tile('cupPush', '推水杯', 'cupTip', '跳上窗沿，慢动作把水杯推下去')}
+        ${tile('fishing', '钓鱼', 'rod', '坐在窗沿上，把鱼线垂到窗面上钓鱼')}
+        ${tile('cardboardBox', '液体猫', 'boxCat', '召唤纸箱暗算：猫会钻进去并拍开光标')}
+        ${tile('threatClose', '举爪吓唬', 'pawClose', '让它把爪子悬在窗口的 × 上方')}
+      </div>
+    </nav>
 
-  <nav class="acts" aria-label="互动">
-    <div class="group daily" role="group" aria-label="日常陪伴">
-      <span class="group-tag" aria-hidden="true">日常陪伴</span>
-      ${tile('stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠')}
-      ${tile('treat', '小鱼干', 'fish', `扔小鱼干 · ${feedShortcut}`)}
-      ${tile('laser', '激光笔', 'laser', `玩激光笔 · ${laserShortcut}`)}
-      ${tile('sleep', '睡觉', 'moon', '哄它睡觉')}
+    <div class="quick-strip">
+      <button class="focus-bar" type="button" data-act="focus" aria-pressed="false" title="开启 25 分钟陪学，猫会戴上眼镜安静陪你">
+        <i class="focus-fill" aria-hidden="true"></i>
+        <span class="focus-icon">${icon('glasses')}</span>
+        <span class="focus-label">陪学模式</span>
+        <span class="focus-meta">25:00</span>
+      </button>
+      <button class="ticket-launch" type="button" data-ticket-open title="打印本周摸鱼热敏小票">
+        <span class="ticket-launch-icon">${icon('ticket')}</span>
+        <span class="ticket-launch-text">摸鱼小票</span>
+      </button>
     </div>
-    <div class="group prank" role="group" aria-label="摸鱼整活">
-      <span class="group-tag" aria-hidden="true">摸鱼整活</span>
-      ${tile('cupPush', '推水杯', 'cupTip', '跳上窗沿，慢动作把水杯推下去')}
-      ${tile('fishing', '钓鱼', 'rod', '坐在窗沿上，把鱼线垂到窗面上钓鱼')}
-      ${tile('cardboardBox', '液体猫', 'boxCat', '召唤纸箱暗算：猫会钻进去并拍开光标')}
-      ${tile('threatClose', '举爪吓唬', 'pawClose', '让它把爪子悬在窗口的 × 上方')}
+
+    <section class="rows" aria-label="偏好">
+      <label class="row" for="den-size" title="拖动即可实时调整桌宠大小">
+        <span class="row-icon">${icon('resize')}</span><span class="row-name">大小</span>
+        <input class="volume size" type="range" min="${Math.round(SIZE_MIN * 100)}" max="${Math.round(SIZE_MAX * 100)}" step="5" id="den-size" aria-label="桌宠大小">
+        <output class="size-word" for="den-size"></output></label>
+      ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
+      ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿和串门')}
+      ${toggle(
+        'sound',
+        '声音',
+        'speaker',
+        '叫声与呼噜，深夜自动调低',
+        `<input class="volume" type="range" min="0" max="100" step="1" id="den-volume" aria-label="音量">`,
+      )}
+    </section>
+
+    <footer class="foot">
+      <button class="link" type="button" data-act="perch" title="跳到当前窗口的上沿">${icon('window')}<span>跳上窗沿</span></button>
+      <button class="link" type="button" data-act="return" title="${isMac ? '让它回到程序坞旁' : '让它回到任务栏上'}">${icon('taskbar')}<span>${isMac ? '回到程序坞' : '回到任务栏'}</span></button>
+    </footer>
+  </div>
+
+  <div class="view-ticket" hidden>
+    <header class="ticket-head">
+      <button class="pocket-back" type="button" data-ticket-close aria-label="返回主菜单">
+        ${icon('back')}<span>返回</span>
+      </button>
+      <span class="ticket-title">摸喵小票机</span>
+      <button class="ghost ticket-reprint" type="button" data-ticket-reprint title="换一句评语重新打印" aria-label="重新打印">
+        ${icon('refresh')}
+      </button>
+    </header>
+
+    <div class="printer-machine" id="printer-machine" data-phase="idle">
+      <div class="printer-bezel">
+        <div class="printer-top">
+          <i class="printer-led" aria-hidden="true"></i>
+          <span class="printer-status" id="printer-status">准备出纸…</span>
+          <span class="printer-model">MM-58T</span>
+        </div>
+        <div class="printer-slot" aria-hidden="true"></div>
+      </div>
+
+      <div class="printer-tray" id="printer-tray">
+        <div class="ticket-paper" id="ticket-paper">
+          <img id="report-image" alt="摸鱼周报小票">
+          <i class="ticket-glare" aria-hidden="true"></i>
+          <div class="stamp-flyer" aria-hidden="true">${STAMP_SVG}</div>
+          <div class="ticket-sparkles" aria-hidden="true">
+            <i class="sp sp1"></i><i class="sp sp2"></i><i class="sp sp3"></i>
+            <i class="sp sp4"></i><i class="sp sp5"></i><i class="sp sp6"></i>
+          </div>
+        </div>
+      </div>
     </div>
-  </nav>
 
-  <section class="rows" aria-label="偏好">
-    <label class="row" for="den-size" title="拖动即可实时调整桌宠大小">
-      <span class="row-icon">${icon('resize')}</span><span class="row-name">大小</span>
-      <input class="volume size" type="range" min="${Math.round(SIZE_MIN * 100)}" max="${Math.round(SIZE_MAX * 100)}" step="5" id="den-size" aria-label="桌宠大小">
-      <output class="size-word" for="den-size"></output></label>
-    ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
-    ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿')}
-    ${toggle(
-      'sound',
-      '声音',
-      'speaker',
-      '叫声与呼噜，深夜自动调低',
-      `<input class="volume" type="range" min="0" max="100" step="1" id="den-volume" aria-label="音量">`,
-    )}
-  </section>
+    <div class="ticket-actions">
+      <button class="ticket-btn primary" type="button" data-report-copy>${icon('copy')}<span>撕下并复制</span></button>
+      <button class="ticket-btn" type="button" data-report-save>${icon('save')}<span>保存 PNG</span></button>
+    </div>
+  </div>
 
-  <footer class="foot">
-    <button class="link" type="button" data-act="perch" title="跳到当前窗口的上沿">${icon('window')}<span>跳上窗沿</span></button>
-    <button class="link" type="button" data-act="return" title="${isMac ? '让它回到程序坞旁' : '让它回到任务栏上'}">${icon('taskbar')}<span>${isMac ? '回到程序坞' : '回到任务栏'}</span></button>
-  </footer>
+  <div class="view-pocket" hidden>
+    <header class="pocket-head">
+      <button class="pocket-back" type="button" data-pocket-close aria-label="返回主菜单">
+        ${icon('back')}<span>返回</span>
+      </button>
+      <div class="pocket-tabs" role="tablist" aria-label="百宝箱">
+        <button type="button" role="tab" aria-selected="true" data-pocket-tab="wardrobe">衣橱</button>
+        <button type="button" role="tab" aria-selected="false" data-pocket-tab="treasure">图鉴</button>
+      </div>
+    </header>
+
+    <div class="pocket-body">
+      <section class="pocket-pane" data-pocket-pane="wardrobe" aria-label="衣橱">
+        <p class="pocket-lead">自然陪伴会慢慢解锁小配饰</p>
+        <div class="wardrobe-grid">
+          ${(Object.entries(ACCESSORY_META) as [AccessoryId, (typeof ACCESSORY_META)[AccessoryId]][])
+            .map(
+              ([id, item]) => `
+            <button class="wardrobe-card" type="button" data-accessory="${id}" title="${item.hint}">
+              <span class="wardrobe-top">
+                <span class="wardrobe-ico">${icon(ACCESSORY_ICONS[id])}</span>
+                <span class="wardrobe-state">未解锁</span>
+              </span>
+              <strong class="wardrobe-name">${item.label}</strong>
+              <small class="wardrobe-hint">${item.hint}</small>
+              <i class="wardrobe-bar" aria-hidden="true"></i>
+            </button>`,
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="pocket-pane" data-pocket-pane="treasure" hidden aria-label="钓鱼图鉴">
+        <p class="pocket-lead" id="treasure-lead">窗沿垂钓时有概率捞到奇遇小物件</p>
+        <div class="treasure-grid">
+          ${(Object.entries(TREASURE_META) as [TreasureId, (typeof TREASURE_META)[TreasureId]][])
+            .map(
+              ([id, item]) => `
+            <div class="treasure-row" data-treasure="${id}">
+              <span class="treasure-ico">${icon(TREASURE_ICONS[id])}</span>
+              <div class="treasure-copy">
+                <div class="treasure-top"><strong>？？？</strong><em>×0</em></div>
+                <small>${item.hint}</small>
+              </div>
+              <button class="treasure-pin" type="button" data-pin-treasure="${id}" hidden>摆在身旁</button>
+            </div>`,
+            )
+            .join('')}
+        </div>
+      </section>
+    </div>
+  </div>
+
   <div class="toast" role="status" aria-live="polite"></div>
 </div>`;
 }

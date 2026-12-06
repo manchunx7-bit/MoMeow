@@ -56,7 +56,7 @@ function desktop() {
       const cursor = input.cursor ?? { x: 80 + (mouse ? frame % 100 : 0), y: 800 };
       brain.update(dt, { cursor: world.toLocal(cursor.x, cursor.y), cursorKnown: input.cursorKnown, caret: keys ? input.caret : null,
         cursorIdle, cursorSpeed: mouse ? 30 : 0,
-        userIdle: idle, keys, enter: 0, back: 0, space: 0, pointerDown: false, hover: null });
+        userIdle: idle, keys, enter: 0, back: 0, space: 0, text: '', pointerDown: false, hover: null });
       renderer.update(dt, brain.state, world.petScreenX - x);
       if (observe?.()) { frame++; return true; }
     }
@@ -230,7 +230,7 @@ function workAttention(check: Check) {
   check('鼠标静止或尚未出现，眼神跟随编辑器插入点', at(caret));
   const first = desktop();
   first.brain.update(dt, { cursor: { x: 50, y: 150 }, cursorKnown: true, cursorIdle: 0, cursorSpeed: 0,
-    userIdle: 0, keys: 1, caret, pointerDown: false, hover: null, enter: 0, back: 0, space: 0 });
+    userIdle: 0, keys: 1, caret, pointerDown: false, hover: null, enter: 0, back: 0, space: 0, text: '' });
   check('第一下键同时带来鼠标坐标，也优先看实际插入点', first.brain.state.lookAt?.x === first.world.toLocal(caret.x, caret.y).x);
   input.cursorKnown = true;
   const parked = { x: -2200, y: 280 };

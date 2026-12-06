@@ -179,9 +179,13 @@ html.native-panel .den {
 .den.floating {
   position: fixed;
   right: 24px;
-  bottom: 150px;
+  bottom: 24px;
   z-index: 24;
   width: 284px;
+  max-height: calc(100vh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .card {
@@ -206,7 +210,21 @@ html.native-panel .den {
     --pet-deep 0.7s ease,
     --pet-halo 0.7s ease;
 }
-.card > :is(.head, .vitals, .acts, .rows, .foot) {
+.view-main,
+.view-pocket,
+.view-ticket {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.view-main[hidden],
+.view-pocket[hidden],
+.view-ticket[hidden],
+.pocket-pane[hidden] {
+  display: none;
+}
+.view-main > :is(.head, .vitals, .acts, .quick-strip, .rows, .foot) {
   position: relative;
 }
 
@@ -378,6 +396,11 @@ html.native-panel .den {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 .ghost {
   display: grid;
@@ -1029,7 +1052,7 @@ html.native-panel .den {
   transform: none;
 }
 
-.card.offline :is(.acts, .rows, .foot) {
+.card.offline :is(.acts, .quick-strip, .rows, .foot, .pocket-body, .printer-machine, .ticket-actions) {
   opacity: 0.55;
 }
 
@@ -1072,4 +1095,612 @@ html.native-panel .den {
     animation: none !important;
     transition: none !important;
   }
+}
+
+
+/* ———————————————————— 快捷胶囊条（陪学 + 摸鱼小票） ———————————————————— */
+.quick-strip {
+  display: grid;
+  grid-template-columns: 1.32fr 1fr;
+  gap: 7px;
+}
+.den .focus-bar {
+  --progress: 0%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 12px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
+  overflow: hidden;
+  transition: transform 0.15s, background 0.18s, box-shadow 0.2s;
+}
+.den .focus-bar:hover:not(:disabled) {
+  background: var(--glass-hover);
+}
+.den .focus-bar:active:not(:disabled),
+.den .ticket-launch:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.focus-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--progress);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--pet) 22%, transparent), color-mix(in srgb, var(--pet) 36%, transparent));
+  pointer-events: none;
+  transition: width 0.4s ease;
+}
+.focus-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+  color: var(--t-sleep);
+  background: var(--t-sleep-bg);
+  font-size: 13px;
+  flex: none;
+}
+.focus-label {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.focus-meta {
+  position: relative;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.card[data-focus='true'] .focus-bar {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.card[data-focus='true'] .focus-icon {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.card[data-focus='true'] .focus-meta {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--pet) 18%, transparent);
+}
+.den .ticket-launch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--pet) 16%, rgb(255 250 238 / 0.8)), rgb(248 238 220 / 0.72));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 0.5px color-mix(in srgb, var(--pet-deep) 24%, transparent);
+  color: #6b4722;
+  transition: transform 0.15s, filter 0.18s, box-shadow 0.18s;
+}
+.den .ticket-launch:hover:not(:disabled) {
+  filter: brightness(1.03);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 4px 12px -4px color-mix(in srgb, var(--pet-deep) 28%, transparent);
+}
+.ticket-launch-icon {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--pet) 26%, #f4dfc0);
+  color: #8b5620;
+  font-size: 13.5px;
+  flex: none;
+}
+.ticket-launch-text {
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  .den .ticket-launch {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--pet) 20%, rgb(46 42 36 / 0.85)), rgb(38 35 32 / 0.85));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 0.5px color-mix(in srgb, var(--pet) 26%, transparent);
+    color: #f3dcc0;
+  }
+  .ticket-launch-icon {
+    background: color-mix(in srgb, var(--pet) 22%, rgb(68 54 38 / 0.9));
+    color: #ffd38c;
+  }
+}
+
+/* ———————————————————— 摸喵小票机剧场 ———————————————————— */
+.view-ticket.pocket-enter,
+.view-pocket.pocket-enter {
+  animation: pocket-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+@keyframes pocket-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+.ticket-head,
+.pocket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ticket-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+}
+.ticket-reprint {
+  font-size: 15px;
+}
+.printer-machine {
+  display: flex;
+  flex-direction: column;
+}
+.printer-bezel {
+  position: relative;
+  z-index: 2;
+  padding: 8px 10px 7px;
+  border-radius: 12px 12px 9px 9px;
+  background: linear-gradient(180deg, #353038, #242026);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 4px 12px -4px rgb(0 0 0 / 0.35);
+  color: #f5efe6;
+}
+.printer-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.printer-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8a837b;
+  transition: background 0.2s, box-shadow 0.2s;
+  flex: none;
+}
+.printer-machine[data-phase='printing'] .printer-led,
+.printer-machine[data-phase='stamping'] .printer-led {
+  background: #f5b642;
+  box-shadow: 0 0 8px #f5b642;
+  animation: led-pulse 0.36s ease-in-out infinite alternate;
+}
+.printer-machine[data-phase='ready'] .printer-led {
+  background: #5cd68d;
+  box-shadow: 0 0 8px rgb(92 214 141 / 0.75);
+}
+@keyframes led-pulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+.printer-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #efe7dc;
+}
+.printer-model {
+  font-family: 'Cascadia Mono', 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: rgb(255 255 255 / 0.45);
+}
+.printer-slot {
+  height: 5px;
+  margin-top: 7px;
+  border-radius: 99px;
+  background: #0d0b0e;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.85), 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.printer-tray {
+  position: relative;
+  z-index: 1;
+  max-height: 292px;
+  margin: -4px 4px 0;
+  padding: 6px 5px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border-radius: 0 0 12px 12px;
+  background: var(--surface);
+  box-shadow: inset 0 5px 8px -5px rgb(0 0 0 / 0.24), inset 0 0 0 1px var(--line);
+}
+.printer-machine[data-phase='printing'] .printer-tray {
+  overflow-y: hidden;
+}
+.ticket-paper {
+  position: relative;
+  border-radius: 7px;
+  transform-origin: center top;
+  transform: perspective(680px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.18s ease-out;
+  will-change: transform;
+}
+.ticket-paper img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 6px 12px rgb(32 24 18 / 0.16));
+}
+.ticket-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgb(255 255 255 / 0.26), transparent 58%);
+  transition: opacity 0.2s;
+}
+.printer-machine[data-phase='ready'] .ticket-paper:hover .ticket-glare {
+  opacity: 1;
+}
+.printer-machine[data-phase='printing'] .ticket-paper {
+  animation: paper-feed 1.02s cubic-bezier(0.22, 0.72, 0.28, 1) both;
+}
+.printer-machine[data-phase='stamping'] .ticket-paper {
+  animation: paper-recoil 0.28s ease-out;
+}
+.ticket-paper.tearing {
+  animation: paper-tear 0.52s cubic-bezier(0.22, 0.85, 0.36, 1);
+}
+@keyframes paper-feed {
+  0% { transform: translateY(-92%); opacity: 0.7; }
+  16% { transform: translateY(-76%); opacity: 1; }
+  22% { transform: translateY(-74%); }
+  36% { transform: translateY(-54%); }
+  42% { transform: translateY(-52%); }
+  58% { transform: translateY(-30%); }
+  64% { transform: translateY(-28%); }
+  82% { transform: translateY(-8%); }
+  88% { transform: translateY(-6%); }
+  100% { transform: translateY(0%); }
+}
+@keyframes paper-recoil {
+  0% { transform: translateY(0); }
+  28% { transform: translateY(3px) scale(0.992); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes paper-tear {
+  0% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(11px) rotate(-1.6deg); }
+  65% { transform: translateY(4px) rotate(0.6deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+.stamp-flyer {
+  display: none;
+  position: absolute;
+  left: 86.98%;
+  top: 76.30%;
+  width: 13.02%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(-13deg);
+}
+.stamp-flyer svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.printer-machine[data-phase='stamping'] .stamp-flyer {
+  display: block;
+  animation: stamp-slam 0.28s cubic-bezier(0.18, 0.88, 0.32, 1) forwards;
+}
+@keyframes stamp-slam {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.5) rotate(-28deg);
+  }
+  58% {
+    opacity: 0.94;
+    transform: translate(-50%, -50%) scale(0.92) rotate(-11deg);
+  }
+  100% {
+    opacity: 0.84;
+    transform: translate(-50%, -50%) scale(1) rotate(-12.6deg);
+  }
+}
+.ticket-sparkles {
+  position: absolute;
+  left: 86.98%;
+  top: 76.30%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.ticket-sparkles .sp {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: #f5b642;
+  opacity: 0;
+}
+.printer-machine[data-phase='stamping'] .ticket-sparkles .sp,
+.ticket-paper.tearing .ticket-sparkles .sp {
+  animation: sparkle-burst 0.55s ease-out forwards;
+}
+.ticket-sparkles .sp1 { --tx: -24px; --ty: -20px; }
+.ticket-sparkles .sp2 { --tx: 22px; --ty: -22px; background: #e86b58; }
+.ticket-sparkles .sp3 { --tx: -28px; --ty: 8px; }
+.ticket-sparkles .sp4 { --tx: 26px; --ty: 12px; background: #e86b58; }
+.ticket-sparkles .sp5 { --tx: -6px; --ty: -30px; }
+.ticket-sparkles .sp6 { --tx: 4px; --ty: 26px; }
+@keyframes sparkle-burst {
+  0% { opacity: 1; transform: translate(0, 0) scale(0.4); }
+  100% { opacity: 0; transform: translate(var(--tx), var(--ty)) scale(1.1); }
+}
+
+/* ———————————————————— 二级百宝箱（衣橱 / 图鉴） ———————————————————— */
+.den .pocket-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px 0 5px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s;
+}
+.den .pocket-back:hover:not(:disabled) {
+  background: var(--glass-hover);
+  color: var(--ink);
+}
+.pocket-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.den .pocket-tabs button {
+  padding: 4px 11px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.den .pocket-tabs button[aria-selected='true'] {
+  background: var(--card-solid);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+}
+.pocket-lead {
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.wardrobe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.den .wardrobe-card {
+  --p: 0%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 12px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
+  text-align: left;
+  overflow: hidden;
+  transition: background 0.15s, transform 0.14s, box-shadow 0.18s;
+}
+.den .wardrobe-card:hover:not(:disabled) {
+  background: var(--glass-hover);
+  transform: translateY(-1px);
+}
+.den .wardrobe-card.equipped {
+  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--accent) 55%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.den .wardrobe-card.locked {
+  opacity: 0.72;
+}
+.wardrobe-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wardrobe-ico {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+}
+.wardrobe-card.equipped .wardrobe-ico {
+  background: color-mix(in srgb, var(--pet) 24%, transparent);
+  color: var(--accent);
+}
+.wardrobe-state {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.wardrobe-card.equipped .wardrobe-state {
+  color: var(--accent);
+}
+.wardrobe-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.wardrobe-hint {
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1.25;
+}
+.wardrobe-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2.5px;
+  margin-top: 2px;
+  border-radius: 99px;
+  background: var(--surface-hover);
+  overflow: hidden;
+}
+.wardrobe-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p);
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+.wardrobe-card.locked .wardrobe-bar::after {
+  opacity: 0.7;
+}
+
+.treasure-grid {
+  display: grid;
+  gap: 6px;
+}
+.treasure-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 11px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
+}
+.treasure-ico {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--faint);
+  font-size: 16px;
+}
+.treasure-row.found .treasure-ico {
+  background: color-mix(in srgb, var(--pet) 22%, transparent);
+  color: var(--accent);
+}
+.treasure-copy {
+  min-width: 0;
+}
+.treasure-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.treasure-top strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.treasure-row.found .treasure-top strong {
+  color: var(--ink);
+}
+.treasure-top em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.treasure-row.found .treasure-top em {
+  color: var(--accent);
+  font-weight: 600;
+}
+.treasure-copy small {
+  display: block;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.den .treasure-pin {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s;
+}
+.den .treasure-pin:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.den .treasure-pin.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.ticket-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.den .ticket-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 33px;
+  border-radius: 10px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s, transform 0.14s;
+}
+.den .ticket-btn:hover:not(:disabled) {
+  background: var(--glass-hover);
+}
+.den .ticket-btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.den .ticket-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent);
 }

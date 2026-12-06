@@ -1180,7 +1180,7 @@ export class HandoverPlayer {
   }
 }
 
-function drawImpactBurst(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number) {
+export function drawImpactBurst(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -1256,7 +1256,7 @@ function drawFishSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, s:
   ctx.restore();
 }
 
-function drawFloatingHearts(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, alpha: number, t: number) {
+export function drawFloatingHearts(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, alpha: number, t: number) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -1277,7 +1277,7 @@ function drawFloatingHearts(ctx: CanvasRenderingContext2D, x: number, y: number,
   ctx.restore();
 }
 
-function drawAngerVein(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, alpha: number) {
+export function drawAngerVein(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, alpha: number) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -1295,7 +1295,7 @@ function drawAngerVein(ctx: CanvasRenderingContext2D, x: number, y: number, s: n
   ctx.restore();
 }
 
-function drawComicBubble(
+export function drawComicBubble(
   ctx: CanvasRenderingContext2D,
   anchorX: number,
   anchorY: number,

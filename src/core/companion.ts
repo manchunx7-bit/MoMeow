@@ -1,0 +1,367 @@
+import type { AccessoryId, FishingPrize, TreasureId, WardrobeState } from '../pets/types';
+
+export interface TreasureMeta {
+  label: string;
+  story: string;
+  hint: string;
+}
+
+export const TREASURE_META: Record<TreasureId, TreasureMeta> = {
+  wetSlipper: {
+    label: '湿拖鞋',
+    story: '一只湿漉漉的拖鞋，猫猫一脸嫌弃却偷偷留着。',
+    hint: '窗沿钓鱼偶遇',
+  },
+  driftBottle: {
+    label: '迷你漂流瓶',
+    story: '里面卷着半张小纸条，像是写给摸鱼搭子的悄悄话。',
+    hint: '窗沿钓鱼偶遇',
+  },
+  glowStar: {
+    label: '发光星星',
+    story: '从桌面水面捞上来的微光小星，晚上会微微发亮。',
+    hint: '窗沿钓鱼偶遇',
+  },
+  octopus: {
+    label: '小章鱼',
+    story: '软乎乎的粉红小章鱼，被爪子戳一下会轻轻晃触手。',
+    hint: '窗沿钓鱼偶遇',
+  },
+  otherCatTail: {
+    label: '神秘猫尾',
+    story: '不知道哪只隔壁搭子丢在池塘边的毛绒尾巴……',
+    hint: '窗沿钓鱼偶遇',
+  },
+};
+
+export interface AccessoryMeta {
+  label: string;
+  hint: string;
+  seasonal?: 'night' | 'holiday';
+  goal?: { kind: 'fish' | 'facepaw' | 'star'; target: number };
+}
+
+export const ACCESSORY_META: Record<AccessoryId, AccessoryMeta> = {
+  strawHat: {
+    label: '小草帽',
+    hint: '钓鱼 10 次解锁',
+    goal: { kind: 'fish', target: 10 },
+  },
+  sunglasses: {
+    label: '酷墨镜',
+    hint: '连按退格捂脸 20 次解锁',
+    goal: { kind: 'facepaw', target: 20 },
+  },
+  starCharm: {
+    label: '星星挂件',
+    hint: '钓到发光星星解锁',
+    goal: { kind: 'star', target: 1 },
+  },
+  sleepCap: {
+    label: '小睡帽',
+    hint: '凌晨 1–6 点自动戴上',
+    seasonal: 'night',
+  },
+  festivalBow: {
+    label: '节日蝴蝶结',
+    hint: '节日当天自动出现',
+    seasonal: 'holiday',
+  },
+};
+
+export interface WeekStats {
+  keysPeak: number;
+  facepawCount: number;
+  cupsPushed: number;
+  bugsCaught: number;
+  fishTrips: number;
+  latestCompanionAt: number | null;
+  focusRounds: number;
+  visits: number;
+}
+
+export interface CompanionTotals {
+  fishTrips: number;
+  facepawCount: number;
+}
+
+export interface CompanionSave {
+  weekKey: string;
+  week: WeekStats;
+  totals: CompanionTotals;
+  treasureCounts: Record<TreasureId, number>;
+  unlockedAccessories: AccessoryId[];
+  equippedAccessory: AccessoryId | null;
+  displayedTreasure: TreasureId | null;
+}
+
+export interface CompanionPanelState {
+  weekKey: string;
+  week: WeekStats;
+  totals: CompanionTotals;
+  treasureCounts: Record<TreasureId, number>;
+  unlockedAccessories: AccessoryId[];
+  availableAccessories: AccessoryId[];
+  equippedAccessory: AccessoryId | null;
+  autoAccessory: 'sleepCap' | 'festivalBow' | null;
+  seasonalDismissed: boolean;
+  displayedTreasure: TreasureId | null;
+}
+
+const TREASURES = Object.keys(TREASURE_META) as TreasureId[];
+const ACCESSORIES = Object.keys(ACCESSORY_META) as AccessoryId[];
+
+function dayStamp(at: Date): string {
+  return [
+    at.getFullYear(),
+    String(at.getMonth() + 1).padStart(2, '0'),
+    String(at.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function weekKey(at: Date): string {
+  const day = at.getDay() || 7;
+  const monday = new Date(at.getFullYear(), at.getMonth(), at.getDate() - day + 1);
+  return dayStamp(monday);
+}
+
+function blankWeek(): WeekStats {
+  return {
+    keysPeak: 0,
+    facepawCount: 0,
+    cupsPushed: 0,
+    bugsCaught: 0,
+    fishTrips: 0,
+    latestCompanionAt: null,
+    focusRounds: 0,
+    visits: 0,
+  };
+}
+
+function normalizedWeek(value?: Partial<WeekStats>): WeekStats {
+  const blank = blankWeek();
+  const number = (candidate: number | undefined, fallback: number) =>
+    Number.isFinite(candidate) ? candidate! : fallback;
+  return {
+    keysPeak: Math.max(0, number(value?.keysPeak, blank.keysPeak)),
+    facepawCount: Math.max(0, Math.round(number(value?.facepawCount, blank.facepawCount))),
+    cupsPushed: Math.max(0, Math.round(number(value?.cupsPushed, blank.cupsPushed))),
+    bugsCaught: Math.max(0, Math.round(number(value?.bugsCaught, blank.bugsCaught))),
+    fishTrips: Math.max(0, Math.round(number(value?.fishTrips, blank.fishTrips))),
+    latestCompanionAt: Number.isFinite(value?.latestCompanionAt)
+      ? value!.latestCompanionAt!
+      : blank.latestCompanionAt,
+    focusRounds: Math.max(0, Math.round(number(value?.focusRounds, blank.focusRounds))),
+    visits: Math.max(0, Math.round(number(value?.visits, blank.visits))),
+  };
+}
+
+function validTreasure(id: unknown): id is TreasureId {
+  return typeof id === 'string' && TREASURES.includes(id as TreasureId);
+}
+
+function validAccessory(id: unknown): id is AccessoryId {
+  return typeof id === 'string' && ACCESSORIES.includes(id as AccessoryId);
+}
+
+function isHoliday(at: Date): boolean {
+  const month = at.getMonth() + 1;
+  const day = at.getDate();
+  return (
+    (month === 1 && day === 1) ||
+    (month === 2 && day === 14) ||
+    (month === 5 && day === 1) ||
+    (month === 10 && day === 31) ||
+    (month === 12 && (day === 24 || day === 25 || day === 31))
+  );
+}
+
+export class CompanionBook {
+  private data: CompanionSave;
+  private dismissedAutoKey: string | null = null;
+
+  constructor(saved?: Partial<CompanionSave>) {
+    const now = new Date();
+    const currentWeek = weekKey(now);
+    const storedWeek = saved?.weekKey === currentWeek ? normalizedWeek(saved.week) : blankWeek();
+    const unlocked = Array.from(
+      new Set((saved?.unlockedAccessories ?? []).filter((id) => validAccessory(id) && id !== 'sleepCap' && id !== 'festivalBow')),
+    );
+    const totals = {
+      fishTrips: Math.max(
+        0,
+        Math.round(Number.isFinite(saved?.totals?.fishTrips) ? saved!.totals!.fishTrips! : saved?.week?.fishTrips ?? 0),
+      ),
+      facepawCount: Math.max(
+        0,
+        Math.round(
+          Number.isFinite(saved?.totals?.facepawCount) ? saved!.totals!.facepawCount! : saved?.week?.facepawCount ?? 0,
+        ),
+      ),
+    };
+    const treasureCounts = Object.fromEntries(
+      TREASURES.map((id) => [
+        id,
+        Number.isFinite(saved?.treasureCounts?.[id]) ? Math.max(0, Math.round(saved!.treasureCounts![id]!)) : 0,
+      ]),
+    ) as Record<TreasureId, number>;
+    const equipped = validAccessory(saved?.equippedAccessory) && (unlocked as AccessoryId[]).includes(saved.equippedAccessory)
+      ? saved.equippedAccessory
+      : null;
+    const displayed =
+      validTreasure(saved?.displayedTreasure) && treasureCounts[saved.displayedTreasure] > 0
+        ? saved.displayedTreasure
+        : null;
+    this.data = {
+      weekKey: currentWeek,
+      week: storedWeek,
+      totals,
+      treasureCounts,
+      unlockedAccessories: unlocked,
+      equippedAccessory: equipped,
+      displayedTreasure: displayed,
+    };
+    this.ensureUnlocks();
+  }
+
+  private autoKey(at: Date): { item: 'sleepCap' | 'festivalBow'; key: string } | null {
+    const h = at.getHours();
+    if (h >= 1 && h < 6) return { item: 'sleepCap', key: `night:${dayStamp(at)}` };
+    if (isHoliday(at)) return { item: 'festivalBow', key: `holiday:${dayStamp(at)}` };
+    return null;
+  }
+
+  currentAutoAccessory(at: Date): 'sleepCap' | 'festivalBow' | null {
+    return this.autoKey(at)?.item ?? null;
+  }
+
+  get snapshot(): CompanionSave {
+    return {
+      weekKey: this.data.weekKey,
+      week: { ...this.data.week },
+      totals: { ...this.data.totals },
+      treasureCounts: { ...this.data.treasureCounts },
+      unlockedAccessories: [...this.data.unlockedAccessories],
+      equippedAccessory: this.data.equippedAccessory,
+      displayedTreasure: this.data.displayedTreasure,
+    };
+  }
+
+  get panelState(): CompanionPanelState {
+    const now = new Date();
+    const auto = this.autoKey(now);
+    const available: AccessoryId[] = [...this.data.unlockedAccessories];
+    if (auto && !available.includes(auto.item)) available.push(auto.item);
+    return {
+      weekKey: this.data.weekKey,
+      week: { ...this.data.week },
+      totals: { ...this.data.totals },
+      treasureCounts: { ...this.data.treasureCounts },
+      unlockedAccessories: [...this.data.unlockedAccessories],
+      availableAccessories: available,
+      equippedAccessory: this.data.equippedAccessory,
+      autoAccessory: auto?.item ?? null,
+      seasonalDismissed: !!(auto && this.dismissedAutoKey === auto.key),
+      displayedTreasure: this.data.displayedTreasure,
+    };
+  }
+
+  observe(at: number, active: boolean) {
+    if (!active) return;
+    this.data.week.latestCompanionAt = at;
+  }
+
+  recordKeys(peak: number) {
+    if (Number.isFinite(peak)) this.data.week.keysPeak = Math.max(this.data.week.keysPeak, peak);
+    this.ensureUnlocks();
+  }
+
+  recordFishingTrip() {
+    this.data.week.fishTrips += 1;
+    this.data.totals.fishTrips += 1;
+    this.ensureUnlocks();
+  }
+
+  recordFacepaw() {
+    this.data.week.facepawCount += 1;
+    this.data.totals.facepawCount += 1;
+    this.ensureUnlocks();
+  }
+
+  recordCupPush() {
+    this.data.week.cupsPushed += 1;
+  }
+
+  recordBug() {
+    this.data.week.bugsCaught += 1;
+  }
+
+  recordFocusRound() {
+    this.data.week.focusRounds += 1;
+  }
+
+  recordVisit() {
+    this.data.week.visits += 1;
+  }
+
+  recordTreasure(prize: FishingPrize) {
+    if (!validTreasure(prize)) return;
+    const firstFind = this.data.treasureCounts[prize] === 0;
+    this.data.treasureCounts[prize] += 1;
+    if (this.data.displayedTreasure === null || firstFind) {
+      this.data.displayedTreasure = prize;
+    }
+    this.ensureUnlocks();
+  }
+
+  setDisplayedTreasure(id: TreasureId | null): boolean {
+    if (id === null) {
+      this.data.displayedTreasure = null;
+      return true;
+    }
+    if (!validTreasure(id) || this.data.treasureCounts[id] <= 0) return false;
+    this.data.displayedTreasure = id;
+    return true;
+  }
+
+  equip(id: AccessoryId | null): boolean {
+    const auto = this.autoKey(new Date());
+    if (id === null) {
+      this.data.equippedAccessory = null;
+      if (auto) this.dismissedAutoKey = auto.key;
+      return true;
+    }
+    if (auto && id === auto.item) {
+      this.dismissedAutoKey = null;
+      this.data.equippedAccessory = null;
+      return true;
+    }
+    if (!this.data.unlockedAccessories.includes(id)) return false;
+    this.data.equippedAccessory = id;
+    this.dismissedAutoKey = null;
+    return true;
+  }
+
+  wardrobe(at: Date, focusMode: boolean): WardrobeState {
+    if (focusMode) return { item: 'focusGlasses' };
+    if (this.data.equippedAccessory) return { item: this.data.equippedAccessory };
+    const auto = this.autoKey(at);
+    if (auto && this.dismissedAutoKey !== auto.key) return { item: auto.item };
+    return { item: null };
+  }
+
+  private ensureUnlocks() {
+    const unlock = (id: AccessoryId, condition: boolean) => {
+      if (condition && !this.data.unlockedAccessories.includes(id)) this.data.unlockedAccessories.push(id);
+    };
+    unlock('strawHat', this.data.totals.fishTrips >= 10);
+    unlock('sunglasses', this.data.totals.facepawCount >= 20);
+    unlock('starCharm', this.data.treasureCounts.glowStar > 0);
+  }
+}
+
+export function formatCompanionTime(at: number | null): string {
+  if (!at) return '还没熬过夜';
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}

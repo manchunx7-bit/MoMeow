@@ -1,5 +1,6 @@
 import type { Needs, Settings } from '../core/brain';
-import type { Activity, Expression } from '../pets/types';
+import type { CompanionPanelState } from '../core/companion';
+import type { AccessoryId, Activity, Expression, TreasureId } from '../pets/types';
 import type { OverlayMode } from '../platform/types';
 
 export const idleChoices = [
@@ -10,14 +11,30 @@ export const idleChoices = [
   [300, '5 分钟'],
 ] as const;
 export type PetAction =
-  'stroke' | 'treat' | 'laser' | 'cupPush' | 'fishing' | 'cardboardBox' | 'threatClose' | 'sleep' | 'wake' | 'perch' | 'return' | 'show' | 'hide';
+  | 'stroke'
+  | 'treat'
+  | 'laser'
+  | 'cupPush'
+  | 'fishing'
+  | 'cardboardBox'
+  | 'threatClose'
+  | 'focus'
+  | 'ticketCelebrate'
+  | 'sleep'
+  | 'wake'
+  | 'perch'
+  | 'return'
+  | 'show'
+  | 'hide';
 export type BooleanSetting = Exclude<keyof Settings, 'volume' | 'idleBeforeRoam' | 'size'>;
 export type PanelCommand =
   | { type: 'read' }
   | { type: 'act'; action: PetAction }
   | { type: 'set'; key: BooleanSetting; value: boolean }
   | { type: 'set'; key: 'volume' | 'idleBeforeRoam' | 'size'; value: number }
-  | { type: 'pet'; id: string };
+  | { type: 'pet'; id: string }
+  | { type: 'equip'; id: AccessoryId | null }
+  | { type: 'treasure'; id: TreasureId | null };
 
 export interface PanelState {
   petId: string;
@@ -27,6 +44,9 @@ export interface PanelState {
   visible: boolean;
   needs: Needs;
   settings: Settings;
+  companion: CompanionPanelState;
+  focusMode: boolean;
+  focusRemaining: number;
 }
 export interface PanelReply {
   state: PanelState;

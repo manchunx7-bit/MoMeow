@@ -1,4 +1,5 @@
 import type { Brain } from '../core/brain';
+import { ACCESSORY_META, TREASURE_META } from '../core/companion';
 import type { World } from '../core/world';
 import type { Platform } from '../platform/types';
 import { getPet, PETS } from '../pets/registry';
@@ -20,6 +21,10 @@ export function createPanelController(
 ): RequestPanel {
   async function interact(action: PetAction, visible: boolean): Promise<Result> {
     const name = getPet(getPetId()).name;
+    if (action === 'ticketCelebrate') {
+      if (visible) brain.celebrateTicket();
+      return {};
+    }
     if (action === 'show' || action === 'hide') {
       if (action === 'hide' && brain.overlayMode !== 'off')
         return { notice: `等这轮游戏结束，再收起${name}吧。` };
@@ -27,6 +32,8 @@ export function createPanelController(
       return { notice: action === 'show' ? `${name}回到桌面了。` : `已收起${name}，随时可以叫它回来。` };
     }
     if (!visible) await platform.setPetVisible(true);
+    if (brain.focusMode && action !== 'focus')
+      return { notice: '陪学进行中，先结束这一轮再玩吧。' };
     switch (action) {
       case 'stroke':
         if (brain.state.activity === 'sleep') return { notice: '它睡得正香，想和它玩可以先叫醒它。' };
@@ -47,6 +54,11 @@ export function createPanelController(
         return brain.cupPushNow() ? { desktop: 'cupPush' } : { notice: '试试打开一扇普通窗口，并在上沿留点空间。' };
       case 'fishing':
         return brain.fishingNow() ? { desktop: 'fishing' } : { notice: '找一扇大一点的窗口，它要把鱼线垂到窗面上。' };
+      case 'focus': {
+        const wasOn = brain.focusMode;
+        if (!brain.toggleFocusMode()) return { notice: '等它结束手头动作，再开启陪学模式吧。' };
+        return { notice: wasOn ? '陪学模式收好啦。' : '陪学模式开始，猫会戴上眼镜安静陪你。' };
+      }
       case 'cardboardBox':
         if (brain.cardboardBoxNow()) return { desktop: 'cardboardBox' };
         if (brain.cardboardBoxState) return { notice: `这只纸箱里已经有${name}了。` };
@@ -92,6 +104,14 @@ export function createPanelController(
           result = { desktop: 'handover', notice: `${getPet(command.id).name}来接班啦～` };
         }
       }
+    } else if (command.type === 'equip') {
+      if (!brain.equipAccessory(command.id)) throw new Error('这件小饰品还没有解锁');
+      persist();
+      result = { notice: command.id ? `已戴上${ACCESSORY_META[command.id].label}。` : '已摘下小饰品。' };
+    } else if (command.type === 'treasure') {
+      if (!brain.setDisplayedTreasure(command.id)) throw new Error('这个宝物还没有钓到过');
+      persist();
+      result = { notice: command.id ? `已把「${TREASURE_META[command.id].label}」摆在脚边。` : '已收起脚边小摆件。' };
     } else if (command.type === 'set') {
       const { key, value } = command;
       if (key === 'volume' && typeof value === 'number' && Number.isFinite(value)) {
@@ -126,6 +146,9 @@ export function createPanelController(
         mode: brain.overlayMode,
         needs: { ...brain.needs },
         settings: { ...brain.settings },
+        companion: brain.companionState,
+        focusMode: brain.focusMode,
+        focusRemaining: brain.focusRemaining,
       },
     };
   };

@@ -1,6 +1,8 @@
 import './panel.css';
 import { getPet } from '../pets/registry';
-import type { Activity } from '../pets/types';
+import { FOCUS_BREAK } from '../core/brain';
+import { ACCESSORY_META, TREASURE_META } from '../core/companion';
+import type { AccessoryId, Activity, TreasureId } from '../pets/types';
 import { makeAvatar, paintStill } from './avatar';
 import { icon } from './icons';
 import {
@@ -12,8 +14,10 @@ import {
   type PetAction,
   type RequestPanel,
 } from './model';
+import { playPrinterSfx } from './printer-sfx';
 import { gauges, template } from './template';
 import { paintTheme } from './themes';
+import { copyWeeklyTicket, makeWeeklyTicket, saveWeeklyTicket, type WeeklyTicket } from './report';
 
 const activityLabels: Record<Activity, string> = {
   idle: '安静陪着你',
@@ -45,6 +49,16 @@ const activityLabels: Record<Activity, string> = {
   fishing: '在窗沿上钓鱼',
 };
 
+type ActiveView = 'main' | 'pocket' | 'ticket';
+type PocketTab = 'wardrobe' | 'treasure';
+
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
 export function mountPanel(
   root: HTMLElement,
   request: RequestPanel,
@@ -54,22 +68,41 @@ export function mountPanel(
   root.innerHTML = template();
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const card = find('.card'),
+    viewMain = find('.view-main'),
+    viewPocket = find('.view-pocket'),
+    viewTicket = find('.view-ticket'),
     status = find('#activity'),
     toast = find('.toast');
   const stroke = find<HTMLButtonElement>('.tile.stroke'),
     rest = find<HTMLButtonElement>('.tile.sleep'),
     laser = find<HTMLButtonElement>('.tile.laser'),
+    focusBar = find<HTMLButtonElement>('.focus-bar'),
+    focusLabel = find('.focus-label'),
+    focusMeta = find('.focus-meta'),
     visibility = find<HTMLButtonElement>('.visibility');
   const volume = find<HTMLInputElement>('#den-volume');
   const sizer = find<HTMLInputElement>('#den-size'),
     sizeWord = find<HTMLOutputElement>('.size-word');
   const settings = [...root.querySelectorAll<HTMLInputElement>('input[data-setting]')];
+  const wardrobeCards = [...root.querySelectorAll<HTMLButtonElement>('button[data-accessory]')];
+  const treasureRows = [...root.querySelectorAll<HTMLElement>('.treasure-row[data-treasure]')];
+  const treasureLead = find('#treasure-lead');
+  const pocketTabs = [...root.querySelectorAll<HTMLButtonElement>('[data-pocket-tab]')];
+  const pocketPanes = [...root.querySelectorAll<HTMLElement>('[data-pocket-pane]')];
+  const printerMachine = find('#printer-machine'),
+    printerStatus = find('#printer-status'),
+    printerTray = find('#printer-tray'),
+    ticketPaper = find('#ticket-paper'),
+    reportImage = find<HTMLImageElement>('#report-image'),
+    reprintBtn = find<HTMLButtonElement>('[data-ticket-reprint]');
   const actions = [...root.querySelectorAll<HTMLButtonElement>('button[data-act]')];
   const pickers = [...root.querySelectorAll<HTMLButtonElement>('button[data-pet]')];
   const setAvatar = makeAvatar(find<HTMLCanvasElement>('.avatar-pet'));
   const switcher = find<HTMLButtonElement>('.pet-switch'),
     list = root.querySelector<HTMLElement>('.pet-list');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let facesPainted = false;
+
   function showList(open: boolean) {
     if (!list || list.hidden === !open) return;
     list.hidden = !open;
@@ -80,6 +113,7 @@ export function mountPanel(
     }
     if (open) list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
+
   let state: PanelState | undefined,
     mutating = false,
     polling = false,
@@ -87,6 +121,129 @@ export function mountPanel(
     online = false,
     toastTimer = 0,
     editingVolume = false;
+  let activeView: ActiveView = 'main';
+  let pocketTab: PocketTab = 'wardrobe';
+  let ticketVariant = 0;
+  let weeklyTicket: WeeklyTicket | null = null;
+  let printTimers: number[] = [];
+  let tearTimer = 0;
+
+  function clearPrintTimers() {
+    for (const id of printTimers) clearTimeout(id);
+    printTimers = [];
+  }
+
+  function resetTicketTilt() {
+    ticketPaper.style.removeProperty('--rx');
+    ticketPaper.style.removeProperty('--ry');
+    ticketPaper.style.removeProperty('--gx');
+    ticketPaper.style.removeProperty('--gy');
+  }
+
+  function sfxPrefs() {
+    return {
+      enabled: state?.settings.sound ?? true,
+      volume: state?.settings.volume ?? 0.6,
+    };
+  }
+
+  function printTicket(nextVariant: boolean) {
+    if (!state) return;
+    clearPrintTimers();
+    clearTimeout(tearTimer);
+    ticketPaper.classList.remove('tearing');
+    resetTicketTilt();
+    if (nextVariant) ticketVariant += 1;
+
+    weeklyTicket = makeWeeklyTicket(state.petId, state.companion, ticketVariant);
+    printerTray.scrollTop = 0;
+
+    if (reducedMotion.matches) {
+      reportImage.src = weeklyTicket.dataUrl;
+      printerMachine.dataset.phase = 'ready';
+      printerStatus.textContent = `本周称号 · ${weeklyTicket.badgeTitle}`;
+      reprintBtn.disabled = false;
+      return;
+    }
+
+    const { enabled, volume: vol } = sfxPrefs();
+    reprintBtn.disabled = true;
+    reportImage.src = weeklyTicket.cleanUrl;
+    printerMachine.dataset.phase = 'idle';
+    void printerMachine.offsetWidth;
+    printerMachine.dataset.phase = 'printing';
+    printerStatus.textContent = '正在打印本周小票…';
+    playPrinterSfx('feed', enabled, vol);
+
+    const tStamp = window.setTimeout(() => {
+      if (activeView !== 'ticket') return;
+      printerMachine.dataset.phase = 'stamping';
+      printerStatus.textContent = '盖下猫爪认证章…';
+      playPrinterSfx('stamp', enabled, vol);
+    }, 1050);
+
+    const tReady = window.setTimeout(() => {
+      if (activeView !== 'ticket' || !weeklyTicket) return;
+      reportImage.src = weeklyTicket.dataUrl;
+      printerMachine.dataset.phase = 'ready';
+      printerStatus.textContent = `本周称号 · ${weeklyTicket.badgeTitle}`;
+      reprintBtn.disabled = false;
+    }, 1350);
+
+    printTimers.push(tStamp, tReady);
+  }
+
+  function playTearFeedback() {
+    const { enabled, volume: vol } = sfxPrefs();
+    playPrinterSfx('tear', enabled, vol);
+    clearTimeout(tearTimer);
+    ticketPaper.classList.remove('tearing');
+    void ticketPaper.offsetWidth;
+    ticketPaper.classList.add('tearing');
+    if (weeklyTicket) {
+      printerStatus.textContent = '已撕下小票！';
+      tearTimer = window.setTimeout(() => {
+        ticketPaper.classList.remove('tearing');
+        if (weeklyTicket && printerMachine.dataset.phase === 'ready') {
+          printerStatus.textContent = `本周称号 · ${weeklyTicket.badgeTitle}`;
+        }
+      }, 620);
+    }
+    void request({ type: 'act', action: 'ticketCelebrate' }).catch(() => {});
+  }
+
+  function setView(nextView: ActiveView, tab: PocketTab = pocketTab) {
+    activeView = nextView;
+    pocketTab = tab;
+    if (nextView !== 'main') showList(false);
+    if (nextView !== 'ticket') {
+      clearPrintTimers();
+      clearTimeout(tearTimer);
+      ticketPaper.classList.remove('tearing');
+      resetTicketTilt();
+    }
+
+    viewMain.hidden = nextView !== 'main';
+    viewPocket.hidden = nextView !== 'pocket';
+    viewTicket.hidden = nextView !== 'ticket';
+
+    if (nextView === 'pocket') {
+      viewPocket.classList.remove('pocket-enter');
+      void viewPocket.offsetWidth;
+      viewPocket.classList.add('pocket-enter');
+      for (const btn of pocketTabs) {
+        btn.setAttribute('aria-selected', String(btn.dataset.pocketTab === tab));
+      }
+      for (const pane of pocketPanes) {
+        pane.hidden = pane.dataset.pocketPane !== tab;
+      }
+    } else if (nextView === 'ticket') {
+      viewTicket.classList.remove('pocket-enter');
+      void viewTicket.offsetWidth;
+      viewTicket.classList.add('pocket-enter');
+      printTicket(false);
+    }
+  }
 
   function announce(text: string) {
     clearTimeout(toastTimer);
@@ -102,7 +259,6 @@ export function mountPanel(
     sizer.style.setProperty('--level', `${((percent - min) / (max - min)) * 100}%`);
     sizeWord.value = percent <= 55 ? '小巧' : percent <= 70 ? '适中' : percent <= 85 ? '大只' : '超大';
   }
-  // 拖动时实时预览：同一时刻只发一个请求，松手时一定落到最终值。
   let wantedSize: number | null = null,
     editingSize = false;
   function flushSize() {
@@ -117,6 +273,10 @@ export function mountPanel(
     pickers.forEach((button) => (button.disabled = !ready));
     if (list) switcher.disabled = !ready;
     settings.forEach((input) => (input.disabled = !ready));
+    wardrobeCards.forEach((button) => (button.disabled = !ready || button.dataset.locked === 'true'));
+    root.querySelectorAll<HTMLButtonElement>('[data-pin-treasure]').forEach((button) => {
+      button.disabled = !ready;
+    });
     volume.disabled = !ready || !state?.settings.sound;
     sizer.disabled = !online || !state;
     card.classList.toggle('offline', !online);
@@ -129,6 +289,89 @@ export function mountPanel(
     button.querySelector('.tile-icon')!.innerHTML = icon(glyph);
     button.querySelector('.tile-name')!.textContent = name;
   }
+
+  function goalProgress(id: AccessoryId, next: PanelState): { ratio: number; text: string } {
+    const meta = ACCESSORY_META[id];
+    if (meta.goal) {
+      const { kind, target } = meta.goal;
+      const cur =
+        kind === 'fish'
+          ? next.companion.totals.fishTrips
+          : kind === 'facepaw'
+            ? next.companion.totals.facepawCount
+            : next.companion.treasureCounts.glowStar > 0
+              ? 1
+              : 0;
+      const clamped = Math.min(target, cur);
+      const prefix = kind === 'fish' ? '钓鱼' : kind === 'facepaw' ? '捂脸' : '发光星星';
+      return { ratio: clamped / target, text: `${prefix} ${clamped}/${target}` };
+    }
+    return { ratio: 0, text: meta.hint };
+  }
+
+  function updateCompanion(next: PanelState) {
+    const avail = new Set(next.companion.availableAccessories);
+    const activeAuto = !next.companion.equippedAccessory && !next.companion.seasonalDismissed ? next.companion.autoAccessory : null;
+
+    for (const button of wardrobeCards) {
+      const id = button.dataset.accessory as AccessoryId;
+      const meta = ACCESSORY_META[id];
+      const unlocked = avail.has(id);
+      const equipped = next.companion.equippedAccessory === id || activeAuto === id;
+      button.dataset.locked = String(!unlocked);
+      button.classList.toggle('locked', !unlocked);
+      button.classList.toggle('equipped', equipped);
+      button.setAttribute('aria-pressed', String(equipped));
+      const stateEl = button.querySelector('.wardrobe-state')!;
+      const hintEl = button.querySelector('.wardrobe-hint')!;
+      if (unlocked) {
+        stateEl.textContent = equipped ? '穿戴中' : meta.seasonal ? '时段限定' : '点击戴上';
+        hintEl.textContent = equipped ? '点击即可摘下' : meta.hint;
+        button.style.setProperty('--p', '100%');
+      } else {
+        const prog = goalProgress(id, next);
+        stateEl.textContent = meta.seasonal ? '待触发' : '未解锁';
+        hintEl.textContent = prog.text;
+        button.style.setProperty('--p', `${Math.round(prog.ratio * 100)}%`);
+      }
+    }
+
+    let foundKinds = 0;
+    for (const row of treasureRows) {
+      const id = row.dataset.treasure as TreasureId;
+      const count = next.companion.treasureCounts[id] ?? 0;
+      const found = count > 0;
+      if (found) foundKinds += 1;
+      const pinned = next.companion.displayedTreasure === id;
+      row.classList.toggle('found', found);
+      row.classList.toggle('pinned', pinned);
+      const meta = TREASURE_META[id];
+      row.querySelector('.treasure-top strong')!.textContent = found ? meta.label : '？？？';
+      row.querySelector('.treasure-top em')!.textContent = found ? `×${count}` : '未发现';
+      row.querySelector('.treasure-copy small')!.textContent = found ? meta.story : meta.hint;
+      const pinBtn = row.querySelector<HTMLButtonElement>('[data-pin-treasure]')!;
+      pinBtn.hidden = !found;
+      pinBtn.classList.toggle('active', pinned);
+      pinBtn.textContent = pinned ? '已摆放' : '摆在身旁';
+    }
+    treasureLead.textContent = `已收集 ${foundKinds}/${treasureRows.length} 件奇遇小物件`;
+
+    const remaining = next.focusMode ? next.focusRemaining : FOCUS_BREAK;
+    const pct = next.focusMode ? Math.max(0, Math.min(100, ((FOCUS_BREAK - remaining) / FOCUS_BREAK) * 100)) : 0;
+    focusBar.style.setProperty('--progress', `${pct.toFixed(1)}%`);
+    focusBar.setAttribute('aria-pressed', String(next.focusMode));
+    card.dataset.focus = String(next.focusMode);
+    if (next.focusMode) {
+      focusLabel.textContent = `陪学 · ${formatClock(remaining)}`;
+      focusMeta.textContent = '结束';
+      focusBar.title = '陪学模式进行中，点击可提前结束本轮';
+    } else {
+      focusLabel.textContent = '陪学模式';
+      focusMeta.textContent = '25:00';
+      focusBar.title = '开启 25 分钟陪学，猫会戴上眼镜安静陪你';
+    }
+  }
+
   function apply(next: PanelState) {
     const previous = state;
     state = next;
@@ -139,7 +382,6 @@ export function mountPanel(
       find('#pet-name').textContent = pet.name;
       find('.latin').textContent = pet.nameEn;
       paintTheme(root, next.petId);
-      // 换猫时扫过一道琉璃高光，颜色同时平滑过渡到新主题。
       if (previous) {
         card.classList.remove('rehue');
         void card.offsetWidth;
@@ -151,10 +393,11 @@ export function mountPanel(
       ? '已从桌面收起'
       : next.mode === 'laser'
         ? '正在追光'
-        : activityLabels[next.activity];
+        : next.focusMode
+          ? `陪学中 · 剩 ${Math.ceil(next.focusRemaining / 60)} 分钟`
+          : activityLabels[next.activity];
     card.dataset.mood = !next.visible ? 'away' : resting(next.activity) ? 'rest' : 'awake';
 
-    // 收起时，第一个按钮直接变成“叫它回来”，不需要用户去找。
     if (next.visible) setTile(stroke, 'stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠');
     else setTile(stroke, 'show', '叫回来', 'eye', `让${name}回到桌面`);
     const asleep = next.activity === 'sleep';
@@ -178,7 +421,7 @@ export function mountPanel(
       vital.querySelector('.vital-num')!.textContent = String(n);
       vital.title = `${vital.title.split(' ')[0]} ${n}%`;
     }
-    for (const input of settings) input.checked = next.settings[input.dataset.setting as BooleanSetting];
+    for (const input of settings) input.checked = !!next.settings[input.dataset.setting as BooleanSetting];
     for (const button of pickers) button.setAttribute('aria-selected', String(button.dataset.pet === next.petId));
     if (!editingSize && wantedSize === null && next.settings.size) {
       sizer.value = String(Math.round(next.settings.size * 100));
@@ -189,6 +432,7 @@ export function mountPanel(
       showVolume(Number(volume.value));
     }
     setAvatar(next);
+    updateCompanion(next);
     available();
   }
   function disconnected() {
@@ -229,10 +473,92 @@ export function mountPanel(
       flushSize();
     }
   }
+
+  ticketPaper.addEventListener('pointermove', (event) => {
+    if (printerMachine.dataset.phase !== 'ready' || reducedMotion.matches) return;
+    const rect = ticketPaper.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = (event.clientX - rect.left) / rect.width - 0.5;
+    const ny = (event.clientY - rect.top) / rect.height - 0.5;
+    ticketPaper.style.setProperty('--rx', `${(-ny * 6).toFixed(2)}deg`);
+    ticketPaper.style.setProperty('--ry', `${(nx * 7).toFixed(2)}deg`);
+    ticketPaper.style.setProperty('--gx', `${((nx + 0.5) * 100).toFixed(1)}%`);
+    ticketPaper.style.setProperty('--gy', `${((ny + 0.5) * 100).toFixed(1)}%`);
+  });
+  ticketPaper.addEventListener('pointerleave', resetTicketTilt);
+
   root.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-ticket-open]')) {
+      setView('ticket');
+      return;
+    }
+    if (target.closest('[data-ticket-close]')) {
+      setView('main');
+      return;
+    }
+    if (target.closest('[data-ticket-reprint]')) {
+      printTicket(true);
+      return;
+    }
+    if (target.closest('[data-pocket-open]')) {
+      setView('pocket', pocketTab);
+      return;
+    }
+    if (target.closest('[data-pocket-close]')) {
+      setView('main');
+      return;
+    }
+    const tabBtn = target.closest<HTMLButtonElement>('[data-pocket-tab]');
+    if (tabBtn) {
+      setView('pocket', tabBtn.dataset.pocketTab as PocketTab);
+      return;
+    }
+    const copy = target.closest<HTMLButtonElement>('[data-report-copy]');
+    if (copy && weeklyTicket) {
+      copy.disabled = true;
+      playTearFeedback();
+      void copyWeeklyTicket(weeklyTicket)
+        .then((kind) => {
+          announce(
+            kind === 'image'
+              ? '小票已撕下并复制，快去发群炫耀吧！'
+              : kind === 'text'
+                ? '图片权限受限，已复制文字版小票。'
+                : '复制失败，请点右侧「保存 PNG」。',
+          );
+        })
+        .finally(() => {
+          copy.disabled = false;
+        });
+      return;
+    }
+    const saveBtn = target.closest<HTMLButtonElement>('[data-report-save]');
+    if (saveBtn && weeklyTicket && state) {
+      playTearFeedback();
+      saveWeeklyTicket(weeklyTicket, `momeow-${state.companion.weekKey}.png`);
+      announce('已把这张小票妥善存进下载文件夹～');
+      return;
+    }
+    const pinBtn = target.closest<HTMLButtonElement>('[data-pin-treasure]');
+    if (pinBtn && state) {
+      const id = pinBtn.dataset.pinTreasure as TreasureId;
+      void send({ type: 'treasure', id: state.companion.displayedTreasure === id ? null : id });
+      return;
+    }
+    const wardrobe = target.closest<HTMLButtonElement>('button[data-accessory]');
+    if (wardrobe && state) {
+      const id = wardrobe.dataset.accessory as AccessoryId;
+      const activeAuto = !state.companion.equippedAccessory && !state.companion.seasonalDismissed ? state.companion.autoAccessory : null;
+      const currentlyEquipped = state.companion.equippedAccessory === id || activeAuto === id;
+      void send({ type: 'equip', id: currentlyEquipped ? null : id });
+      return;
+    }
     const button = target.closest<HTMLButtonElement>('button[data-act]');
-    if (button) void send({ type: 'act', action: button.dataset.act as PetAction });
+    if (button) {
+      void send({ type: 'act', action: button.dataset.act as PetAction });
+      return;
+    }
     if (target.closest('.pet-switch')) return showList(!!list?.hidden);
     const pick = target.closest<HTMLButtonElement>('button[data-pet]');
     if (pick) {
@@ -240,6 +566,7 @@ export function mountPanel(
       if (pick.getAttribute('aria-selected') !== 'true') void send({ type: 'pet', id: pick.dataset.pet! });
     } else if (list && !list.hidden && !target.closest('.pet-list')) showList(false);
   });
+
   for (const input of settings)
     input.addEventListener(
       'change',
@@ -266,14 +593,17 @@ export function mountPanel(
     flushSize();
   });
   sizer.addEventListener('blur', () => (editingSize = false));
-  // 下拉打开时，Esc 只关下拉，不收起整个菜单。
   root.addEventListener(
     'keydown',
     (event) => {
-      if (event.key === 'Escape' && list && !list.hidden) {
+      if (event.key !== 'Escape') return;
+      if (list && !list.hidden) {
         event.stopPropagation();
         showList(false);
         switcher.focus();
+      } else if (activeView !== 'main') {
+        event.stopPropagation();
+        setView('main');
       }
     },
     true,
@@ -284,8 +614,8 @@ export function mountPanel(
   return {
     announce,
     open() {
-      // 每次弹出都重放一次轻盈的入场动画。
       showList(false);
+      setView('main');
       card.classList.remove('enter');
       void card.offsetWidth;
       card.classList.add('enter');

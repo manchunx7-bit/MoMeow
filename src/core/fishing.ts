@@ -1,4 +1,4 @@
-import type { FishingPhase, FishingPrize, FishingState, Vec2 } from '../pets/types';
+import type { FishingPhase, FishingPrize, FishingState, TreasureId, Vec2 } from '../pets/types';
 import { clamp, easeInOut, lerp, rand } from './math';
 import { GROUND_Y, PET_X } from './stage';
 import type { World } from './world';
@@ -43,6 +43,25 @@ export const SETTLE_END = 0.5;
 
 const ramp = (t: number, from: number, to: number) => easeInOut(clamp((t - from) / (to - from), 0, 1));
 
+export const TREASURE_PRIZES: readonly TreasureId[] = ['wetSlipper', 'driftBottle', 'glowStar', 'octopus', 'otherCatTail'];
+
+export function isTreasurePrize(prize: FishingPrize): prize is TreasureId {
+  return TREASURE_PRIZES.includes(prize as TreasureId);
+}
+
+function rollPrize(): FishingPrize {
+  const roll = Math.random();
+  if (roll < 0.68) return 'fish';
+  if (roll < 0.88) return 'bug';
+  // 彩蛋合计约 3%，保留偶遇感，也让图鉴有机会慢慢集齐。
+  if (roll < 0.888) return 'wetSlipper';
+  if (roll < 0.895) return 'driftBottle';
+  if (roll < 0.902) return 'glowStar';
+  if (roll < 0.907) return 'octopus';
+  if (roll < 0.91) return 'otherCatTail';
+  return 'none';
+}
+
 export type FishingEvent =
   | 'seated' | 'cast' | 'plop' | 'nibble' | 'bite' | 'yank' | 'unhook' | 'land' | 'sniff' | 'swat' | 'splash' | 'done';
 
@@ -73,8 +92,7 @@ export class FishingTrip {
     const sides: (1 | -1)[] = px > ledge.x + ledge.w / 2 ? [1, -1] : [-1, 1];
     const side = sides.find((d) => FishingTrip.fits(world, d));
     if (!side) return null;
-    const roll = Math.random();
-    return new FishingTrip(ledge.hwnd, side, prize ?? (roll < 0.7 ? 'fish' : roll < 0.9 ? 'bug' : 'none'));
+    return new FishingTrip(ledge.hwnd, side, prize ?? rollPrize());
   }
 
   private static seatOf(world: World, side: 1 | -1): number | null {
@@ -177,7 +195,9 @@ export class FishingTrip {
       float: this.float,
       land: this.prize === 'bug'
         ? { x: PET_X + this.side * FISHING.lapDX, y: GROUND_Y - FISHING.lapDY }
-        : { x: PET_X + this.side * 14, y: GROUND_Y - 50 },
+        : this.prize === 'fish'
+          ? { x: PET_X + this.side * 14, y: GROUND_Y - 50 }
+          : { x: PET_X + this.side * 26, y: GROUND_Y - 42 },
       splash: { x: PET_X + this.side * FISHING.splashDX, y: GROUND_Y + FISHING.waterDY },
     };
   }
@@ -194,8 +214,11 @@ export class FishingTrip {
         return { x: f.x, y: GROUND_Y - 10 };
       case 'fly': {
         const e = easeInOut(clamp(this.time / FISHING_SECONDS.fly, 0, 1));
-        // 虫子落到腿上：低头看着它落下来。
-        if (this.prize === 'bug') return { x: lerp(f.x, lap.x, e), y: lerp(GROUND_Y - 40, lap.y, e) };
+        // 虫子或彩蛋渔获落到腿上：低头看着它落下来。
+        if (this.prize !== 'fish') {
+          const target = this.prize === 'bug' ? lap : { x: PET_X + this.side * 26, y: GROUND_Y - 42 };
+          return { x: lerp(f.x, target.x, e), y: lerp(GROUND_Y - 40, target.y, e) };
+        }
         // 小鱼干：目光追着它迎面飞进嘴里。
         return { x: lerp(f.x - this.side * 10, PET_X + this.side * 14, e), y: lerp(GROUND_Y - 40, GROUND_Y - 52, e) - 85 * Math.sin(Math.PI * e) };
       }
@@ -209,7 +232,9 @@ export class FishingTrip {
       case 'getup':
         return this.prize === 'fish' && !this.cancelled
           ? { x: PET_X + this.side * 45, y: GROUND_Y - 42 }
-          : { x: f.x, y: GROUND_Y - 30 };
+          : this.prize === 'none'
+            ? { x: f.x, y: GROUND_Y - 30 }
+            : { x: PET_X + this.side * 26, y: GROUND_Y - 42 };
       default:
         return f;
     }
@@ -282,13 +307,13 @@ export class FishingTrip {
         return undefined;
       case 'fly':
         if (this.time >= FISHING_SECONDS.fly) {
-          this.enter(this.prize === 'bug' ? 'inspect' : 'getup');
+          this.enter(this.prize === 'bug' || isTreasurePrize(this.prize) ? 'inspect' : 'getup');
           return 'land';
         }
         return undefined;
       case 'inspect':
         if (crossed(0.35)) return 'sniff';
-        if (this.time >= FISHING_SECONDS.inspect) this.enter('toss');
+        if (this.time >= FISHING_SECONDS.inspect) this.enter(isTreasurePrize(this.prize) ? 'getup' : 'toss');
         return undefined;
       case 'toss':
         if (crossed(FISHING_SECONDS.toss * TOSS_CONTACT)) return 'swat';

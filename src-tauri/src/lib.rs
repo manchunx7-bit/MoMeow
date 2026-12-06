@@ -70,11 +70,11 @@ struct GlobalInput {
     caret: Option<desktop::CaretPoint>,
     /// 本次轮询新按下的键数量（不含 Shift / Ctrl / Alt 等修饰键）。只有数量，没有键值
     keys: u32,
-    /// 其中回车、退格、空格各几次 —— 只区分这三类，用于猫的反应（盖章、捂眼睛……）
     enter: u32,
     back: u32,
     space: u32,
-    /// 鼠标左键是否按住
+    /// text from the active keyboard layout.
+    text: String,
     down: bool,
 }
 
@@ -410,7 +410,7 @@ fn spawn_input_poller(app: AppHandle) {
             let enter = count(&|k| matches!(k, Keycode::Enter | Keycode::NumpadEnter));
             let back = count(&|k| matches!(k, Keycode::Backspace));
             let space = count(&|k| matches!(k, Keycode::Space));
-            prev_keys = keys;
+            prev_keys = keys.clone();
 
             // button_pressed 从 1 开始编号，1 = 左键
             let down = mouse.button_pressed.get(1).copied().unwrap_or(false);
@@ -422,7 +422,7 @@ fn spawn_input_poller(app: AppHandle) {
                 last = (x, y, down);
                 // 猫的窗口总要；特效层只在激光笔模式下画红点时才用得到光标，其余时间不去唤醒它。
                 let caret = if typed > 0 { desktop::foreground_caret() } else { None };
-                let input = GlobalInput { active, x, y, caret, keys: typed, enter, back, space, down };
+                let input = GlobalInput { active, x, y, caret, keys: typed, enter, back, space, text: if hotkey { String::new() } else { input_text(&pressed, &keys) }, down };
                 let _ = app.emit_to(MAIN, "global-input", &input);
                 if LASER.load(Ordering::Relaxed) {
                     let _ = app.emit_to(OVERLAY, "global-input", &input);
@@ -498,7 +498,7 @@ fn spawn_input_poller(app: AppHandle) {
             let enter = count(&|k| matches!(k, Keycode::Enter | Keycode::NumpadEnter));
             let back = count(&|k| matches!(k, Keycode::Backspace));
             let space = count(&|k| matches!(k, Keycode::Space));
-            prev_keys = keys;
+            prev_keys = keys.clone();
 
             let active = idle_secs < 0.08
                 || !pressed.is_empty()
@@ -515,6 +515,7 @@ fn spawn_input_poller(app: AppHandle) {
                     enter,
                     back,
                     space,
+                    text: if hotkey { String::new() } else { input_text(&pressed, &keys) },
                     down,
                 };
                 let _ = app.emit_to(MAIN, "global-input", &input);
@@ -525,6 +526,71 @@ fn spawn_input_poller(app: AppHandle) {
             thread::sleep(Duration::from_millis(16));
         }
     });
+}
+
+fn input_text(pressed: &[Keycode], keys: &HashSet<Keycode>) -> String {
+    let shift = keys.contains(&Keycode::LShift) || keys.contains(&Keycode::RShift);
+    let caps = keys.contains(&Keycode::CapsLock);
+    let mut text = String::new();
+    for key in pressed {
+        let ch = match key {
+            Keycode::A => Some(if shift ^ caps { 'A' } else { 'a' }),
+            Keycode::B => Some(if shift ^ caps { 'B' } else { 'b' }),
+            Keycode::C => Some(if shift ^ caps { 'C' } else { 'c' }),
+            Keycode::D => Some(if shift ^ caps { 'D' } else { 'd' }),
+            Keycode::E => Some(if shift ^ caps { 'E' } else { 'e' }),
+            Keycode::F => Some(if shift ^ caps { 'F' } else { 'f' }),
+            Keycode::G => Some(if shift ^ caps { 'G' } else { 'g' }),
+            Keycode::H => Some(if shift ^ caps { 'H' } else { 'h' }),
+            Keycode::I => Some(if shift ^ caps { 'I' } else { 'i' }),
+            Keycode::J => Some(if shift ^ caps { 'J' } else { 'j' }),
+            Keycode::K => Some(if shift ^ caps { 'K' } else { 'k' }),
+            Keycode::L => Some(if shift ^ caps { 'L' } else { 'l' }),
+            Keycode::M => Some(if shift ^ caps { 'M' } else { 'm' }),
+            Keycode::N => Some(if shift ^ caps { 'N' } else { 'n' }),
+            Keycode::O => Some(if shift ^ caps { 'O' } else { 'o' }),
+            Keycode::P => Some(if shift ^ caps { 'P' } else { 'p' }),
+            Keycode::Q => Some(if shift ^ caps { 'Q' } else { 'q' }),
+            Keycode::R => Some(if shift ^ caps { 'R' } else { 'r' }),
+            Keycode::S => Some(if shift ^ caps { 'S' } else { 's' }),
+            Keycode::T => Some(if shift ^ caps { 'T' } else { 't' }),
+            Keycode::U => Some(if shift ^ caps { 'U' } else { 'u' }),
+            Keycode::V => Some(if shift ^ caps { 'V' } else { 'v' }),
+            Keycode::W => Some(if shift ^ caps { 'W' } else { 'w' }),
+            Keycode::X => Some(if shift ^ caps { 'X' } else { 'x' }),
+            Keycode::Y => Some(if shift ^ caps { 'Y' } else { 'y' }),
+            Keycode::Z => Some(if shift ^ caps { 'Z' } else { 'z' }),
+            Keycode::Key0 | Keycode::Numpad0 => Some(if shift { ')' } else { '0' }),
+            Keycode::Key1 | Keycode::Numpad1 => Some(if shift { '!' } else { '1' }),
+            Keycode::Key2 | Keycode::Numpad2 => Some(if shift { '@' } else { '2' }),
+            Keycode::Key3 | Keycode::Numpad3 => Some(if shift { '#' } else { '3' }),
+            Keycode::Key4 | Keycode::Numpad4 => Some(if shift { '$' } else { '4' }),
+            Keycode::Key5 | Keycode::Numpad5 => Some(if shift { '%' } else { '5' }),
+            Keycode::Key6 | Keycode::Numpad6 => Some(if shift { '^' } else { '6' }),
+            Keycode::Key7 | Keycode::Numpad7 => Some(if shift { '&' } else { '7' }),
+            Keycode::Key8 | Keycode::Numpad8 => Some(if shift { '*' } else { '8' }),
+            Keycode::Key9 | Keycode::Numpad9 => Some(if shift { '(' } else { '9' }),
+            Keycode::Space => Some(' '),
+            Keycode::Minus => Some(if shift { '_' } else { '-' }),
+            Keycode::Equal | Keycode::NumpadEquals => Some(if shift { '+' } else { '=' }),
+            Keycode::LeftBracket => Some(if shift { '{' } else { '[' }),
+            Keycode::RightBracket => Some(if shift { '}' } else { ']' }),
+            Keycode::BackSlash => Some(if shift { '|' } else { '\\' }),
+            Keycode::Semicolon => Some(if shift { ':' } else { ';' }),
+            Keycode::Apostrophe => Some(if shift { '"' } else { '\'' }),
+            Keycode::Comma => Some(if shift { '<' } else { ',' }),
+            Keycode::Dot | Keycode::NumpadDecimal => Some(if shift { '>' } else { '.' }),
+            Keycode::Slash => Some(if shift { '?' } else { '/' }),
+            Keycode::Grave => Some(if shift { '~' } else { '`' }),
+            Keycode::NumpadAdd => Some('+'),
+            Keycode::NumpadSubtract => Some('-'),
+            Keycode::NumpadMultiply => Some('*'),
+            Keycode::NumpadDivide => Some('/'),
+            _ => None,
+        };
+        if let Some(ch) = ch { text.push(ch); }
+    }
+    text
 }
 
 fn is_modifier(k: &Keycode) -> bool {

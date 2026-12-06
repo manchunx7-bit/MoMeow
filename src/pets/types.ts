@@ -101,7 +101,13 @@ export interface LedgePrankState {
 export type FishingPhase =
   | 'walk' | 'ready' | 'windup' | 'cast' | 'wait' | 'bite' | 'yank' | 'fly' | 'inspect' | 'toss' | 'stare' | 'reel' | 'getup';
 /** 钓上来的东西：小鱼干、一只 bug，或者空钩。 */
-export type FishingPrize = 'fish' | 'bug' | 'none';
+export type TreasureId = 'wetSlipper' | 'driftBottle' | 'glowStar' | 'octopus' | 'otherCatTail';
+export type FishingPrize = 'fish' | 'bug' | 'none' | TreasureId;
+
+export type AccessoryId = 'strawHat' | 'sunglasses' | 'sleepCap' | 'starCharm' | 'festivalBow';
+export interface WardrobeState {
+  item: AccessoryId | 'focusGlasses' | null;
+}
 
 /** 钓鱼的进度与舞台坐标，供角色渲染器在同一帧里画出鱼竿、鱼线、浮漂和钓上来的东西。 */
 export interface FishingState {
@@ -163,6 +169,12 @@ export interface PetState {
   ledgePrank: LedgePrankState | null;
   /** 窗沿钓鱼；不在钓鱼时为 null */
   fishing: FishingState | null;
+  /** 当前衣橱外观，留空时使用角色原始造型。 */
+  wardrobe?: WardrobeState;
+  /** 最近钓到并摆在脚边的小宝物。 */
+  displayTreasure?: TreasureId | null;
+  /** 完成一轮陪学后短暂飘出的金色小鱼干奖励。 */
+  focusReward?: number;
   /** 换班动作演出：抬爪、拍尾、抛鱼或双爪击掌。 */
   handoverSwat?: {
     side: 1 | -1;
@@ -281,6 +293,7 @@ export type LineKey =
   | 'closeThreat' // 举爪威胁关闭键
   | 'fishCatch' // 钓上小鱼干
   | 'fishJunk' // 钓上来一只 bug
+  | 'fishTreasure' // 钓上来趣味彩蛋
   | 'fishMiss'; // 被你点浮漂骗了，扬竿扑空
 
 export type Lines = Record<LineKey, readonly string[]>;
