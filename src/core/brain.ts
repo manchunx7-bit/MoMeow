@@ -827,7 +827,7 @@ export class Brain {
     this.input = input;
     s.time += dt;
     s.activityTime += dt;
-    this.recordTyping(input.text);
+    this.recordTyping(input.text, input.enter, input.back);
     this.startleCooldown -= dt;
     this.companion.observe(Date.now(), input.keys > 0 || input.userIdle < 2);
     this.companion.recordKeys(this.typingRate);
@@ -2497,13 +2497,34 @@ export class Brain {
     this.typingLastInputAt = -Infinity;
   }
 
-  private recordTyping(text: string) {
+  private recordTyping(text: string, enter = 0, back = 0) {
     this.rollTypingDay();
-    if (!text) return;
-    const chars = Array.from(text);
-    this.typingToday += chars.length;
-    this.typingRecent = `${this.typingRecent}${text}`.slice(-36);
-    this.typingLastInputAt = this.state.time;
+    if (text) {
+      const chars = Array.from(text);
+      this.typingToday += chars.length;
+      this.typingRecent = `${this.typingRecent}${text}`.slice(-36);
+      this.typingLastInputAt = this.state.time;
+    }
+    if (this.state.peek !== 0) return;
+    const originX = PET_X;
+    const originY = GROUND_Y - 16;
+    let emitted = 0;
+    if (text) {
+      for (const ch of Array.from(text)) {
+        if (emitted >= 3) break;
+        if (/\s/.test(ch)) continue;
+        const isSymbol = !/[\p{L}\p{N}]/u.test(ch);
+        this.fx.emitKeyGlyph(ch, originX, originY, isSymbol ? 'symbol' : 'char');
+        emitted++;
+      }
+    }
+    if (enter > 0 && emitted < 3) {
+      this.fx.emitKeyGlyph('↵', originX, originY, 'enter');
+      emitted++;
+    }
+    if (back > 0 && emitted < 3) {
+      this.fx.emitKeyGlyph('⌫', originX, originY, 'back');
+    }
   }
 
   /** 打字节奏：slow 断断续续 / normal 正常 / fast 飞快 */

@@ -1,4 +1,4 @@
-import { rand, TAU } from './math';
+import { clamp, rand, TAU } from './math';
 
 export type ParticleKind =
   | 'heart'
@@ -73,9 +73,35 @@ export interface Firefly {
   popping: number; // >0 正在被拍散
 }
 
+export type KeyGlyphKind = 'char' | 'symbol' | 'enter' | 'back';
+
+interface KeyGlyph {
+  text: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  rot: number;
+  color: string;
+  wobble: number;
+  seed: number;
+}
+
+const KEY_COLORS: Record<KeyGlyphKind, readonly string[]> = {
+  char: ['#fffbf2', '#ffefc2', '#ffe5d4', '#e8f3ff', '#f0e6ff'],
+  symbol: ['#ffd96b', '#ffabc2', '#b9e3ff'],
+  enter: ['#ffe066'],
+  back: ['#c4dcff'],
+};
+
 export class Fx {
   private particles: Particle[] = [];
   private props: Prop[] = [];
+  private keyGlyphs: KeyGlyph[] = [];
+  private keySide: 1 | -1 = 1;
   readonly fireflies: Firefly[] = [];
 
   spawnFirefly(x: number, y: number) {
@@ -155,9 +181,38 @@ export class Fx {
     return this.props.length > 0;
   }
 
+  get hasKeyGlyphs(): boolean {
+    return this.keyGlyphs.length > 0;
+  }
+
+  emitKeyGlyph(text: string, originX: number, originY: number, kind: KeyGlyphKind = 'char') {
+    this.keySide = (this.keySide * -1) as 1 | -1;
+    const side = this.keySide;
+    const palette = KEY_COLORS[kind];
+    const color = palette[Math.floor(Math.random() * palette.length)];
+    const maxLife = rand(1.1, 1.35);
+    const size = kind === 'enter' ? 15.5 : kind === 'back' ? 14 : kind === 'symbol' ? rand(14, 16.5) : rand(13.5, 16);
+    this.keyGlyphs.push({
+      text,
+      x: clamp(originX + side * rand(22, 36), 34, 266),
+      y: originY + rand(-8, 4),
+      vx: side * rand(34, 52),
+      vy: -rand(76, 96),
+      life: maxLife,
+      maxLife,
+      size,
+      rot: side * rand(0.04, 0.16) + rand(-0.06, 0.06),
+      color,
+      wobble: rand(3.5, 7),
+      seed: Math.random() * 100,
+    });
+    if (this.keyGlyphs.length > 14) this.keyGlyphs.shift();
+  }
+
   clear() {
     this.particles = [];
     this.props = [];
+    this.keyGlyphs = [];
     this.fireflies.length = 0;
   }
 
@@ -171,6 +226,14 @@ export class Fx {
       p.rot += p.vrot * dt;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
+    for (const g of this.keyGlyphs) {
+      g.life -= dt;
+      g.x += g.vx * dt;
+      g.vx *= Math.exp(-2.0 * dt);
+      g.y += g.vy * dt;
+      g.vy = Math.min(-22, g.vy * Math.exp(-1.15 * dt));
+    }
+    this.keyGlyphs = this.keyGlyphs.filter((g) => g.life > 0);
     for (const f of this.fireflies) {
       f.life -= dt;
       if (f.popping > 0) f.popping += dt;
@@ -219,6 +282,50 @@ export class Fx {
       ctx.rotate(p.rot);
       ctx.scale(pop, pop);
       drawParticle(ctx, p, time);
+      ctx.restore();
+    }
+    for (const g of this.keyGlyphs) {
+      const t = 1 - g.life / g.maxLife;
+      const fadeIn = clamp(t / 0.12, 0, 1);
+      const out = clamp((1 - t) / 0.38, 0, 1);
+      const alpha = fadeIn * out * out * (3 - 2 * out);
+      if (alpha <= 0.01) continue;
+      let scale: number;
+      if (t < 0.18) {
+        const u = t / 0.18;
+        scale = 0.38 + (1.15 - 0.38) * (1 - (1 - u) * (1 - u));
+      } else if (t < 0.34) {
+        const u = (t - 0.18) / 0.16;
+        scale = 1.15 - 0.15 * u * u * (3 - 2 * u);
+      } else {
+        scale = 1 + 0.06 * clamp((t - 0.34) / 0.66, 0, 1);
+      }
+      const swayX = Math.sin(t * 5.2 + g.seed) * g.wobble * Math.min(1, t * 2.5);
+      const tilt = g.rot + Math.sin(t * 4.5 + g.seed) * 0.08;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(clamp(g.x + swayX, 20, 280), g.y);
+      ctx.rotate(tilt);
+      ctx.scale(scale, scale);
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, g.size * 0.95);
+      glow.addColorStop(0, 'rgba(255, 244, 212, 0.20)');
+      glow.addColorStop(1, 'rgba(255, 244, 212, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, g.size * 0.95, 0, TAU);
+      ctx.fill();
+      ctx.font = `700 ${g.size}px "Segoe UI Rounded", "SF Pro Rounded", "PingFang SC", "Microsoft YaHei", ui-rounded, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.4;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(40, 30, 48, 0.78)';
+      ctx.strokeText(g.text, 0, 0);
+      ctx.shadowColor = 'rgba(28, 20, 38, 0.24)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1.5;
+      ctx.fillStyle = g.color;
+      ctx.fillText(g.text, 0, 0);
       ctx.restore();
     }
   }

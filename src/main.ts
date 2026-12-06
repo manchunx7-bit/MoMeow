@@ -3,7 +3,6 @@ import { BOX_TIME, drawCardboardScene } from './core/cardboard';
 import { Brain, type FrameInput } from './core/brain';
 import { Bubble } from './core/bubble';
 import { CompanionBook } from './core/companion';
-import { TypingHud } from './core/typing-hud';
 import { Fx } from './core/fx';
 import { ShiftHandover, type HandoverStyle } from './core/handover';
 import { CatVisit, type VisitStyle } from './core/visit';
@@ -56,7 +55,6 @@ async function main() {
   let renderer = pet.createRenderer();
   const fx = new Fx();
   const bubble = new Bubble();
-  const typingHud = new TypingHud();
   const audio = new AudioEngine();
   let voice = pet.createVoice(audio);
   const brain = new Brain(pet, renderer, world, fx, bubble, voice, {
@@ -508,8 +506,6 @@ async function main() {
     }
     if (mode !== 'off') platform.sendOverlay(brain.overlayState);
     renderer.update(dt, brain.state, groundDx);
-    const typing = brain.typingStatus;
-    typingHud.update(brain.state.time, typing, zoom.toWindow(renderer.anchors.headTop), typing.lastInputAt > brain.state.time - 4.5);
     fx.update(dt);
 
     const dpr = window.devicePixelRatio || 1;
@@ -541,7 +537,7 @@ async function main() {
 
     const nearCursor = cursorKnown && cursorIdle < 0.6 &&
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor));
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs));
   };
 
   // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 20 帧 ——
