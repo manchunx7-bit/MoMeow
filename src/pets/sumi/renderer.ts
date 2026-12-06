@@ -43,11 +43,11 @@ const PROFILE = {
  * 走 → 坐：先侧身坐稳再转成正面；坐 → 走：先侧过身再起立迈步。
  */
 const SIT = {
-  pivot: { x: 30, y: -62 },
-  drop: { x: -14, y: -6 },
-  angle: 0.7,
+  pivot: { x: 28, y: -62 },
+  drop: { x: -11, y: -4 },
+  angle: 0.62,
   /** 坐直后颈部竖起，头落在前胸正上方 */
-  head: { x: 13, y: 3 },
+  head: { x: 11, y: 12 },
 };
 /** 这些动作要立刻转身，不先坐稳（受惊、追逐、扑、被拎……） */
 const SIT_URGENT = new Set<PetState['activity']>([
@@ -178,7 +178,7 @@ export class SumiRenderer implements PetRenderer {
   private stretch = stretchPose(-1);
   private stretchTime = -1;
   private stretchWeight = 0;
-  private stretchHandoff: { legs: ProfileLeg[]; side: number; t: number } | null = null;
+  private legHandoff: { legs: ProfileLeg[]; side: number; t: number; dur: number } | null = null;
   private gatherYaw = 0;
   /** 走路姿态混合度（平滑起步/停步） */
   private walkAmt = 0;
@@ -381,8 +381,9 @@ export class SumiRenderer implements PetRenderer {
     else if (this.cupLean <= 0.01) this.cupArmSide = 0;
 
     // —— 全身姿态 ——
-    const lying = a === 'sleep' || a === 'loaf';
-    this.lie = damp(this.lie, lying ? 1 : 0, 5, dt);
+    const lieReady = clamp(1 - (this.profile - 0.12) / 0.42, 0, 1);
+    const lying = (a === 'sleep' || a === 'loaf') ? lieReady : 0;
+    this.lie = damp(this.lie, lying, 4.5, dt);
     const chaseIdle = a === 'chase' && Math.abs(s.moveSpeed) < 25 && !s.spin && s.airborne < 1;
     const cupCrouch = a === 'cupPush' && cupPrank?.phase === 'peek' ? 0.72 * cupPrank.peek
       : a === 'cupPush' && cupPrank?.phase === 'push3' ? 0.24
@@ -405,11 +406,13 @@ export class SumiRenderer implements PetRenderer {
     const stretchCrouch = a === 'stretch'
       ? clamp(this.stretch.bow * 0.20 + this.stretch.gather * 0.12, 0, 0.24)
       : 0;
-    const crouchT =
-      a === 'hunt' || a === 'prepLeap' ? 1 : a === 'threatClose' ? 0.34 : a === 'peek' ? 0.75 : chaseIdle ? 0.45 : a === 'eat' ? 0.35 : a === 'angry' ? 0.3 : Math.max(cupCrouch, sniff * 0.86, fishCrouch, swatCrouch, stretchCrouch);
+    const frontCrouch = clamp(1 - (this.profile - 0.14) / 0.44, 0, 1);
+    const frontalCrouchT =
+      a === 'hunt' || a === 'prepLeap' ? 1 : a === 'threatClose' ? 0.34 : a === 'peek' ? 0.75 : chaseIdle ? 0.45 : a === 'eat' ? 0.35 : a === 'angry' ? 0.3 : Math.max(cupCrouch, sniff * 0.86, fishCrouch, swatCrouch);
+    const crouchT = Math.max(frontalCrouchT * frontCrouch, stretchCrouch);
     this.crouch = damp(this.crouch, crouchT, a === 'hunt' ? 4 : a === 'prepLeap' ? 9 : a === 'threatClose' ? 8 : 7, dt);
-    // 站在窗口顶上时尾巴垂下去，不卷到身前
-    this.wrap = damp(this.wrap, (a === 'sleep' || a === 'loaf') && !s.ledge ? 1 : 0, 3, dt);
+    // 站在窗口顶上时尾巴垂下去，不卷到身前；转身坐定后再顺势绕过来
+    this.wrap = damp(this.wrap, (a === 'sleep' || a === 'loaf') && !s.ledge ? lieReady : 0, 3, dt);
     this.dangle = damp(this.dangle, a === 'dragged' ? 1 : 0, 9, dt);
     const boxLeaping = a === 'cardboardBox' && s.airborne > 4;
     this.spread = damp(this.spread, a === 'falling' || a === 'pounce' || a === 'leap' || boxLeaping ? 1 : 0, 10, dt);
@@ -501,18 +504,29 @@ export class SumiRenderer implements PetRenderer {
     const profileT = s.nuzzle ? (speed > 1 || s.nuzzle.turn > 0 ? 1 - Math.max(press, s.nuzzle.turn) : 0)
       : a === 'walk' || a === 'stretch' || cupWalking || boxWalking || boxLeaping || (a === 'chase' && !s.spin && (speed > 25 || s.skid > 0 || s.airborne > 2)) ? 1 : 0;
     const fishingGather = a === 'fishing' && s.fishing?.phase === 'ready' && this.rodReveal(s.fishing) <= 0.01;
+    const calmSeated = a === 'idle' || a === 'loaf' || a === 'sleep' || a === 'groom' || a === 'yawn'
+      || a === 'typing' || a === 'petted' || a === 'eat' || a === 'sulk' || a === 'facepaw' || fishingGather;
     // Keep the flank over a wide supporting paw while the opposite diagonal gathers under the body.
-    const gatheringFeet = (a === 'idle' || fishingGather) && this.contacts.active;
+    const gatheringFeet = calmSeated && this.contacts.active;
     let yawTarget = gatheringFeet ? this.bodySide * Math.min(this.profile, this.gatherYaw) : s.facing * profileT;
-    // 走 → 坐：侧身收拢脚、坐稳了再转成正面。坐 → 走：先侧过身，再起立。
+    // 走 → 坐：侧身收拢脚、坐下的同时平滑转回正面。坐 → 走：转身过程中提前自然起身，不停顿成两段。
     const urgent = SIT_URGENT.has(a) || s.spin || s.airborne > 2;
     if (profileT === 0) {
-      const ready = urgent || !gatheringFeet || (this.contacts.grounded && this.gatherYaw < 0.3) || at > 1.4;
-      if (ready && speed <= 3) this.sit = Math.min(1, this.sit + dt / (urgent ? 0.22 : 0.46));
-      if (!urgent && this.sit < 0.82 && this.profile > 0) yawTarget = this.bodyYaw;
-      else if (!urgent) yawTarget = 0;
-    } else if (urgent || this.profile > 0.86 || profileT < 1) {
-      this.sit = Math.max(0, this.sit - dt / (urgent ? 0.18 : 0.36));
+      const ready = urgent || !gatheringFeet || this.sit > 0 || (this.contacts.grounded && this.gatherYaw < 0.22) || at > 1.2;
+      if (ready && speed <= 3) this.sit = Math.min(1, this.sit + dt / (urgent ? 0.20 : 0.38));
+      if (!urgent && this.profile > 0) {
+        if (this.sit > 0.22) {
+          const sitTurn = easeInOut(clamp((this.sit - 0.22) / 0.62, 0, 1));
+          yawTarget = this.bodySide * Math.min(this.profile, 1 - sitTurn);
+        } else {
+          yawTarget = this.bodyYaw;
+        }
+      } else if (!urgent) {
+        yawTarget = 0;
+      }
+    } else if (urgent || this.profile > 0.45 || profileT < 1) {
+      const riseRate = urgent ? 1 / 0.18 : clamp((this.profile - 0.45) / 0.40, 0.35, 1) / 0.36;
+      this.sit = Math.max(0, this.sit - dt * riseRate);
     }
     this.bodyYaw = turnToward(this.bodyYaw, yawTarget, dt, 3.7);
     this.profile = Math.abs(this.bodyYaw);
@@ -522,7 +536,7 @@ export class SumiRenderer implements PetRenderer {
     this.sitK = sk;
     this.sitCos = Math.cos(SIT.angle * sk);
     this.sitSin = -Math.sin(SIT.angle * sk);
-    this.tailFacing = turnToward(this.tailFacing, s.facing, dt, 3.4);
+    this.tailFacing = turnToward(this.tailFacing, s.facing, dt, profileT > 0 ? 5.2 : 3.4);
     // 上半身的动作随速度连续收小，散步途中停住时自然转为张望姿态。
     const pace = clamp(speed / 36, 0, 1);
     const stroll = strolling ? walkAmt * pace : 0;
@@ -678,7 +692,7 @@ export class SumiRenderer implements PetRenderer {
       sitHead.x += SIT.head.x * this.sitK;
       sitHead.y += SIT.head.y * this.sitK;
       const profileX = this.bodySide * (sitHead.x + runHead + carriage.forward) + lx * (2 + 3 * glance);
-      const profileY = sitHead.y - headLift * 0.8 + gaitBob * 0.36 + carriage.down + ly * (2 + 3 * glance) - 1.3 * glance;
+      const profileY = sitHead.y - headLift * 0.8 + gaitBob * 0.36 + carriage.down + ly * (2 + 3 * glance) - 1.3 * glance + this.crouch * 10 * (1 - stretch.bow);
       headTX = lerp(headTX, profileX, pf);
       headTY = lerp(headTY, profileY + 11 * (this.runAmt - this.gallopWeight) - 8 * this.airAmt, pf);
       headTX += this.bodyYaw * (10 * stretch.bow - 4 * stretch.gather + 4 * stretch.release);
@@ -813,12 +827,13 @@ export class SumiRenderer implements PetRenderer {
     // —— 爪子 ——
     // 走向水杯 / 纸箱也是真正的散步：脚掌按步幅落地，而不是被拽回坐姿位置。
     this.strollGait = boxWalking || cupWalking || a === 'walk' || a === 'stretch';
-    // 停下后（发呆、盯杯子、刚坐定钓鱼）先把错开的脚收拢，再切回坐姿。
-    const gathering = a === 'idle' || fishingGather || (a === 'cupPush' && !cupPushing && cupPrank?.phase !== 'peek');
+    // 停下后（发呆、趴卧、梳理、盯杯子、刚坐定钓鱼）先把错开的脚收拢，再切回坐姿。
+    const gathering = calmSeated || (a === 'cupPush' && !cupPushing && cupPrank?.phase !== 'peek');
     const plantedWalk = this.strollGait || (gathering && this.contacts.active);
     if (!plantedWalk && this.contacts.active) {
-      if (this.stretchWeight > 0 && this.profile > 0.65 && g.legs.length === 4)
-        this.stretchHandoff = { legs: g.legs.slice(), side: this.bodySide, t: 0 };
+      if (this.profile > 0.15 && g.legs.length === 4) {
+        this.legHandoff = { legs: g.legs.slice(), side: this.bodySide, t: 0, dur: this.stretchWeight > 0 ? 0.26 : 0.18 };
+      }
       this.contacts.clear();
     }
     this.updatePaws(dt, s, plantedWalk ? 0 : walkAmt);
@@ -878,13 +893,13 @@ export class SumiRenderer implements PetRenderer {
       }
     }
     if (plantedWalk) this.placeWalkingFeet(dt, groundDx);
-    const handoff = this.stretchHandoff;
+    const handoff = this.legHandoff;
     if (handoff) {
-      handoff.t = Math.min(1, handoff.t + dt / 0.26);
+      handoff.t = Math.min(1, handoff.t + dt / handoff.dur);
       if (!plantedWalk && handoff.t < 1 && handoff.side === this.bodySide) {
         const mix = handoff.t ** 2 * (3 - 2 * handoff.t);
         g.legs = g.legs.map((leg, i) => ({ ...blendLeg(handoff.legs[i], leg, mix), toeSpread: leg.toeSpread }));
-      } else this.stretchHandoff = null;
+      } else this.legHandoff = null;
     }
     const sk = this.sitK;
     if (sk > 0 && g.legs.length === 4) {
@@ -896,11 +911,11 @@ export class SumiRenderer implements PetRenderer {
             Math.atan2(leg.foot.x - turned.root.x, leg.foot.y - turned.root.y) + 0.04);
           const mixed = blendLeg(leg, seat, sk);
           mixed.foot = leg.foot;
-          return { ...mixed, walking: sk < 0.5 && leg.walking, toeSpread: leg.toeSpread };
+          return { ...mixed, walking: sk < 0.5 && leg.walking, walkBlend: leg.walking ? 1 - sk : 0, toeSpread: leg.toeSpread };
         }
         // 后脚坐下时往前收到臀下，不再算作踩住的支撑脚。
         const seat = this.turnLeg(this.seatedLeg(false, leg.near));
-        return { ...blendLeg(leg, seat, sk), walking: sk < 0.5 && leg.walking, planted: leg.planted && sk <= 0, toeSpread: leg.toeSpread };
+        return { ...blendLeg(leg, seat, sk), walking: sk < 0.5 && leg.walking, walkBlend: leg.walking ? 1 - sk : 0, planted: leg.planted && sk <= 0, toeSpread: leg.toeSpread };
       });
     }
   }
@@ -927,18 +942,20 @@ export class SumiRenderer implements PetRenderer {
       const key = fore ? (near ? 'foreR' : 'foreL') : (near ? 'hindR' : 'hindL');
       const stride = { x: d * foot.x * scaleX, y: foot.y * sq, angle: leg.pawAngle };
       const floor = (near ? 4 : 2.5) * sq;
+      const lane = near ? 0 : fore ? 1.5 : -6.5;
+      const sideRest = { x: d * ((fore ? 18 : -25) + lane) * scaleX, y: floor };
       const mark = reaching && fore ? stretchPawMark(near, stretchTime) : undefined;
-      const place = walking ? { x: stride.x, y: lerp(seat.y, floor, p) } : seat;
+      const place = walking ? { x: stride.x, y: lerp(seat.y, floor, p) } : mixPoint(seat, sideRest, p);
       if (mark !== undefined) place.x = d * mark * scaleX;
       // 已经开始坐下：脚留在原地，不再迈收拢的步子。
       const hold = (reaching && mark === undefined) || sittingDown;
       return { seat, stride, place, hold, swing: legPose(this.walkPhase, GAIT_OFFSET[key]).swing };
     });
     // A cat can pause with its feet staggered. It gathers them closer as it sits down.
-    const tolerance = !walking || reaching ? 0.65 : p < 0.90 ? 6 : 29;
+    const tolerance = reaching ? 0.65 : !walking ? 4.5 : p < 0.90 ? 6 : 29;
     const soles = this.contacts.update(dt, groundDx / S, goals, cruising, tolerance);
-    const outreach = Math.max(...soles.map((foot, i) => Math.max(0, Math.abs(foot.x) - Math.abs(goals[i].seat.x) - 2)));
-    this.gatherYaw = clamp(outreach / 28, 0, 0.94);
+    const gatherErr = Math.max(...soles.map((foot, i) => Math.hypot(foot.x - goals[i].place.x, foot.y - goals[i].place.y)));
+    this.gatherYaw = clamp((gatherErr - 2) / 20, 0, 0.94);
     ordered.forEach((leg, i) => {
       const sole = soles[i], foot = { x: sole.x * d / scaleX, y: sole.y / sq };
       placeWalkSole(leg, foot, sole.angle, sole.planted);
@@ -1362,26 +1379,19 @@ export class SumiRenderer implements PetRenderer {
           sideY = lerp(sideY, tail.y, this.gallopWeight);
         }
         if (this.sitK > 0) {
-          // 坐下后尾巴从臀部垂到地上，再沿地面绕到前爪边，尾尖轻轻翘着摆。
-          const root = this.seated(-52, -74);
-          const tip = Math.sin(this.tailPhase * TAU * 0.5) * 2.5 + flickAmp * 8;
+          // 侧身坐下时尾巴自然从臀后向上微弯，避免藏在腿/躯干背后突然消失或穿模。
+          const root = this.seated(-50, -72);
+          const rx = -root.x, ry = root.y;
+          const sway = Math.sin(this.tailPhase * TAU * 0.5) * 3.5 + flickAmp * 10;
           const bezier = (u: number, a: number, b: number, c: number, d: number) =>
             (1 - u) ** 3 * a + 3 * (1 - u) ** 2 * u * b + 3 * (1 - u) * u * u * c + u ** 3 * d;
-          let fx: number, fy: number;
-          if (k < 0.4) {
-            const u = k / 0.4;
-            fx = bezier(u, root.x, root.x - 12, -76, -64);
-            fy = bezier(u, root.y, root.y + 8, -6, -4);
-          } else {
-            const u = (k - 0.4) / 0.6;
-            fx = bezier(u, -64, -40, 4, 26);
-            fy = bezier(u, -4, -1, 1, -9 - tip);
-          }
-          sideX = lerp(sideX, -fx, this.sitK);
+          const fx = bezier(k, rx, rx + 18, rx + 32, rx + 16 + sway);
+          const fy = bezier(k, ry, ry + 4, ry - 26, ry - 64 - sway * 0.4);
+          sideX = lerp(sideX, fx, this.sitK);
           sideY = lerp(sideY, fy, this.sitK);
         }
         const point = g.tailPts[i];
-        const tailSide = lerp(-this.bodySide, side, (i / (N - 1)) ** 2);
+        const tailSide = -this.bodySide;
         point.x = lerp(point.x, sideX * tailSide, this.profile);
         point.y = lerp(point.y, sideY, this.profile);
       }
@@ -1863,8 +1873,8 @@ export class SumiRenderer implements PetRenderer {
     if (g.tailFront < 1) this.drawTail(ctx);
     // 转身初段近侧腿仍收在身体下方：先以实色画在躯干后方避免胸口透出半透明腿影，侧身展开后再平滑叠到前方。
     const pf = this.profile;
-    const legsBack = easeInOut(clamp((pf - 0.02) / 0.14, 0, 1));
-    const nearFront = easeInOut(clamp((pf - 0.30) / 0.30, 0, 1));
+    const legsBack = easeInOut(clamp((pf - 0.08) / 0.16, 0, 1));
+    const nearFront = easeInOut(clamp((pf - 0.28) / 0.22, 0, 1));
     this.drawLegs(ctx, false, legsBack);
     if (nearFront < 0.999) this.drawLegs(ctx, true, legsBack);
     // 线条腿：大腿画在身体后面，让轮廓下部自然向两侧鼓出
@@ -1964,17 +1974,17 @@ export class SumiRenderer implements PetRenderer {
     if (fore) {
       // 前爪留在落点上，只是肩膀往后坐、前腿竖直起来。
       const root = this.seated(34 + rootLane, -66);
-      const foot = planted ?? { x: root.x + 9 + lane, y: floor };
+      const foot = planted ?? { x: root.x + 4 + lane, y: floor };
       return actionLeg(true, near, root, foot, 0, Math.atan2(foot.x - root.x, foot.y - root.y) + 0.04);
     }
-    // 股骨朝前下方折到膝（侧看略有透视缩短），胫骨折回到臀下的跗关节，跗骨平贴地面、脚尖朝前。
+    // 股骨朝前下方折到膝，胫骨折回到臀下偏前的跗关节，消除过度尖锐的蝴蝶结扭折。
     const root = this.seated(-44 + rootLane, -65);
     const x = root.x + (near ? 0 : -3);
     return {
       walking: false, fore: false, near, root,
-      knee: { x: x + 17, y: Math.min(root.y + 5, floor - 19) },
-      joint: { x: x - 5, y: floor - 11 },
-      foot: { x: x + 11, y: floor },
+      knee: { x: x + 15, y: Math.min(root.y + 4, floor - 21) },
+      joint: { x: x + 4, y: floor - 11 },
+      foot: { x: x + 20, y: floor },
       pawAngle: 0,
     };
   }
@@ -2121,7 +2131,8 @@ export class SumiRenderer implements PetRenderer {
     const sole = { x: d * pad.x, y: pad.y + (leg.fore ? 8.5 : 9) - tuck };
     const hip = { x: d * this.g.bodyX + sole.x * 0.60, y: -this.g.bodyH * 0.59 };
     // Leave clearance above the hind toe box as the hock turns into the seated view.
-    const ankleHeight = leg.walking && !leg.fore ? 16 : 12;
+    const wb = leg.walkBlend ?? (leg.walking ? 1 : 0);
+    const ankleHeight = !leg.fore ? lerp(12, 16, wb) : 12;
     return { ...leg,
       root: mixPoint(hip, leg.root, p),
       knee: mixPoint(mixPoint(hip, sole, 0.47), leg.knee, p),
@@ -2154,7 +2165,7 @@ export class SumiRenderer implements PetRenderer {
       const raised = fore && (g.groomPaw === 2 || g.groomPaw === (right ? 1 : -1) || pad.y < g.headY + HEAD_RY + 10);
       if (raised !== aboveHead) continue;
       const leg = g.legs.find(l => l.fore === fore && l.near === (right !== (d > 0)));
-      const center = leg ? { x: d * leg.foot.x, y: leg.foot.y - (fore ? 8.5 : 9) } : pad;
+      const center = leg ? mixPoint(pad, { x: d * leg.foot.x, y: leg.foot.y - (fore ? 8.5 : 9) }, clamp(p / 0.35, 0, 1)) : pad;
       if (fore) {
         // 线条腿：爪子在原位时不画（腿线和趾缝就是爪子），离开原位才画出来
         const lift = this.b.seat === 'lines' ? 1 - this.pawRest(right) : 1;
@@ -3868,7 +3879,7 @@ export class SumiRenderer implements PetRenderer {
   /** 正面坐姿的前腿：从胸口长出来，一直连到前爪；爪子抬起时就成了伸出去的手臂 */
   private drawArms(ctx: CanvasRenderingContext2D, raisedSide: -1 | 0 | 1 = 0) {
     const g = this.g, p = this.profile;
-    const opacity = (1 - clamp(p / 0.76, 0, 1)) * (1 - clamp((this.lie - 0.15) / 0.35, 0, 1));
+    const opacity = (1 - easeInOut(clamp((p - 0.12) / 0.24, 0, 1))) * (1 - clamp((this.lie - 0.15) / 0.35, 0, 1));
     if (opacity <= 0) return;
     const k = ctx.getTransform().d;
     const body = this.coat.body.front, feet = (this.coat.feet ?? this.coat.body).front;
@@ -4098,7 +4109,7 @@ export class SumiRenderer implements PetRenderer {
    */
   private drawHugArms(ctx: CanvasRenderingContext2D) {
     const g = this.g, p = this.profile;
-    const opacity = (1 - clamp(p / 0.76, 0, 1)) * (1 - clamp((this.lie - 0.15) / 0.35, 0, 1));
+    const opacity = (1 - easeInOut(clamp((p - 0.12) / 0.24, 0, 1))) * (1 - clamp((this.lie - 0.15) / 0.35, 0, 1));
     if (opacity <= 0) return;
     const k = ctx.getTransform().d;
     const body = this.coat.body.front, feet = (this.coat.feet ?? this.coat.body).front;

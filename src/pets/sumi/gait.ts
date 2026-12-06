@@ -70,6 +70,7 @@ interface LegMotion {
 
 export interface ProfileLeg {
   walking: boolean;
+  walkBlend?: number;
   fore: boolean;
   near: boolean;
   root: Vec2;
@@ -291,10 +292,12 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   const upperSpan = Math.hypot(knee.x - root.x, knee.y - root.y) || 1;
   const ux = (knee.x - root.x) / upperSpan, uy = (knee.y - root.y) / upperSpan;
   const shoulder = (side: number, along: number) => atRoot(side * uy + along * ux, -side * ux + along * uy);
+  const wb = leg.walkBlend ?? (leg.walking ? 1 : 0);
+  const walkCrest = [atRoot(-8, -9), atRoot(0, -13), atRoot(7, -11), atRoot(12, -4)];
+  const actCrest = [shoulder(-8, -8), shoulder(0, -12), shoulder(9, -8), shoulder(11, 0)];
   const crest = !fore ? [atRoot(-17, -4), atRoot(-14, -15), atRoot(-4, -20), atRoot(8, -18), atRoot(15, -10)]
-    : leg.walking ? [atRoot(-8, -9), atRoot(4, -13), atRoot(12, -5)]
-    : [shoulder(-8, -8), shoulder(0, -12), shoulder(9, -8), shoulder(11, 0)];
-  const shoulderBack = leg.walking ? atRoot(-11, 3) : shoulder(-10.5, 0);
+    : actCrest.map((pt, i) => mixPoint(pt, walkCrest[i], wb));
+  const shoulderBack = mixPoint(shoulder(-10.5, 0), atRoot(-11, 3), wb);
   // At full extension the rear pastern flows into the toes along one diagonal.
   // The folded forepaw instead hangs below the wrist, with a round heel and visible toe box.
   const heel = fore ? [] : [edge(ankle, joint, foot, -4.8)];

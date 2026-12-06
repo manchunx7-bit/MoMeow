@@ -1896,13 +1896,14 @@ export class Brain {
         if (this.walkPause <= 0) s.facing = dir > 0 ? 1 : -1;
         const cruise = this.personality.walkSpeed * (this.afterWalk === 'closeThreat' ? 0.80 : this.seeking ? 1.5 : 1) * (this.needs.energy < 30 ? 0.7 : 1);
         // 快到目的地时逐渐放慢，而不是一下子刹住
-        const ease = this.seeking ? 1 : clamp(dist / 70, 0.3, 1);
+        const ease = this.seeking ? 1 : clamp(dist / 72, 0.14, 1);
         const speed = this.walkPause > 0 ? 0 : cruise * ease;
         // 刚从坐姿起步：先侧过身、站起来，再迈第一步。
         const rising = (this.renderer.sitting ?? 0) > 0;
         if (rising) this.duration += dt;
         const atRest = rising || (s.walkStretch !== undefined && s.walkStretch >= 0);
-        const requested = atRest ? 0 : damp(s.moveSpeed, dir * speed, this.walkPause > 0 ? 6 : 3.5, dt);
+        const dampRate = this.walkPause > 0 ? 6 : (!this.seeking && dist < 48) ? 6.5 : 3.5;
+        const requested = atRest ? 0 : damp(s.moveSpeed, dir * speed, dampRate, dt);
         const moved = this.world.moveX(requested * dt);
         s.moveSpeed = dt > 0 ? moved / dt : 0;
         this.needs.energy -= 0.03 * dt;
