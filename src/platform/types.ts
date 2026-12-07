@@ -142,5 +142,10 @@ export interface Platform {
   quit(): void;
   setOverlay(mode: OverlayMode): void;
   sendOverlay(state: OverlayState): void;
+  /**
+   * 特效层已经把某段双猫演出真正画上屏幕（key = `visit:<id>` / `handover:<id>`）。
+   * 主窗口收到之前继续画自己的猫，避免特效层窗口显示较慢时出现"两边都没猫"的空帧。
+   */
+  onOverlayPainted(cb: (key: string) => void): void;
   onHotkey(cb: (k: Hotkey) => void): void;
 }

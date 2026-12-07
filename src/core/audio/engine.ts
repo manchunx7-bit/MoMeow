@@ -21,6 +21,12 @@ export class AudioEngine {
   private enabled = true;
   private hidden = false;
   private volume = 0.65;
+  /** 安静一阵后由我们自己挂起（不是浏览器的自动播放锁）；下次要出声时自动恢复。 */
+  private napping = false;
+  /** 正在从自动挂起中恢复：这期间排好的声音会在恢复后立刻播放。 */
+  private waking = false;
+  private lastUse = 0;
+  private napTimer = 0;
   // A pending decode from before mute/hide must never play after returning.
   private generation = 0;
 
@@ -57,8 +63,51 @@ export class AudioEngine {
     if (!this.enabled || this.hidden) return null;
     const ctx = this.ensure();
     if (!ctx || !this.master) return null;
+    this.touch(ctx);
     return { ctx, dest: this.master, t: ctx.currentTime };
   }
+
+  /**
+   * 能否马上排声音：正在运行，或是我们自己挂起后正在恢复。
+   * 浏览器自动播放锁住时仍然返回 false，免得第一次点击时一下子冒出一串积压的声音。
+   */
+  canPlay(ctx: BaseAudioContext): boolean {
+    return !(ctx instanceof AudioContext) || ctx.state === 'running' || this.waking;
+  }
+
+  /**
+   * 音频上下文开着时，哪怕没声音，系统音频线程也会每 10ms 左右醒一次、声卡也进不了省电状态。
+   * 所以没有声音在播、又安静了几秒，就把它挂起；要出声时再恢复。
+   */
+  private touch(ctx: BaseAudioContext) {
+    this.lastUse = performance.now();
+    if (!(ctx instanceof AudioContext)) return;
+    if (this.napping) {
+      this.napping = false;
+      this.waking = true;
+      void ctx.resume().catch(() => {}).finally(() => { this.waking = false; });
+    }
+    this.scheduleNap();
+  }
+
+  private scheduleNap() {
+    if (this.napTimer || typeof window === 'undefined') return;
+    this.napTimer = window.setTimeout(() => {
+      this.napTimer = 0;
+      const ctx = this.ctx;
+      if (!(ctx instanceof AudioContext) || this.hidden || this.napping) return;
+      if (this.playing.size > 0 || this.waking || performance.now() - this.lastUse < AudioEngine.NAP_AFTER) {
+        this.scheduleNap();
+        return;
+      }
+      if (ctx.state !== 'running') return;
+      this.napping = true;
+      void ctx.suspend().catch(() => {});
+    }, AudioEngine.NAP_AFTER);
+  }
+
+  /** 最后一次出声后安静多久（毫秒）挂起音频；合成音效最长约 2 秒，留足余量。 */
+  private static readonly NAP_AFTER = 5000;
 
   get now() { return this.ctx?.currentTime ?? 0; }
   get epoch() { return this.generation; }
@@ -67,11 +116,15 @@ export class AudioEngine {
     this.hidden = false;
     if (!this.enabled) return;
     const ctx = this.ensure();
+    this.napping = false;
+    this.lastUse = performance.now();
+    this.scheduleNap();
     if (ctx instanceof AudioContext && ctx.state === 'suspended') return ctx.resume().catch(() => {});
   }
 
   suspend() {
     this.hidden = true;
+    this.napping = false;
     this.stopAll();
     if (this.ctx instanceof AudioContext) void this.ctx.suspend().catch(() => {});
   }
@@ -124,7 +177,7 @@ export class AudioEngine {
     if (!out) return null;
     const { ctx, dest, t } = out;
     // An autoplay-locked tab must not queue up a chorus for the first click.
-    if (ctx instanceof AudioContext && ctx.state !== 'running') return null;
+    if (!this.canPlay(ctx)) return null;
     const src = ctx.createBufferSource();
     const amp = ctx.createGain();
     const start = t + (opts.delay ?? 0);

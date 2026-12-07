@@ -1856,8 +1856,9 @@ export class SumiRenderer implements PetRenderer {
     ctx.scale(S, S);
     ctx.translate(0, g.hopY - FOOT_LIFT);
 
-    // 呼噜时的细微震动
-    if (s.purring && !s.headPet) ctx.translate(Math.sin(this.t * 60) * 0.5, 0);
+    // 呼噜时的细微震动：低频、平滑的轻颤。原先 60 rad/s 的抖动在 60 帧下每帧相位跳约 1 弧度，
+    // 亚像素来回跳会让整圈轮廓的抗锯齿边缘闪烁，双猫一起呼噜时（串门贴贴）尤其明显。
+    if (s.purring && !s.headPet) ctx.translate(Math.sin(this.t * 13) * 0.18, 0);
 
     // 被拎起：绕后颈摆荡
     if (Math.abs(this.swing.value) > 0.001 || this.dangle > 0.01) {

@@ -138,7 +138,7 @@ export function createSumiVoice(engine: AudioEngine, opts: VoiceOptions = {}): P
     if (!buffer) {
       if (key === 'cupTap' || key === 'shatter') {
         const out = engine.out();
-        if (out && !(out.ctx instanceof AudioContext && out.ctx.state !== 'running')) {
+        if (out && engine.canPlay(out.ctx)) {
           const gain = cue.gain * strength;
           if (key === 'cupTap') ceramicTap(out, out.t + delay, gain * 0.55);
           else ceramicShatter(out, out.t + delay, gain * 0.72);

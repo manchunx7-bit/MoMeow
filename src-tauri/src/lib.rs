@@ -168,12 +168,52 @@ fn refresh_desktop() {
     REFRESH_DESKTOP.store(true, Ordering::Relaxed);
 }
 
+/// 系统多久没有键鼠输入了；拿不到时按“有人在用”处理（返回零）。
+#[derive(Default)]
+struct InputIdle {
+    #[cfg(not(target_os = "macos"))]
+    last: Option<(u32, Instant)>,
+}
+
+impl InputIdle {
+    #[cfg(target_os = "macos")]
+    fn get(&mut self, _now: Instant) -> Duration {
+        Duration::from_secs_f64(macos::seconds_since_last_input().max(0.0))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn get(&mut self, now: Instant) -> Duration {
+        let Some(tick) = last_input_tick() else { return Duration::ZERO };
+        match self.last {
+            Some((t, since)) if t == tick => now.duration_since(since),
+            _ => {
+                self.last = Some((tick, now));
+                Duration::ZERO
+            }
+        }
+    }
+}
+
+/// 键鼠轮询在持续空闲时的间隔：约 1 秒内 16ms，之后 33ms，空闲十来秒后 100ms。一有输入立刻回到 16ms。
+fn quiet_poll(idle_polls: u32) -> Duration {
+    Duration::from_millis(match idle_polls {
+        0..=60 => 16,
+        61..=360 => 33,
+        _ => 100,
+    })
+}
+
 /// 拖动时以 8ms 间隔读窗沿，停止后回到普通扫描。静止时的心跳也重发失效状态。
+/// 键鼠空闲几秒后前台窗口基本不会再变，扫描放慢；窗口被关、隐藏、最小化仍由系统事件即时唤醒。
 fn spawn_window_poller(app: AppHandle) {
     thread::spawn(move || {
         const SCAN: Duration = Duration::from_millis(33);
         const DRAG_SCAN: Duration = Duration::from_millis(8);
         const HEARTBEAT: Duration = Duration::from_millis(250);
+        const IDLE_AFTER: Duration = Duration::from_secs(3);
+        const IDLE_SCAN: Duration = Duration::from_millis(250);
+        const IDLE_PERCH_SCAN: Duration = Duration::from_millis(100);
+        let mut input_idle = InputIdle::default();
         let mut last_fg: Option<desktop::WinInfo> = None;
         let mut last_sent: Option<DesktopWindows> = None;
         let mut target = PerchTarget::default();
@@ -224,7 +264,13 @@ fn spawn_window_poller(app: AppHandle) {
                 last_sent = Some(msg);
                 last_emit = now;
             }
-            let period = if perch.is_some() && now < fast_until { DRAG_SCAN } else { SCAN };
+            let period = if perch.is_some() && now < fast_until {
+                DRAG_SCAN
+            } else if input_idle.get(now) >= IDLE_AFTER {
+                if target.hwnd.is_some() { IDLE_PERCH_SCAN } else { IDLE_SCAN }
+            } else {
+                SCAN
+            };
             #[cfg(windows)]
             events.wait(period);
             #[cfg(not(windows))]
@@ -358,7 +404,7 @@ fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
-/// 60Hz 轮询全局鼠标和键盘状态，只在有变化时通知前端
+/// 60Hz 轮询全局鼠标和键盘状态，只在有变化时通知前端；空闲时降频
 #[cfg(not(target_os = "macos"))]
 fn spawn_input_poller(app: AppHandle) {
     thread::spawn(move || {
@@ -371,13 +417,13 @@ fn spawn_input_poller(app: AppHandle) {
         let mut idle_polls: u32 = 0;
         loop {
             // 键鼠都没动过（系统的最后输入时间没变、没有按住的键或鼠标键、光标也没被程序挪动）时，
-            // 不必逐个查询 256 个按键。持续空闲约一秒后放慢到 30Hz，一有输入立刻恢复。
+            // 不必逐个查询 256 个按键。持续空闲后逐步放慢（见 quiet_poll），一有输入立刻恢复。
             let tick = last_input_tick();
             let quiet = tick.is_some() && tick == last_input && prev_keys.is_empty() && !last.2
                 && cursor_pos() == Some((last.0, last.1));
             if quiet {
                 idle_polls = idle_polls.saturating_add(1);
-                thread::sleep(Duration::from_millis(if idle_polls > 60 { 33 } else { 16 }));
+                thread::sleep(quiet_poll(idle_polls));
                 continue;
             }
             idle_polls = 0;
@@ -462,7 +508,7 @@ fn spawn_input_poller(app: AppHandle) {
             let quiet = idle_secs > 0.25 && prev_keys.is_empty() && !down && (x, y, down) == last;
             if quiet {
                 idle_polls = idle_polls.saturating_add(1);
-                thread::sleep(Duration::from_millis(if idle_polls > 60 { 33 } else { 16 }));
+                thread::sleep(quiet_poll(idle_polls));
                 continue;
             }
             idle_polls = 0;

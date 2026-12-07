@@ -29,6 +29,11 @@ export class OverlayView {
     return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.scene.handover || this.scene.visit || this.trail.length);
   }
 
+  /** 激光余晖还在渐隐，需要逐帧重画。 */
+  get trailing() {
+    return this.trail.length > 0;
+  }
+
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
     ctx.clearRect(0, 0, w, h);
     const fish = this.scene.fish;

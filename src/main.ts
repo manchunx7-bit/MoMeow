@@ -6,7 +6,7 @@ import { CompanionBook } from './core/companion';
 import { Fx } from './core/fx';
 import { ShiftHandover, type HandoverStyle } from './core/handover';
 import { CatVisit, type VisitStyle } from './core/visit';
-import { frameRate, PACE } from './core/pace';
+import { AWAY, frameRate, maxStep, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { load, save } from './core/store';
 import { World } from './core/world';
@@ -135,7 +135,8 @@ async function main() {
       urgent = l.x > -NEAR && l.x < STAGE_W + NEAR && l.y > -NEAR && l.y < STAGE_H + NEAR;
     }
     mouseDown = i.down;
-    if (urgent) wakeLoop();
+    // 离开座位期间降到了很低的帧率；人一回来就恢复，不用等到下一帧。
+    if (urgent || (i.active && userIdle >= AWAY.after)) wakeLoop();
   });
 
   // —— 指针交互：戳 / 拖拽 ——
@@ -197,6 +198,23 @@ async function main() {
   let visitGuestVoice: PetVoice | null = null;
   let nextVisitAt = 110 + Math.random() * 90;
   let overlayMode: OverlayMode = 'off';
+  // 特效层回报已经画上屏的双猫演出。收到之前主窗口继续画自己的猫，不会出现两边都空的一帧。
+  let overlayPainted: string | null = null;
+  platform.onOverlayPainted((key) => {
+    overlayPainted = key;
+    wakeLoop();
+  });
+  /** 特效层显示较慢时最多等这么久，之后照常收起主窗口的猫。 */
+  const OVERLAY_HANDOFF_TIMEOUT = 0.6;
+  // 主窗口画布已经清空时不再每帧清空重画，透明窗口就不必反复合成。
+  let stageBlank = false;
+  const blankStage = () => {
+    if (stageBlank) return;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+    stageBlank = true;
+  };
   const cancelVisit = () => {
     if (!activeVisit) return;
     activeVisit = null;
@@ -374,6 +392,7 @@ async function main() {
           platform.sendOverlay({ ...brain.overlayState, handover: active.overlay });
           const dpr = window.devicePixelRatio || 1;
           if (active.done) {
+            stageBlank = false;
             completeHandover(active);
             renderer.update(0, brain.state, 0);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -386,12 +405,12 @@ async function main() {
             pace = PACE.lively;
             return;
           }
-          if (active.time >= 0.05) {
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+          if (overlayPainted === `handover:${active.id}` || active.time >= OVERLAY_HANDOFF_TIMEOUT) {
+            blankStage();
             platform.setClickThrough(true);
             if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
           } else {
+            stageBlank = false;
             renderer.update(dt, brain.state, 0);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, STAGE_W, STAGE_H);
@@ -427,10 +446,17 @@ async function main() {
         platform.sendOverlay({ ...brain.overlayState, visit: visit.overlay });
         const dpr = window.devicePixelRatio || 1;
         if (visit.done) {
+          const handedOff = stageBlank;
+          stageBlank = false;
           activeVisit = null;
           visitGuestVoice = null;
           nextVisitAt = brain.state.time + 120 + Math.random() * 120;
-          brain.finishVisit();
+          brain.finishVisit(visit.dir);
+          // 主窗口的猫在演出期间没有推进，先按特效层里在岗猫的收尾姿势（站着、朝向串门方向）
+          // 预热到位，接回主窗口时不会突然转身或跳一下姿势。
+          if (handedOff) {
+            for (let i = 0; i < 40; i++) renderer.update(1 / 60, brain.state, 0);
+          }
           if (brain.overlayMode === 'off') {
             overlayMode = 'off';
             platform.sendOverlay({ ...brain.overlayState, visit: null });
@@ -447,12 +473,12 @@ async function main() {
           pace = PACE.lively;
           return;
         }
-        if (visit.time >= 0.05) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+        if (overlayPainted === `visit:${visit.id}` || visit.time >= OVERLAY_HANDOFF_TIMEOUT) {
+          blankStage();
           platform.setClickThrough(true);
           if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
         } else {
+          stageBlank = false;
           renderer.update(dt, brain.state, 0);
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, STAGE_W, STAGE_H);
@@ -509,6 +535,7 @@ async function main() {
     fx.update(dt);
 
     const dpr = window.devicePixelRatio || 1;
+    stageBlank = false;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, STAGE_W, STAGE_H);
     // 以脚底为中心缩放：舞台坐标不变，画出来的猫按大小设置缩小
@@ -537,10 +564,10 @@ async function main() {
 
     const nearCursor = cursorKnown && cursorIdle < 0.6 &&
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs));
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs), userIdle);
   };
 
-  // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 20 帧 ——
+  // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——
   // 低帧率时用定时器休眠到下一帧，而不是每个屏幕刷新周期都醒来；高刷屏上活跃帧率也不超过约 60 帧。
   let pace: number = PACE.lively;
   let timer = 0;
@@ -560,7 +587,7 @@ async function main() {
     queued = false;
     const elapsed = Math.max(0, (now - last) / 1000);
     if (elapsed < 0.8 / pace) { request(); return; }
-    tick(Math.min(0.05, elapsed), elapsed);
+    tick(Math.min(maxStep(pace), elapsed), elapsed);
     last = now;
     schedule();
   }

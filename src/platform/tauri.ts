@@ -123,6 +123,10 @@ export async function createTauriPlatform(): Promise<Platform> {
       void emitTo('overlay', 'overlay-state', projectOverlay(state, scale));
     },
 
+    onOverlayPainted(cb) {
+      void listen<string>('overlay-painted', ({ payload }) => cb(payload));
+    },
+
     onHotkey(cb: (k: Hotkey) => void) {
       void listen<string>('hotkey', ({ payload }) => cb(payload as Hotkey));
     },

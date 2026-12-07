@@ -195,6 +195,9 @@ export function createWebPlatform(): Platform {
     fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fxView.cursor = cursor;
     fxView.draw(fxCtx, w, h, performance.now() / 1000);
+    const scene = fxView.scene;
+    const key = scene.handover ? `handover:${scene.handover.id}` : scene.visit ? `visit:${scene.visit.id}` : null;
+    if (key) paintedListeners.forEach((l) => l(key));
     requestAnimationFrame(fxLoop);
   };
   fxCanvas.addEventListener('contextmenu', (e) => {
@@ -202,6 +205,7 @@ export function createWebPlatform(): Platform {
     if (overlayMode === 'laser') menuListeners.forEach((l) => l('toggle-laser'));
   });
   const menuListeners: ((a: MenuAction) => void)[] = [];
+  const paintedListeners: ((key: string) => void)[] = [];
 
   return {
     kind: 'web',
@@ -265,6 +269,9 @@ export function createWebPlatform(): Platform {
     },
     sendOverlay(state) {
       fxView.scene = state;
+    },
+    onOverlayPainted(cb) {
+      paintedListeners.push(cb);
     },
     onHotkey(cb) {
       hotkeyListeners.push(cb);

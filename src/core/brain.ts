@@ -442,9 +442,11 @@ export class Brain {
     this.prepareForHandover();
   }
 
-  finishVisit() {
+  /** facing：特效层里在岗猫收尾时的朝向，接回主窗口时保持一致。 */
+  finishVisit(facing?: 1 | -1) {
     this.companion.recordVisit();
     this.needs.fun = clamp(this.needs.fun + 6, 0, 100);
+    if (facing) this.state.facing = facing;
     this.state.activity = 'idle';
     this.state.activityTime = 0;
     this.state.expression = 'happy';
