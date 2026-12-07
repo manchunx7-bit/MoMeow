@@ -1,6 +1,6 @@
 [package]
 name = "desk-pals"
-version = "0.4.2"
+version = "0.4.3"
 description = "摸喵 MoMeow - 陪你摸鱼撸猫的透明桌面宠物"
 edition = "2021"
 
