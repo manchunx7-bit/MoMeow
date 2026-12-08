@@ -73,6 +73,10 @@ export interface WeekStats {
   keysPeak: number;
   facepawCount: number;
   cupsPushed: number;
+  yarnBalls: number;
+  /** 本周开出的花朵数和品种 */
+  flowersBloomed: number;
+  bloomSpecies: string[];
   bugsCaught: number;
   fishTrips: number;
   latestCompanionAt: number | null;
@@ -130,6 +134,9 @@ function blankWeek(): WeekStats {
     keysPeak: 0,
     facepawCount: 0,
     cupsPushed: 0,
+    yarnBalls: 0,
+    flowersBloomed: 0,
+    bloomSpecies: [],
     bugsCaught: 0,
     fishTrips: 0,
     latestCompanionAt: null,
@@ -146,6 +153,9 @@ function normalizedWeek(value?: Partial<WeekStats>): WeekStats {
     keysPeak: Math.max(0, number(value?.keysPeak, blank.keysPeak)),
     facepawCount: Math.max(0, Math.round(number(value?.facepawCount, blank.facepawCount))),
     cupsPushed: Math.max(0, Math.round(number(value?.cupsPushed, blank.cupsPushed))),
+    yarnBalls: Math.max(0, Math.round(number(value?.yarnBalls, blank.yarnBalls))),
+    flowersBloomed: Math.max(0, Math.round(number(value?.flowersBloomed, blank.flowersBloomed))),
+    bloomSpecies: Array.isArray(value?.bloomSpecies) ? value!.bloomSpecies.filter((x) => typeof x === 'string').slice(0, 9) : [],
     bugsCaught: Math.max(0, Math.round(number(value?.bugsCaught, blank.bugsCaught))),
     fishTrips: Math.max(0, Math.round(number(value?.fishTrips, blank.fishTrips))),
     latestCompanionAt: Number.isFinite(value?.latestCompanionAt)
@@ -290,6 +300,15 @@ export class CompanionBook {
 
   recordCupPush() {
     this.data.week.cupsPushed += 1;
+  }
+
+  recordBloom(species: string) {
+    this.data.week.flowersBloomed += 1;
+    if (!this.data.week.bloomSpecies.includes(species)) this.data.week.bloomSpecies.push(species);
+  }
+
+  recordYarn() {
+    this.data.week.yarnBalls += 1;
   }
 
   recordBug() {

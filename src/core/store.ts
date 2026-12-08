@@ -1,4 +1,5 @@
 import type { CompanionSave } from './companion';
+import type { GardenSave } from './garden';
 import type { Needs, Settings, TypingSave } from './brain';
 
 const KEY = 'deskpals.save.v1';
@@ -9,6 +10,7 @@ export interface SaveData {
   settings: Settings;
   companion: CompanionSave;
   typing?: TypingSave;
+  garden?: GardenSave;
   x: number | null;
   savedAt: number;
 }

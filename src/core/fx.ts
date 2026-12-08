@@ -1,4 +1,5 @@
 import { clamp, rand, TAU } from './math';
+import { drawYarnWrap, type YarnWrap } from './yarn';
 
 export type ParticleKind =
   | 'heart'
@@ -103,6 +104,8 @@ export class Fx {
   private keyGlyphs: KeyGlyph[] = [];
   private keySide: 1 | -1 = 1;
   readonly fireflies: Firefly[] = [];
+  /** 缠在猫身上的毛线；由大脑每帧更新位置和进度 */
+  yarnWrap: YarnWrap | null = null;
 
   spawnFirefly(x: number, y: number) {
     this.fireflies.push({ x, y, vx: rand(-20, 20), vy: rand(-30, -10), life: rand(5, 8), seed: Math.random() * 100, popping: 0 });
@@ -210,6 +213,7 @@ export class Fx {
   }
 
   clear() {
+    this.yarnWrap = null;
     this.particles = [];
     this.props = [];
     this.keyGlyphs = [];
@@ -256,6 +260,7 @@ export class Fx {
   }
 
   draw(ctx: CanvasRenderingContext2D, time: number) {
+    if (this.yarnWrap) drawYarnWrap(ctx, this.yarnWrap, time);
     for (const f of this.props) if (f.inMouth) drawFish(ctx, f);
     for (const f of this.fireflies) {
       const a = Math.min(1, f.life / 1.2) * (f.popping > 0 ? 1 - f.popping * 5 : 1) * (0.75 + Math.sin(time * 6 + f.seed) * 0.25);

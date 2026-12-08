@@ -73,6 +73,49 @@ export interface CupOverlayState {
   size?: number;
 }
 
+/** 毛线球：球心、半径、滚动角、配色序号；trail 是地上的线（扁平 x,y），anchor 是挂着时的光标端。 */
+export interface YarnOverlayState {
+  x: number;
+  y: number;
+  r: number;
+  rot: number;
+  color: number;
+  alpha: number;
+  trail: number[];
+  anchor: { x: number; y: number } | null;
+  size?: number;
+}
+
+/** 窗沿小花圃（屏幕逻辑坐标）。植株的 x、y 是根部，y 即窗口上沿。 */
+export interface GardenVineState {
+  x: number;
+  y: number;
+  angle: number;
+  side: 1 | -1;
+  leaves: number;
+}
+
+export interface GardenCloudState {
+  x: number;
+  y: number;
+  scale: number;
+  squish: number;
+  rain: number;
+  rainbow: number;
+}
+
+export interface GardenOverlayState {
+  alpha: number;
+  plants: { x: number; y: number; species: string; growth: number; angle: number; pop: number; puffed: boolean; seed: number }[];
+  particles: { kind: 'petal' | 'fluff' | 'drop' | 'splash' | 'sparkle'; x: number; y: number; rot: number; size: number; color: string; alpha: number }[];
+  butterfly: { x: number; y: number; flap: number; dir: 1 | -1; hue: number } | null;
+  cloud: GardenCloudState | null;
+  seed: { x: number; y: number } | null;
+  vine: GardenVineState | null;
+  vines?: GardenVineState[];
+  size?: number;
+}
+
 export type HandoverStyle = 'tailPoke' | 'fishBribe' | 'highFive';
 
 export interface HandoverOverlayState {
@@ -109,6 +152,10 @@ export interface OverlayState {
   /** size：小鱼干相对原画的大小，跟随桌宠大小 */
   fish: { x: number; y: number; rot: number; size?: number } | null;
   cup: CupOverlayState | null;
+  yarn?: YarnOverlayState | null;
+  /** 被猫偷走的假光标替身（纯画面，真光标不受影响） */
+  heist?: { x: number; y: number; rot: number; alpha: number; size?: number } | null;
+  garden?: GardenOverlayState | null;
   handover?: HandoverOverlayState | null;
   visit?: VisitOverlayState | null;
 }

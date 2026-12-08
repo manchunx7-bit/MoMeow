@@ -1,6 +1,8 @@
 /** A playing sample. Levels are linear gains relative to the master volume. */
 export interface SampleHandle {
   setLevel(level: number): void;
+  /** 只对循环音有效：0 原声，1 更沉更暖（压低音调、滤掉高频）。 */
+  setWarmth?(warmth: number): void;
   stop(release?: number): void;
 }
 
@@ -183,14 +185,29 @@ export class AudioEngine {
     const start = t + (opts.delay ?? 0);
     src.buffer = buffer;
     src.loop = opts.loop ?? false;
-    src.playbackRate.value = opts.rate ?? 1;
+    const rate = opts.rate ?? 1;
+    src.playbackRate.value = rate;
     amp.gain.value = src.loop ? 0 : opts.gain;
     if (src.loop) amp.gain.setTargetAtTime(opts.gain, start, 0.085);
-    src.connect(amp).connect(dest);
+    // 循环音多串一个低通，方便把呼噜调得更闷更暖；一次性音效保持原样。
+    const tone = src.loop ? ctx.createBiquadFilter() : null;
+    if (tone) {
+      tone.type = 'lowpass';
+      tone.frequency.value = 18000;
+      tone.Q.value = 0.5;
+      src.connect(tone).connect(amp).connect(dest);
+    } else src.connect(amp).connect(dest);
     let stopping = false;
     const handle: SampleHandle = {
       setLevel(level) {
         if (!stopping) amp.gain.setTargetAtTime(level, ctx.currentTime, 0.09);
+      },
+      setWarmth(warmth) {
+        if (stopping || !tone) return;
+        const w = Math.min(1, Math.max(0, warmth));
+        // 截止频率按对数从 18k 落到约 850Hz，音调最多降 12%，过渡约半秒。
+        tone.frequency.setTargetAtTime(18000 * Math.pow(850 / 18000, w), ctx.currentTime, 0.18);
+        src.playbackRate.setTargetAtTime(rate * (1 - 0.12 * w), ctx.currentTime, 0.18);
       },
       stop(release = 0.035) {
         if (stopping && release > 0) return;
@@ -205,6 +222,7 @@ export class AudioEngine {
     src.onended = () => {
       this.playing.delete(handle);
       src.disconnect();
+      tone?.disconnect();
       amp.disconnect();
       opts.onEnded?.();
     };

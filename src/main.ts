@@ -69,6 +69,7 @@ async function main() {
     size: selftest ? saved.settings?.size : size,
   }, companion);
   brain.restoreTyping(saved.typing);
+  brain.restoreGarden(saved.garden);
   if (saved.needs) {
     brain.needs = { ...saved.needs };
     // 离开期间它自己睡了一觉
@@ -198,6 +199,8 @@ async function main() {
   let visitGuestVoice: PetVoice | null = null;
   let nextVisitAt = 110 + Math.random() * 90;
   let overlayMode: OverlayMode = 'off';
+  /** 特效层上还留着换班 / 串门演出的画面，正常流程要补发一帧干净的 */
+  let overlayStale = false;
   // 特效层回报已经画上屏的双猫演出。收到之前主窗口继续画自己的猫，不会出现两边都空的一帧。
   let overlayPainted: string | null = null;
   platform.onOverlayPainted((key) => {
@@ -220,9 +223,9 @@ async function main() {
     activeVisit = null;
     visitGuestVoice = null;
     nextVisitAt = brain.state.time + 90 + Math.random() * 90;
+    platform.sendOverlay({ ...brain.overlayState, visit: null });
     if (brain.overlayMode === 'off' && overlayMode !== 'off') {
       overlayMode = 'off';
-      platform.sendOverlay({ ...brain.overlayState, visit: null });
       platform.setOverlay('off');
     }
   };
@@ -235,7 +238,7 @@ async function main() {
     return true;
   };
   const persist = () =>
-    save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, x: world.x, savedAt: Date.now() });
+    save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, garden: brain.gardenSave, x: world.x, savedAt: Date.now() });
   const completeHandover = (h: ShiftHandover) => {
     const nextPet = getPet(h.toId);
     const nextRenderer = nextPet.createRenderer();
@@ -390,6 +393,7 @@ async function main() {
             platform.setOverlay('passive');
           }
           platform.sendOverlay({ ...brain.overlayState, handover: active.overlay });
+          overlayStale = true;
           const dpr = window.devicePixelRatio || 1;
           if (active.done) {
             stageBlank = false;
@@ -427,7 +431,7 @@ async function main() {
 
     // 搭子串门演出：同样走全屏特效层渲染真双猫，结束后无缝接回主窗口。
     if (activeVisit) {
-      if (brain.focusMode || brain.overlayMode !== 'off' || world.dragging || (activeVisit.wasOnLedge && !world.onLedge)) {
+      if (brain.focusMode || brain.propsActive || world.dragging || (activeVisit.wasOnLedge && !world.onLedge)) {
         cancelVisit();
       } else {
         world.flush();
@@ -444,6 +448,7 @@ async function main() {
           platform.setOverlay('passive');
         }
         platform.sendOverlay({ ...brain.overlayState, visit: visit.overlay });
+        overlayStale = true;
         const dpr = window.devicePixelRatio || 1;
         if (visit.done) {
           const handedOff = stageBlank;
@@ -457,9 +462,10 @@ async function main() {
           if (handedOff) {
             for (let i = 0; i < 40; i++) renderer.update(1 / 60, brain.state, 0);
           }
+          platform.sendOverlay({ ...brain.overlayState, visit: null });
+          overlayStale = false;
           if (brain.overlayMode === 'off') {
             overlayMode = 'off';
-            platform.sendOverlay({ ...brain.overlayState, visit: null });
             platform.setOverlay('off');
           }
           renderer.update(0, brain.state, 0);
@@ -525,12 +531,17 @@ async function main() {
 
     // 全屏特效层：激光红点、飞行中的小鱼干
     const mode = brain.overlayMode;
+    const overlayFrame = brain.overlayNeedsFrame();
     if (mode !== overlayMode) {
       overlayMode = mode;
       if (mode === 'off') platform.sendOverlay(brain.overlayState);
       platform.setOverlay(mode);
+      if (mode !== 'off') platform.sendOverlay(brain.overlayState);
+      overlayStale = false;
+    } else if (mode !== 'off' && (overlayFrame || overlayStale)) {
+      platform.sendOverlay(brain.overlayState);
+      overlayStale = false;
     }
-    if (mode !== 'off') platform.sendOverlay(brain.overlayState);
     renderer.update(dt, brain.state, groundDx);
     fx.update(dt);
 
@@ -564,7 +575,9 @@ async function main() {
 
     const nearCursor = cursorKnown && cursorIdle < 0.6 &&
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || mode !== 'off' || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs), userIdle);
+    // 特效层上只有静止的花圃时不需要满帧；花草在晃、飘花瓣、来蝴蝶时才满帧
+    const overlayBusy = mode === 'laser' || brain.overlayAnimating;
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs), userIdle);
   };
 
   // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——

@@ -25,6 +25,9 @@ const activityLabels: Record<Activity, string> = {
   loaf: '揣着小爪休息',
   sleep: '正在做梦',
   groom: '正在洗脸',
+  legLick: '举着腿认真舔毛',
+  heist: '鬼鬼祟祟的，不知道在搬什么',
+  garden: '在窗沿上侍弄花草',
   stretch: '正在伸懒腰',
   yawn: '打了个哈欠',
   petted: '正在呼噜',
@@ -401,7 +404,7 @@ export function mountPanel(
     if (next.visible) setTile(stroke, 'stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠');
     else setTile(stroke, 'show', '叫回来', 'eye', `让${name}回到桌面`);
     const asleep = next.activity === 'sleep';
-    setTile(rest, asleep ? 'wake' : 'sleep', asleep ? '叫醒' : '睡觉', asleep ? 'sunrise' : 'moon', asleep ? `轻轻叫醒${name}` : '哄它睡觉');
+    setTile(rest, asleep ? 'wake' : 'sleep', asleep ? '叫醒' : '睡觉', asleep ? 'sunrise' : 'moon', asleep ? `轻轻叫醒${name}` : '哄它睡觉；睡着后从身下往上拖鼠标，给它盖小毯子');
     const chasing = next.mode === 'laser';
     laser.setAttribute('aria-pressed', String(chasing));
     laser.querySelector('.tile-name')!.textContent = chasing ? '结束追光' : '激光笔';

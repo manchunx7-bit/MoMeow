@@ -72,6 +72,7 @@ export function createSumiVoice(engine: AudioEngine, opts: VoiceOptions = {}): P
   let purrPending: Promise<void> | undefined;
   let purrTicket = 0;
   let purrLevel = 0;
+  let purrWarmth = 0;
   let retryPurrAt = 0;
 
   function refreshEpoch() {
@@ -166,9 +167,14 @@ export function createSumiVoice(engine: AudioEngine, opts: VoiceOptions = {}): P
       await hit;
     },
 
-    setLoop(_key, level) {
+    setLoop(_key, level, warmth = 0) {
       refreshEpoch();
       level = clamp(level);
+      warmth = clamp(warmth);
+      if (warmth !== purrWarmth) {
+        purrWarmth = warmth;
+        purr?.setWarmth?.(warmth);
+      }
       const changed = level !== purrLevel;
       purrLevel = level;
       if (level === 0) {
@@ -193,6 +199,7 @@ export function createSumiVoice(engine: AudioEngine, opts: VoiceOptions = {}): P
         purrPending = undefined;
         purr = buffer && engine.startSample(buffer, { loop: true, gain: PURR_GAIN * purrLevel });
         if (!purr) retryPurrAt = engine.now + 1;
+        else if (purrWarmth > 0) purr.setWarmth?.(purrWarmth);
       });
       return purrPending;
     },

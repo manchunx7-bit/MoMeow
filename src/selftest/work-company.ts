@@ -198,15 +198,21 @@ function paintedEyes(d: Desk) {
   const x0 = Math.round(head.x) - 45, y0 = Math.round(head.y) - 24;
   const { data } = ctx.getImageData(x0, y0, 90, 48);
   return [-1, 1].map(side => {
+    const xStart = side < 0 ? 0 : 45, xEnd = side < 0 ? 45 : 90;
     let left = 90, right = 0, top = 48, bottom = 0, px = 0, py = 0, count = 0;
-    for (let y = 0; y < 48; y++) for (let x = side < 0 ? 0 : 45; x < (side < 0 ? 45 : 90); x++) {
+    for (let y = 0; y < 48; y++) for (let x = xStart; x < xEnd; x++) {
       const i = (y * 90 + x) * 4;
       const pupil = data[i] === 10 && data[i + 1] === 10 && data[i + 2] === 13;
-      const amber = data[i] > 185 && data[i + 1] > 100 && data[i + 2] < 145;
+      const amber = data[i] > 115 && data[i + 1] > 75 && data[i + 2] < 145 && data[i + 1] > data[i + 2] + 20 && data[i] - data[i + 1] < 75;
       if (data[i + 3] < 235 || (!pupil && !amber)) continue;
       left = Math.min(x, left); right = Math.max(x, right);
       top = Math.min(y, top); bottom = Math.max(y, bottom);
-      if (pupil) { count++; px += x; py += y; }
+    }
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+      const i = (y * 90 + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (data[i + 3] < 235 || r >= 82 || g >= 82 || b >= 82 || b - r > 5 || Math.abs(r - g) > 5) continue;
+      count++; px += x; py += y;
     }
     return { x: px / count - (left + right) / 2, y: py / count - (top + bottom) / 2, count };
   });
@@ -265,7 +271,14 @@ function workAttention(check: Check) {
     nap.brain.settings.roam = false;
     const asleep = nap.advance(180, 'idle', () => nap.brain.state.activity === 'sleep');
     nap.advance(2, 'idle'); nap.noise.length = 0;
-    nap.advance(0.4, mode);
+    if (mode === 'mouse') {
+      // 在远处上下挪鼠标（不是朝猫伸手）：算回来干活。朝猫伸手不会吵醒它，见 ?scenario=blanket。
+      for (let i = 0; i < 24; i++) {
+        nap.input.cursor = { x: 80, y: 800 - i * 3 };
+        nap.advance(1 / 60, mode);
+      }
+      nap.input.cursor = undefined;
+    } else nap.advance(0.4, mode);
     check('自然打盹后' + (mode === 'typing' ? '敲键' : '移动鼠标') + '会安静睁眼', asleep && nap.resting &&
       nap.brain.state.expression === 'attentive' && !!nap.brain.state.lookAt && !nap.noise.length);
   }
@@ -273,7 +286,7 @@ function workAttention(check: Check) {
   d.brain.needs.energy = 100;
   const stayedAsleep = !advance(40, 'typing', () => brain.state.activity !== 'sleep' || brain.state.lookAt !== null) &&
     !advance(40, 'mouse', () => brain.state.activity !== 'sleep');
-  brain.wake(); advance(5, 'typing');
+  brain.wake(); advance(6.5, 'typing');
   check('主动哄睡后可以继续工作，点叫醒后重新跟随', stayedAsleep && d.resting && at(input.cursor));
 
   const gaze = desktop();

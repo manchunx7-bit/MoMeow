@@ -14,6 +14,12 @@ export type PetAction =
   | 'stroke'
   | 'treat'
   | 'laser'
+  | 'yarn'
+  | 'legLick'
+  | 'gardenPlant'
+  | 'gardenWater'
+  | 'gardenPick'
+  | 'gardenClear'
   | 'cupPush'
   | 'fishing'
   | 'cardboardBox'
@@ -51,7 +57,7 @@ export interface PanelState {
 export interface PanelReply {
   state: PanelState;
   notice?: string;
-  desktop?: 'treat' | 'laser' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
+  desktop?: 'treat' | 'laser' | 'yarn' | 'legLick' | 'garden' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
 }
 export type RequestPanel = (command: PanelCommand) => Promise<PanelReply>;
 export interface PanelMessage {

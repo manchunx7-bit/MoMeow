@@ -49,6 +49,7 @@ const cases: [string, Activity, Expression, Partial<PetState>?][] = [
   ['凌空接鱼 catch', 'chase', 'happy', { moveSpeed: 120, airborne: 60, facing: 1, lookAt: { x: 200, y: 60 } }],
   ['原地转圈 spin', 'chase', 'hunt', { spin: true, facing: 1 }],
   ['打字打瞌睡 doze', 'typing', 'neutral', { doze: 0.9 }],
+  ['瞌睡到底 dozeDeep', 'typing', 'neutral', { doze: 1 }],
   ['狂按退格捂脸 facepaw', 'facepaw', 'sad'],
 ];
 

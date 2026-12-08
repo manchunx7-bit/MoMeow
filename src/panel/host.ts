@@ -39,6 +39,9 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       const back = toolbar.querySelector('button')!;
       const hints = (name: string): Record<NonNullable<PanelReply['desktop']>, string> => ({
         treat: '甩动鼠标扔出小鱼干，停住也会落下。',
+        garden: `看${name}在窗沿上侍弄花草。`,
+        legLick: `等${name}举起腿舔得正投入，把光标凑过去看看。`,
+        yarn: `晃一晃逗${name}，甩动鼠标扔出去；也可以用鼠标拨一下滚着的球。`,
         laser: `移动鼠标带${name}追光，按 Esc 结束。`,
         perch: `${name}正在去窗沿的路上。`,
         threatClose: '等爪子悬停后，把鼠标移到 × 旁边。',

@@ -26,7 +26,7 @@ export function createPanelController(
       return {};
     }
     if (action === 'show' || action === 'hide') {
-      if (action === 'hide' && brain.overlayMode !== 'off')
+      if (action === 'hide' && brain.propsActive)
         return { notice: `等这轮游戏结束，再收起${name}吧。` };
       await platform.setPetVisible(action === 'show');
       return { notice: action === 'show' ? `${name}回到桌面了。` : `已收起${name}，随时可以叫它回来。` };
@@ -39,10 +39,44 @@ export function createPanelController(
         if (brain.state.activity === 'sleep') return { notice: '它睡得正香，想和它玩可以先叫醒它。' };
         return { notice: brain.strokeHead() ? '呼噜呼噜……左边也摸一下。' : `等${name}忙完这一小会儿吧。` };
       case 'treat':
-        if (brain.overlayMode !== 'off')
+        if (brain.propsActive)
           return { notice: brain.laserOn ? '先结束追光，再给它小鱼干吧。' : `还有一条小鱼干等着${name}呢。` };
         brain.feed();
         return { desktop: 'treat' };
+      case 'gardenPlant':
+      case 'gardenWater':
+      case 'gardenPick': {
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
+        const kind = action === 'gardenPlant' ? 'plant' : action === 'gardenWater' ? 'water' : 'pick';
+        const result = brain.gardenNow(kind);
+        if (result === 'ok') return { desktop: 'garden' };
+        const notices = {
+          busy: `等${name}忙完这一小会儿吧。`,
+          noWindow: kind === 'plant' ? '把一扇普通窗口放在前台，上沿留点空间，它要在那儿种花。' : '把种着花的那扇窗口放到前台吧。',
+          full: '这扇窗的上沿已经种满啦，换一扇窗试试。',
+          empty: '窗沿上还没有花，先种一棵吧。',
+          noBloom: '还没有开好的花，再陪它一会儿就开了。',
+          watered: '刚浇过水啦，过一会儿再浇。',
+        } as const;
+        return { notice: notices[result] };
+      }
+      case 'gardenClear': {
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
+        const result = brain.gardenClear();
+        const notices = {
+          ok: '花瓣散开啦，窗沿已经清扫干净。',
+          busy: `等${name}忙完这一小会儿吧。`,
+          empty: '窗沿上干干净净的，还没有花。',
+        } as const;
+        return { notice: notices[result] };
+      }
+      case 'legLick':
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
+        return brain.legLickNow() ? { desktop: 'legLick' } : { notice: `等${name}忙完这一小会儿吧。` };
+      case 'yarn':
+        if (brain.propsActive)
+          return { notice: brain.laserOn ? '先结束追光，再拿出毛线球吧。' : `等${name}忙完手上这一出，再给它毛线球。` };
+        return brain.yarnNow() ? { desktop: 'yarn' } : { notice: `等${name}站稳，再拿出毛线球吧。` };
       case 'laser':
         brain.setLaser(!brain.laserOn);
         return brain.laserOn ? { desktop: 'laser' } : { notice: '激光笔收好啦。' };
@@ -64,9 +98,9 @@ export function createPanelController(
         if (brain.cardboardBoxState) return { notice: `这只纸箱里已经有${name}了。` };
         return { notice: `等${name}醒着站在任务栏上，再给它一个纸箱。` };
       case 'sleep':
-        if (brain.overlayMode !== 'off') return { notice: '等这轮游戏结束，再哄它睡吧。' };
+        if (brain.propsActive) return { notice: '等这轮游戏结束，再哄它睡吧。' };
         brain.forceSleep();
-        return { notice: brain.state.activity === 'sleep' ? `嘘，${name}睡着了。` : `等${name}站稳，再哄它睡吧。` };
+        return { notice: brain.state.activity === 'sleep' ? `嘘，${name}睡着了。从它身下轻轻往上拖鼠标，可以给它盖条小毯子。` : `等${name}站稳，再哄它睡吧。` };
       case 'wake':
         brain.wake();
         return {};
@@ -91,7 +125,7 @@ export function createPanelController(
     } else if (command.type === 'pet') {
       if (!PETS[command.id]) throw new Error('没有这个角色');
       if (command.id !== getPetId()) {
-        if (brain.overlayMode !== 'off') {
+        if (brain.propsActive) {
           result = { notice: '等这轮游戏结束，再换角色吧。' };
         } else if (world.inFlight || world.dragging) {
           result = { notice: '等它落地站稳再换班吧。' };

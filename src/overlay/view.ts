@@ -2,13 +2,18 @@ import { drawFishShape } from '../core/fx';
 import { HandoverPlayer } from '../core/handover';
 import { VisitPlayer } from '../core/visit';
 import { TAU } from '../core/math';
-import type { CupOverlayState, HandoverOverlayState, VisitOverlayState } from '../platform';
+import { YARN_COLORS } from '../core/yarn';
+import { drawGarden } from './garden-draw';
+import type { CupOverlayState, GardenOverlayState, HandoverOverlayState, VisitOverlayState, YarnOverlayState } from '../platform';
 
 /** 特效层场景（本窗口的逻辑坐标） */
 export interface OverlayScene {
   laser: boolean;
   fish: { x: number; y: number; rot: number; size?: number } | null;
   cup: CupOverlayState | null;
+  yarn?: YarnOverlayState | null;
+  heist?: { x: number; y: number; rot: number; alpha: number; size?: number } | null;
+  garden?: GardenOverlayState | null;
   handover?: HandoverOverlayState | null;
   visit?: VisitOverlayState | null;
 }
@@ -18,15 +23,15 @@ export interface OverlayScene {
  * Tauri 的特效层窗口和浏览器预览共用这一份代码。
  */
 export class OverlayView {
-  scene: OverlayScene = { laser: false, fish: null, cup: null, handover: null, visit: null };
+  scene: OverlayScene = { laser: false, fish: null, cup: null, yarn: null, handover: null, visit: null };
   cursor = { x: -9999, y: -9999 };
   private trail: { x: number; y: number; t: number }[] = [];
   private handoverPlayer = new HandoverPlayer();
   private visitPlayer = new VisitPlayer();
 
-  /** 画面上还有东西要画（含激光余晖），没有时特效层可以停止出帧。 */
+  /** 画面上还有东西要画（含激光余晖），没有时特效层可以停止出帧。花圃只在收到新状态时重画，不算在内。 */
   get busy() {
-    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.scene.handover || this.scene.visit || this.trail.length);
+    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.scene.yarn || this.scene.heist || this.scene.handover || this.scene.visit || this.trail.length);
   }
 
   /** 激光余晖还在渐隐，需要逐帧重画。 */
@@ -36,6 +41,9 @@ export class OverlayView {
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
     ctx.clearRect(0, 0, w, h);
+    if (this.scene.garden) drawGarden(ctx, this.scene.garden, now);
+    if (this.scene.yarn) drawYarn(ctx, this.scene.yarn);
+    if (this.scene.heist) drawFakeCursor(ctx, this.scene.heist);
     const fish = this.scene.fish;
     if (fish) drawFishShape(ctx, fish.x, fish.y, fish.rot, 1.15 * (fish.size ?? 1));
     const cup = this.scene.cup;
@@ -89,6 +97,124 @@ export class OverlayView {
   }
 }
 
+
+/** 假光标替身：标准的白色箭头 + 黑边，以箭头尖为旋转中心 */
+function drawFakeCursor(ctx: CanvasRenderingContext2D, c: { x: number; y: number; rot: number; alpha: number; size?: number }) {
+  if (c.alpha <= 0) return;
+  const s = c.size ?? 1;
+  ctx.save();
+  ctx.globalAlpha = c.alpha;
+  ctx.translate(c.x, c.y);
+  ctx.rotate(c.rot);
+  ctx.scale(s, s);
+  ctx.shadowColor = 'rgba(0,0,0,0.28)';
+  ctx.shadowBlur = 3 * s;
+  ctx.shadowOffsetY = 1.5 * s;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, 17);
+  ctx.lineTo(4.2, 13.2);
+  ctx.lineTo(7, 19.6);
+  ctx.lineTo(9.6, 18.5);
+  ctx.lineTo(6.9, 12.2);
+  ctx.lineTo(12.2, 12.2);
+  ctx.closePath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+  ctx.strokeStyle = '#111111';
+  ctx.lineWidth = 1.1;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 毛线球：挂着时的那段线、地上松开的线，以及一边滚一边转的线球。 */
+function drawYarn(ctx: CanvasRenderingContext2D, y: YarnOverlayState) {
+  if (y.alpha <= 0) return;
+  const s = y.size ?? 1;
+  const r = y.r * s;
+  const c = YARN_COLORS[y.color] ?? YARN_COLORS[0];
+  ctx.save();
+  ctx.globalAlpha = y.alpha;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = c.base;
+  ctx.lineWidth = 1.7 * s;
+  if (y.anchor) {
+    // 挂在光标下：线微微下垂
+    const mx = (y.anchor.x + y.x) / 2, my = (y.anchor.y + y.y - r) / 2;
+    ctx.beginPath();
+    ctx.moveTo(y.anchor.x, y.anchor.y);
+    ctx.quadraticCurveTo(mx + (y.x - y.anchor.x) * 0.15, my + 6 * s, y.x, y.y - r * 0.8);
+    ctx.stroke();
+  }
+  const t = y.trail;
+  if (t.length >= 2) {
+    // 地上的线：用中点做二次曲线，看起来是软的
+    ctx.beginPath();
+    ctx.moveTo(t[0], t[1]);
+    for (let i = 2; i < t.length - 2; i += 2) {
+      ctx.quadraticCurveTo(t[i], t[i + 1], (t[i] + t[i + 2]) / 2, (t[i + 1] + t[i + 3]) / 2);
+    }
+    const lx = t[t.length - 2], ly = t[t.length - 1];
+    ctx.lineTo(lx, ly);
+    // 最后一段连到球底，球在空中时会被拉成一条斜线
+    ctx.quadraticCurveTo((lx + y.x) / 2, Math.max(ly, y.y + r), y.x, y.y + r * 0.55);
+    ctx.stroke();
+    // 线头打个小卷
+    ctx.beginPath();
+    ctx.arc(t[0] - 3 * s, t[1] - 2.5 * s, 2.4 * s, 0, TAU * 0.8);
+    ctx.stroke();
+  }
+
+  ctx.translate(y.x, y.y);
+  // 落地阴影
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(0, r + 1 * s, r * 0.9, r * 0.22, 0, 0, TAU);
+  ctx.fill();
+  const g = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r);
+  g.addColorStop(0, c.light);
+  g.addColorStop(0.45, c.base);
+  g.addColorStop(1, c.dark);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, TAU);
+  ctx.fill();
+  // 缠绕的线纹：两组交叉的弧线，随滚动角转动
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, TAU);
+  ctx.clip();
+  ctx.rotate(y.rot);
+  ctx.strokeStyle = c.dark;
+  ctx.globalAlpha = y.alpha * 0.55;
+  ctx.lineWidth = 1.1 * s;
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.ellipse(0, (i - 1.5) * r * 0.34, r * 1.05, r * 0.32, 0.5, 0, Math.PI);
+    ctx.stroke();
+  }
+  ctx.rotate(1.9);
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.ellipse(0, (i - 1) * r * 0.4, r * 1.05, r * 0.28, -0.3, Math.PI, TAU);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = y.alpha * 0.5;
+  ctx.strokeStyle = c.light;
+  ctx.beginPath();
+  ctx.ellipse(0, -r * 0.2, r * 0.8, r * 0.25, 0.5, Math.PI * 1.1, Math.PI * 1.7);
+  ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = c.dark;
+  ctx.lineWidth = 1 * s;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+}
 
 function drawCup(ctx: CanvasRenderingContext2D, cup: CupOverlayState) {
   if (cup.phase === 'shatter') {

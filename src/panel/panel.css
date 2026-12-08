@@ -60,6 +60,12 @@
   --t-fish-bg: #d8efed;
   --t-box: #9a6032;
   --t-box-bg: #f2e1cd;
+  --t-yarn: #c2456a;
+  --t-leg: #7a5bb0;
+  --t-garden: #3f8a4a;
+  --t-garden-bg: #dff0df;
+  --t-leg-bg: #ebe3f7;
+  --t-yarn-bg: #fadde6;
   --t-threat: #c03f6c;
   --t-threat-bg: #f8dde7;
   --v-energy: #d39a2c;
@@ -110,6 +116,12 @@
     --t-fish-bg: rgb(111 208 200 / 0.14);
     --t-box: #d49a63;
     --t-box-bg: rgb(212 154 99 / 0.16);
+    --t-yarn: #f490b0;
+    --t-leg: #b9a2ec;
+    --t-garden: #86cf8f;
+    --t-garden-bg: rgb(134 207 143 / 0.15);
+    --t-leg-bg: rgb(185 162 236 / 0.15);
+    --t-yarn-bg: rgb(244 144 176 / 0.15);
     --t-threat: #f283a8;
     --t-threat-bg: rgb(242 131 168 / 0.15);
     --v-energy: #e8b54d;
@@ -647,6 +659,14 @@ html.native-panel .den {
   background: var(--glass);
   box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
 }
+/* 两组各五个互动，五格一排；小花圃四格一排 */
+.daily,
+.prank {
+  grid-template-columns: 15px repeat(5, minmax(0, 1fr));
+}
+.garden {
+  grid-template-columns: 15px repeat(4, minmax(0, 1fr));
+}
 .group-tag {
   display: grid;
   place-items: center;
@@ -749,6 +769,25 @@ html.native-panel .den {
 .tile.wake {
   --tc: var(--t-sleep);
   --tb: var(--t-sleep-bg);
+}
+.tile.gardenPlant,
+.tile.gardenWater,
+.tile.gardenPick,
+.tile.gardenClear {
+  --tc: var(--t-garden);
+  --tb: var(--t-garden-bg);
+}
+.garden .group-tag {
+  color: var(--t-garden);
+  background: var(--t-garden-bg);
+}
+.tile.legLick {
+  --tc: var(--t-leg);
+  --tb: var(--t-leg-bg);
+}
+.tile.yarn {
+  --tc: var(--t-yarn);
+  --tb: var(--t-yarn-bg);
 }
 .tile.cupPush {
   --tc: var(--t-cup);

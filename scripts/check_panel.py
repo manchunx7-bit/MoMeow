@@ -14,6 +14,8 @@ def check(page, base):
     reopen = lambda: page.get_by_role('button', name='打开菜单', exact=True).click()
 
     expect(tile('摸摸')).to_be_enabled()
+    for name in ('种花', '浇水', '摘一朵', '清扫'):
+        expect(tile(name)).to_be_visible()
     initial = page.locator('#g-affection').evaluate('(meter) => meter.value')
     tile('摸摸').click()
     expect(page.locator('#activity')).to_have_text('正在呼噜')
@@ -86,7 +88,7 @@ def check(page, base):
     page.locator('#pet-canvas').dispatch_event('contextmenu'); expect(tile('摸摸')).to_be_visible()
     page.keyboard.press('Control+Alt+l'); expect(menu).to_be_hidden()
     expect(page.locator('.web-overlay')).to_be_visible(); reopen()
-    expect(page.locator('.web-overlay')).to_be_visible()
+    expect(page.locator('.web-overlay')).to_be_hidden(); expect(tile('摸摸')).to_be_visible()
     print('PASS  桌面右键入口、全局快捷键与重新打开')
     assert not errors, errors
 

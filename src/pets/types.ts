@@ -22,6 +22,9 @@ export type Activity =
   | 'loaf' // 揣手手趴着
   | 'sleep' // 睡觉
   | 'groom' // 舔爪洗脸
+  | 'legLick' // 坐着把一条后腿举过头顶舔毛；被你撞见会僵住
+  | 'garden' // 在窗沿上种花、浇水、摘花
+  | 'heist' // 隐藏彩蛋：鼠标停着时偷偷叼走一个"假光标替身"拖去角落
   | 'stretch' // 伸懒腰
   | 'yawn' // 打哈欠
   | 'petted' // 被撸
@@ -169,6 +172,14 @@ export interface PetState {
   ledgePrank: LedgePrankState | null;
   /** 窗沿钓鱼；不在钓鱼时为 null */
   fishing: FishingState | null;
+  /** 别在耳边的小花（花的品种 id），没有时为空 */
+  earFlower?: string | null;
+  /** 跳跃的分段进度：crouch 起跳前蓄力，air 空中（rise 1 上升 ~ -1 下落），land 落地缓冲；t 为本段 0~1 */
+  leap?: { stage: 'crouch' | 'air' | 'land'; t: number; rise: number } | null;
+  /** 举腿舔毛：side 举哪条腿，lift 0~1 腿举起的程度，lickTime 舔的节拍时钟，freeze 0~1 被撞见僵住的程度 */
+  legLick?: { side: 1 | -1; lift: number; lickTime: number; freeze: number } | null;
+  /** 睡着时盖的小毛毯：cover 0（堆在脚边）~ 1（盖到下巴），tucked 表示已经盖好，color 为配色序号。 */
+  blanket?: { cover: number; color: number; tucked: boolean } | null;
   /** 当前衣橱外观，留空时使用角色原始造型。 */
   wardrobe?: WardrobeState;
   /** 最近钓到并摆在脚边的小宝物。 */
@@ -207,6 +218,8 @@ export interface PetAnchors {
 }
 
 export interface PetRenderer {
+  /** 睡着盖毯子：光标所在高度对应毯子能拉到哪（0 脚边 ~ 1 下巴）。不在毯子左右范围内、或还没趴稳时返回 null。 */
+  blanketReach?(point: Vec2): number | null;
   /** 可蹭脸的角色给出舒适的水平距离、可触及的舞台高度和当前朝向那侧的颊毛位置。 */
   readonly nuzzle?: { reach: number; minY: number; maxY: number; cheek: Vec2 };
   /** 额头内返回归一化的左右位置，已贴住时容许皮毛随动作移动。 */
@@ -294,7 +307,17 @@ export type LineKey =
   | 'fishCatch' // 钓上小鱼干
   | 'fishJunk' // 钓上来一只 bug
   | 'fishTreasure' // 钓上来趣味彩蛋
-  | 'fishMiss'; // 被你点浮漂骗了，扬竿扑空
+  | 'fishMiss' // 被你点浮漂骗了，扬竿扑空
+  | 'yarnSpot' // 看到毛线球
+  | 'yarnPlay' // 拍毛线球玩得正起劲
+  | 'yarnTangle' // 把自己缠住了，嘴硬
+  | 'yarnHug' // 玩累了抱着毛线球趴下
+  | 'blanketTuck' // 睡着时被盖上小毯子，迷迷糊糊嘟囔一句
+  | 'legLickCaught' // 举着腿舔毛被你撞见，僵住后嘴硬
+  | 'heistGuard' // 把假光标拖到角落，得意地守着
+  | 'heistCaught' // 偷光标被抓包，呸地吐出来
+  | 'gardenPlant' // 种下一棵小嫩芽
+  | 'gardenPick'; // 摘一朵花别在耳边
 
 export type Lines = Record<LineKey, readonly string[]>;
 
@@ -337,7 +360,7 @@ export interface PetVoice {
   /** 在录音解码并排入播放后完成，便于离线试听。 */
   play(key: SoundKey, opts?: PlayOptions): void | Promise<void>;
   /** 循环音（如呼噜）的强度，0 = 停止 */
-  setLoop(key: LoopKey, level: number): void | Promise<void>;
+  setLoop(key: LoopKey, level: number, warmth?: number): void | Promise<void>;
   /** 叫声是否正在发出（用于避免说话声和叫声叠在一起） */
   readonly vocalizing: boolean;
 }

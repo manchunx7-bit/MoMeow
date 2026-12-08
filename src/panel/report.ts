@@ -1,4 +1,5 @@
 import { formatCompanionTime, TREASURE_META, type CompanionPanelState } from '../core/companion';
+import { FLOWER_META, type FlowerSpecies } from '../core/garden';
 import { TAU } from '../core/math';
 import { GROUND_Y, PET_X } from '../core/stage';
 import { getPet } from '../pets/registry';
@@ -178,6 +179,12 @@ function pickWeeklyNote(petId: string, petName: string, companion: CompanionPane
   if (week.cupsPushed >= 3) {
     pool.push(`${petName}点评：本周一共推倒 ${week.cupsPushed} 个水杯，桌面安全感全靠我维护。`);
   }
+  if (week.flowersBloomed >= 3) {
+    pool.push(`${petName}点评：这周窗沿上开了 ${week.flowersBloomed} 朵花，工作窗口都变好看了吧？`);
+  }
+  if (week.yarnBalls >= 3) {
+    pool.push(`${petName}点评：本周拆了 ${week.yarnBalls} 个毛线球，线头满桌都是，收拾的事就交给你啦。`);
+  }
   if (week.bugsCaught >= 2) {
     pool.push(`${petName}点评：从窗沿钓上来 ${week.bugsCaught} 只 bug，已经全部替你拨回水里了。`);
   }
@@ -265,6 +272,56 @@ function drawPawStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
   ctx.font = '700 10.5px "Microsoft YaHei UI", "PingFang SC", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('摸喵认证', 0, 25);
+  ctx.restore();
+}
+
+/** 本周开过花：在小票上盖一枚绿色的干花印章，中间是本周开得最早的那种花 */
+function drawFlowerStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, count: number, species: string) {
+  const meta = FLOWER_META[species as FlowerSpecies];
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(0.18);
+  ctx.globalAlpha = 0.82;
+  const ink = '#3f7a5e';
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // 压扁的干花：花瓣用浅一点的墨色，花心实心
+  ctx.save();
+  ctx.translate(0, -6);
+  ctx.fillStyle = meta ? meta.petal : '#f3c4d4';
+  ctx.globalAlpha = 0.9;
+  for (let i = 0; i < 5; i++) {
+    ctx.save();
+    ctx.rotate((i / 5) * TAU);
+    ctx.beginPath();
+    ctx.ellipse(0, -7, 4.2, 6.6, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = meta ? meta.center : '#e08aa0';
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.4, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(0, 6);
+  ctx.quadraticCurveTo(2, 13, -1, 18);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = ink;
+  ctx.font = '700 10.5px "Microsoft YaHei UI", "PingFang SC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`花开 ${count} 朵`, 0, 25);
   ctx.restore();
 }
 
@@ -446,6 +503,11 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
       ctx.fillText(label, bx + 13, by + 16);
       bx += pillW + 10;
     }
+  }
+
+  // 本周窗沿上开过花：盖一枚干花印章
+  if (companion.week.flowersBloomed > 0) {
+    drawFlowerStamp(ctx, x1 - 52, treasureY + 18, companion.week.flowersBloomed, companion.week.bloomSpecies[0] ?? 'sakura');
   }
 
   // 6. 固定 memoTop = 708，保证出纸盖章动效落点与最终画布印章像素完全重合

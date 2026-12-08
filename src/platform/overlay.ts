@@ -10,6 +10,34 @@ export function projectOverlay(state: OverlayState, scale: number, origin = { x:
   const cup = state.cup
     ? { ...state.cup, x: (state.cup.x - origin.x) * scale, y: (state.cup.y - origin.y) * scale, size: (state.cup.size ?? 1) * scale }
     : null;
+  const yarn = state.yarn
+    ? {
+        ...state.yarn,
+        x: (state.yarn.x - origin.x) * scale,
+        y: (state.yarn.y - origin.y) * scale,
+        trail: state.yarn.trail.map((v, i) => (v - (i % 2 ? origin.y : origin.x)) * scale),
+        anchor: state.yarn.anchor && { x: (state.yarn.anchor.x - origin.x) * scale, y: (state.yarn.anchor.y - origin.y) * scale },
+        size: (state.yarn.size ?? 1) * scale,
+      }
+    : null;
+  const heist = state.heist
+    ? { ...state.heist, x: (state.heist.x - origin.x) * scale, y: (state.heist.y - origin.y) * scale, size: (state.heist.size ?? 1) * scale }
+    : null;
+  const g = state.garden;
+  const P = (p: { x: number; y: number }) => ({ x: (p.x - origin.x) * scale, y: (p.y - origin.y) * scale });
+  const garden = g
+    ? {
+        ...g,
+        size: (g.size ?? 1) * scale,
+        plants: g.plants.map((p) => ({ ...p, ...P(p) })),
+        particles: g.particles.map((q) => ({ ...q, ...P(q) })),
+        butterfly: g.butterfly && { ...g.butterfly, ...P(g.butterfly) },
+        cloud: g.cloud && { ...g.cloud, ...P(g.cloud) },
+        seed: g.seed && P(g.seed),
+        vine: g.vine && { ...g.vine, ...P(g.vine) },
+        vines: g.vines?.map((v) => ({ ...v, ...P(v) })),
+      }
+    : null;
   const handover = state.handover
     ? {
         ...state.handover,
@@ -26,5 +54,5 @@ export function projectOverlay(state: OverlayState, scale: number, origin = { x:
         size: (state.visit.size ?? 1) * scale,
       }
     : null;
-  return { laser: state.laser, fish, cup, handover, visit };
+  return { laser: state.laser, fish, cup, yarn, heist, garden, handover, visit };
 }

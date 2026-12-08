@@ -103,7 +103,8 @@ export function template() {
         ${tile('stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠')}
         ${tile('treat', '小鱼干', 'fish', `扔小鱼干 · ${feedShortcut}`)}
         ${tile('laser', '激光笔', 'laser', `玩激光笔 · ${laserShortcut}`)}
-        ${tile('sleep', '睡觉', 'moon', '哄它睡觉')}
+        ${tile('yarn', '毛线球', 'yarn', '挂在光标下逗它，甩一下扔出去，看它追着拍')}
+        ${tile('sleep', '睡觉', 'moon', '哄它睡觉；睡着后从身下往上拖鼠标，给它盖小毯子')}
       </div>
       <div class="group prank" role="group" aria-label="摸鱼整活">
         <span class="group-tag" aria-hidden="true">摸鱼整活</span>
@@ -111,6 +112,14 @@ export function template() {
         ${tile('fishing', '钓鱼', 'rod', '坐在窗沿上，把鱼线垂到窗面上钓鱼')}
         ${tile('cardboardBox', '液体猫', 'boxCat', '召唤纸箱暗算：猫会钻进去并拍开光标')}
         ${tile('threatClose', '举爪吓唬', 'pawClose', '让它把爪子悬在窗口的 × 上方')}
+        ${tile('legLick', '举腿舔毛', 'legUp', '坐下举起一条后腿舔毛；光标凑过去，它会僵住盯着你')}
+      </div>
+      <div class="group garden" role="group" aria-label="小花圃">
+        <span class="group-tag" aria-hidden="true">小花圃</span>
+        ${tile('gardenPlant', '种花', 'sprout', '跳上窗口上沿，刨土、放种子、浇水，种下一棵小嫩芽')}
+        ${tile('gardenWater', '浇水', 'waterCan', '拍一朵小雨云飘过窗沿下阵小雨，让花草长得快一点')}
+        ${tile('gardenPick', '摘一朵', 'flower', '摘一朵开好的花，别在它耳边')}
+        ${tile('gardenClear', '清扫', 'broom', '轻轻一扫，把窗沿上的花化作花瓣雨收起')}
       </div>
     </nav>
 

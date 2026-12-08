@@ -103,6 +103,11 @@ export class World {
   get onGround() {
     return !this.falling && !this.dragging;
   }
+  /** 竖直速度（逻辑像素/秒，向下为正），渲染跳跃姿态用 */
+  get velY() {
+    return this.vy;
+  }
+
   get inFlight() {
     return this.falling;
   }
