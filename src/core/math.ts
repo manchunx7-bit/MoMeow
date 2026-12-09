@@ -8,6 +8,33 @@ export const randInt = (lo: number, hi: number) => Math.floor(rand(lo, hi + 1));
 export const chance = (p: number) => Math.random() < p;
 export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
+/**
+ * 在 fn 执行期间用固定种子的伪随机数替换 Math.random（xorshift32），执行完恢复。
+ * 双猫演出由特效层和主窗口各自模拟一份：同一时刻用同一个种子，眨眼、抖耳朵这些随机小动作两边完全一致，
+ * 两个窗口交接时画面才能严丝合缝。
+ */
+export function withSeed<T>(seed: number, fn: () => T): T {
+  const original = Math.random;
+  let s = seed >>> 0 || 0x9e3779b9;
+  Math.random = () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = original;
+  }
+}
+
+/** 双猫演出某一时刻的随机种子：演出 id + 演出时间（按 1/600 秒取整，两个窗口收到的是同一个浮点数） */
+export function duoSeed(id: number, time: number): number {
+  return (Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(Math.round(time * 600) + 7, 0x85ebca6b)) >>> 0;
+}
+
 /** 帧率无关的指数趋近：每秒趋近 rate 比例 */
 export const damp = (cur: number, target: number, rate: number, dt: number) =>
   lerp(cur, target, 1 - Math.exp(-rate * dt));

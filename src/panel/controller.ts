@@ -53,6 +53,7 @@ export function createPanelController(
         const notices = {
           busy: `等${name}忙完这一小会儿吧。`,
           noWindow: kind === 'plant' ? '把一扇普通窗口放在前台，上沿留点空间，它要在那儿种花。' : '把种着花的那扇窗口放到前台吧。',
+          cramped: `种着花的那扇窗离屏幕顶太近（或太窄），${name}跳不上去，把窗口往下挪一点吧。`,
           full: '这扇窗的上沿已经种满啦，换一扇窗试试。',
           empty: '窗沿上还没有花，先种一棵吧。',
           noBloom: '还没有开好的花，再陪它一会儿就开了。',

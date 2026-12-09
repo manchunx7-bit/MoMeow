@@ -196,7 +196,8 @@ export function createWebPlatform(): Platform {
     fxView.cursor = cursor;
     fxView.draw(fxCtx, w, h, performance.now() / 1000);
     const scene = fxView.scene;
-    const key = scene.handover ? `handover:${scene.handover.id}` : scene.visit ? `visit:${scene.visit.id}` : null;
+    const empty = !scene.laser && !scene.fish && !scene.cup && !scene.yarn && !scene.heist && !scene.garden;
+    const key = scene.handover ? `handover:${scene.handover.id}` : scene.visit ? `visit:${scene.visit.id}` : empty ? 'clean' : null;
     if (key) paintedListeners.forEach((l) => l(key));
     requestAnimationFrame(fxLoop);
   };
@@ -261,6 +262,11 @@ export function createWebPlatform(): Platform {
     },
     setOverlay(mode) {
       if (overlayMode === 'off' && mode !== 'off') requestAnimationFrame(fxLoop);
+      // 收起时把画布清干净：下次显示时第一帧还没画之前，不会先露出上一次留下的画面
+      if (mode === 'off') {
+        fxCtx.setTransform(1, 0, 0, 1, 0, 0);
+        fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+      }
       overlayMode = mode;
       fxCanvas.style.display = mode === 'off' ? 'none' : 'block';
       // 激光笔模式：画布接管鼠标、隐藏光标（右键退出）

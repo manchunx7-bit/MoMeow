@@ -23,7 +23,7 @@ import { LedgeCup } from './cup';
 import { CompanionBook } from './companion';
 import { FishingTrip } from './fishing';
 import { YarnBall } from './yarn';
-import { BLOOM, Garden, PET_FLOWER, type FlowerSpecies, type GardenSave } from './garden';
+import { BLOOM, Garden, GROW, PET_FLOWER, type FlowerSpecies, type GardenSave } from './garden';
 import { BOX_TIME, MAX_BOX_SWATS, cardboardBoxHitTest as hitTestCardboardBox, sniffDip, toCardboardBoxView, type CardboardBoxState, type CardboardBoxView } from './cardboard';
 import type { KnockReason, World } from './world';
 
@@ -297,7 +297,7 @@ export class Brain {
   private nextHeistAt = 200;
   /** 窗沿小花圃（换搭子时保留，混种出一片混搭花园） */
   private readonly garden = new Garden();
-  private gardenJob: { kind: 'plant' | 'water' | 'pick'; stage: GardenJobStage; t: number; u: number; side: 1 | -1; plantId?: number; beat: number; drip?: number; cloudFrom?: number; cloudTo?: number; watered?: number } | null = null;
+  private gardenJob: { kind: 'plant' | 'water' | 'pick'; stage: GardenJobStage; t: number; u: number; side: 1 | -1; plantId?: number; anchorId?: number; beat: number; drip?: number; cloudFrom?: number; cloudTo?: number; watered?: number } | null = null;
   private earFlowerUntil = 0;
   private butterflyWatch = false;
   private flowerSniff: { t: number; dir: 1 | -1; catnip: boolean } | null = null;
@@ -581,6 +581,11 @@ export class Brain {
     });
   }
 
+  /** 串门演完：接过特效层同一段演出在主窗口镜像里的渲染器，姿势与特效层最后一帧一致（角色不变）。 */
+  adoptRenderer(renderer: PetRenderer) {
+    this.renderer = renderer;
+  }
+
   /** 换班完成后热切换角色定义、渲染器和声音。 */
   swapPet(pet: PetDefinition, renderer: PetRenderer, voice: PetVoice, facing: 1 | -1) {
     this.pet = pet;
@@ -736,7 +741,7 @@ export class Brain {
 
   /** 特效层要画什么 */
   get overlayMode(): OverlayMode {
-    return this.laser.on ? 'laser' : this.fish || this.cup || this.yarn || this.heistFake || this.garden.visible || this.garden.seed || this.garden.cloud ? 'passive' : 'off';
+    return this.laser.on ? 'laser' : this.fish || this.cup || this.yarn || this.heistFake || this.garden.needsOverlay ? 'passive' : 'off';
   }
   get overlayState(): OverlayState {
     const f = this.fish;
@@ -1010,7 +1015,7 @@ export class Brain {
         !this.working && this.settings.roam && this.settings.perch && s.time >= this.nextGardenAt) {
       this.nextGardenAt = s.time + rand(240, 420);
       if (this.garden.plants.length < 5 && chance(0.45)) this.gardenNow('plant');
-      else if (this.garden.plants.length > 0 && Date.now() - this.garden.wateredAt >= 5 * 60_000 && chance(0.35)) this.gardenNow('water');
+      else if (this.garden.plants.length > 0 && Date.now() - this.garden.wateredAt >= GROW.waterCooldown && chance(0.35)) this.gardenNow('water');
     }
     // 从屏幕外走回来之后，取消"允许越界"
     if (s.activity !== 'peek' && this.world.peekOut > 0 && this.insideScreen()) this.world.peekOut = 0;
@@ -3151,13 +3156,13 @@ export class Brain {
    * 菜单里的「种花 / 浇水 / 摘一朵」。猫不在花圃那扇窗上时先跳上去。
    * 返回 ok，或者做不了的原因（面板据此给出提示）。
    */
-  gardenNow(kind: 'plant' | 'water' | 'pick'): 'ok' | 'busy' | 'noWindow' | 'full' | 'empty' | 'noBloom' | 'watered' {
+  gardenNow(kind: 'plant' | 'water' | 'pick'): 'ok' | 'busy' | 'noWindow' | 'cramped' | 'full' | 'empty' | 'noBloom' | 'watered' {
     const a = this.state.activity;
     if (this.focusModeEnabled || this.playing || LOCKED.has(a) || a === 'sleep' || a === 'garden') return 'busy';
     const g = this.garden;
     if (kind !== 'plant' && !g.plants.length) return 'empty';
     if (kind === 'pick' && !g.blooms) return 'noBloom';
-    if (kind === 'water' && Date.now() - g.wateredAt < 5 * 60_000) return 'watered';
+    if (kind === 'water' && Date.now() - g.wateredAt < GROW.waterCooldown) return 'watered';
     const w = this.world;
     const ledge = w.onLedge && w.ledge && w.perchable(w.ledge) ? w.ledge : null;
     // 种花：就种在脚下这扇窗上；浇水、摘花：要去花圃所在的那扇窗（刚重启尚未绑定时落到当前窗）
@@ -3166,6 +3171,8 @@ export class Brain {
     const target = kind === 'plant' || g.host === null
       ? (w.perchable(w.fg) ? w.fg : w.perchCandidate())
       : g.visible && g.rect && w.perchable(g.rect) ? g.rect : null;
+    // 花圃看得见，但那扇窗离屏幕顶太近或太窄，猫跳不上去（花圃显示比猫落脚宽松）
+    if (!target && kind !== 'plant' && g.visible) return 'cramped';
     if (!target || !w.perchable(target)) return 'noWindow';
     if (kind === 'plant' && g.host === target.hwnd && g.freeSlot(target, target.x + target.w / 2) === null) return 'full';
     if (w.peekOut) return 'busy';
@@ -3207,6 +3214,7 @@ export class Brain {
     const px = this.world.petScreenX;
     let u: number;
     let plantId: number | undefined;
+    let anchorId: number | undefined;
     let cloudFrom: number | undefined;
     let cloudTo: number | undefined;
     if (kind === 'plant') {
@@ -3217,29 +3225,32 @@ export class Brain {
       cloudFrom = win.x + u * win.w;
       cloudTo = cloudFrom;
     } else if (kind === 'water') {
-      const minU = Math.min(...g.plants.map((p) => p.u));
-      const maxU = Math.max(...g.plants.map((p) => p.u));
-      const leftX = win.x + minU * win.w;
-      const rightX = win.x + maxU * win.w;
+      const left = g.plants.reduce((a, b) => (g.plantX(a, win) <= g.plantX(b, win) ? a : b));
+      const right = g.plants.reduce((a, b) => (g.plantX(a, win) >= g.plantX(b, win) ? a : b));
+      const leftX = g.plantX(left, win);
+      const rightX = g.plantX(right, win);
       if (Math.abs(px - leftX) <= Math.abs(px - rightX)) {
-        u = minU;
+        u = left.u;
+        anchorId = left.id;
         cloudFrom = leftX;
         cloudTo = rightX;
       } else {
-        u = maxU;
+        u = right.u;
+        anchorId = right.id;
         cloudFrom = rightX;
         cloudTo = leftX;
       }
     } else {
-      const blooms = g.plants.filter((p) => p.growth >= BLOOM);
+      const blooms = g.plants.filter((p) => p.growth >= BLOOM && g.isShown(p, win));
       if (!blooms.length) return 'noBloom';
-      const near = blooms.reduce((a, b) => Math.abs(win.x + a.u * win.w - px) <= Math.abs(win.x + b.u * win.w - px) ? a : b);
+      const near = blooms.reduce((a, b) => Math.abs(g.plantX(a, win) - px) <= Math.abs(g.plantX(b, win) - px) ? a : b);
       u = near.u;
-      plantId = near.id;
+      plantId = anchorId = near.id;
     }
-    const spot = win.x + u * win.w;
+    const anchorPlant = anchorId !== undefined ? g.plants.find((p) => p.id === anchorId) : undefined;
+    const spot = anchorPlant ? g.plantX(anchorPlant, win) : win.x + u * win.w;
     const side: 1 | -1 = spot >= px ? 1 : -1;
-    this.gardenJob = { kind, stage: 'walk', t: 0, u, side, plantId, beat: 0, cloudFrom, cloudTo, watered: 0 };
+    this.gardenJob = { kind, stage: 'walk', t: 0, u, side, plantId, anchorId, beat: 0, cloudFrom, cloudTo, watered: 0 };
     this.commanded = true;
     this.go('garden');
     return 'ok';
@@ -3257,7 +3268,9 @@ export class Brain {
       return;
     }
     J.t += dt;
-    const spot = win.x + J.u * win.w;
+    // 浇水、摘花要走到植株「画出来」的位置：窗口变窄时植株会挤一挤，不一定在 u × 宽度上
+    const anchor = J.anchorId !== undefined ? g.plants.find((p) => p.id === J.anchorId) : undefined;
+    const spot = anchor ? g.plantX(anchor, win) : win.x + J.u * win.w;
     const local = w.toLocal(spot, win.y);
     const [lo, hi] = w.localWalkSpan;
     const mouth = this.renderer.anchors.mouth;
@@ -3405,7 +3418,7 @@ export class Brain {
             J.drip = 0.055;
             g.rainDrop(cloudX, cy + 4, 18, 2);
           }
-          const targetFed = 0.6 * clamp((J.t - 0.28) / 1.92, 0, 1);
+          const targetFed = GROW.water * clamp((J.t - 0.28) / 1.92, 0, 1);
           const delta = targetFed - (J.watered ?? 0);
           if (delta > 0) {
             this.feedGarden(delta);
@@ -3413,7 +3426,7 @@ export class Brain {
           }
         }
         if (J.t > dur) {
-          const rem = 0.6 - (J.watered ?? 0);
+          const rem = GROW.water - (J.watered ?? 0);
           if (rem > 0.0001) this.feedGarden(rem);
           g.cloud = null;
           g.wateredAt = Date.now();
@@ -3526,9 +3539,9 @@ export class Brain {
     }
     // 生长：打字、猫在窗沿上陪着、以及一点点自然生长
     if (g.plants.length) {
-      if (this.input.keys > 0) this.feedGarden(this.input.keys * 0.0012);
+      if (this.input.keys > 0) this.feedGarden(this.input.keys * GROW.perKey);
       const resting = a === 'idle' || a === 'loaf' || a === 'sleep' || a === 'groom';
-      this.feedGarden((onHost && resting ? 0.003 : 0.0004) * dt);
+      this.feedGarden((onHost && resting ? GROW.company : GROW.natural) * dt);
     }
     if (s.earFlower && s.time > this.earFlowerUntil) s.earFlower = null;
 

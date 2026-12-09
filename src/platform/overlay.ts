@@ -36,6 +36,7 @@ export function projectOverlay(state: OverlayState, scale: number, origin = { x:
         seed: g.seed && P(g.seed),
         vine: g.vine && { ...g.vine, ...P(g.vine) },
         vines: g.vines?.map((v) => ({ ...v, ...P(v) })),
+        ledge: g.ledge && { ...P(g.ledge), w: g.ledge.w * scale, h: g.ledge.h * scale },
       }
     : null;
   const handover = state.handover

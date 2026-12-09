@@ -93,6 +93,10 @@ export interface GardenVineState {
   angle: number;
   side: 1 | -1;
   leaves: number;
+  /** 沿窗框外侧垂下的长度（逻辑像素，按 size 缩放前） */
+  len?: number;
+  /** 0~1：藤上牵牛花开了多少 */
+  bloom?: number;
 }
 
 export interface GardenCloudState {
@@ -106,13 +110,19 @@ export interface GardenCloudState {
 
 export interface GardenOverlayState {
   alpha: number;
-  plants: { x: number; y: number; species: string; growth: number; angle: number; pop: number; puffed: boolean; seed: number }[];
+  /** scale：窗口太窄挤不下时整体缩小（缺省 1） */
+  plants: { x: number; y: number; species: string; growth: number; angle: number; pop: number; puffed: boolean; seed: number; scale?: number }[];
   particles: { kind: 'petal' | 'fluff' | 'drop' | 'splash' | 'sparkle'; x: number; y: number; rot: number; size: number; color: string; alpha: number }[];
   butterfly: { x: number; y: number; flap: number; dir: 1 | -1; hue: number } | null;
   cloud: GardenCloudState | null;
   seed: { x: number; y: number } | null;
   vine: GardenVineState | null;
   vines?: GardenVineState[];
+  /**
+   * 花圃所在窗口的外框：花床不越出窗口、草叶以窗口左端为排布原点（拖窗时不闪）；
+   * 两侧藤蔓以它为界裁掉伸进窗口里的部分，保证不挡窗口内容。
+   */
+  ledge?: Rect;
   size?: number;
 }
 

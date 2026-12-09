@@ -6,6 +6,7 @@ import { CompanionBook } from './core/companion';
 import { Fx } from './core/fx';
 import { ShiftHandover, type HandoverStyle } from './core/handover';
 import { CatVisit, type VisitStyle } from './core/visit';
+import { DuoMirror, type DuoActor } from './core/duo-mirror';
 import { AWAY, frameRate, maxStep, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { load, save } from './core/store';
@@ -13,8 +14,8 @@ import { World } from './core/world';
 import { createPanelController } from './panel/controller';
 import { attachPanel } from './panel/host';
 import { getPet } from './pets/registry';
-import type { HitZone, PetVoice, Vec2 } from './pets/types';
-import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode } from './platform';
+import type { HitZone, PetRenderer, PetState, PetVoice, Vec2 } from './pets/types';
+import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode, type OverlayState } from './platform';
 import { autoSize, withZoom } from './platform/zoom';
 
 async function main() {
@@ -194,7 +195,6 @@ async function main() {
   let petId = pet.id;
   let handover: ShiftHandover | null = null;
   let handoverGuestVoice: PetVoice | null = null;
-  let finishHandoverFrame = false;
   let activeVisit: CatVisit | null = null;
   let visitGuestVoice: PetVoice | null = null;
   let nextVisitAt = 110 + Math.random() * 90;
@@ -203,12 +203,80 @@ async function main() {
   let overlayStale = false;
   // 特效层回报已经画上屏的双猫演出。收到之前主窗口继续画自己的猫，不会出现两边都空的一帧。
   let overlayPainted: string | null = null;
+
+  // —— 特效层窗口的显示 / 隐藏 ——
+  // 特效层隐藏时 WebView 一起暂停出帧，窗口表面停在最后画上去的那一帧。以前是发一帧空画面后立刻隐藏，
+  // 空画面多半来不及画，表面上就冻着演出最后的那只猫；下次特效层一显示（下一次换班、串门、激光、花圃），
+  // 系统先把这帧旧画面亮出来，原地闪一下猫。现在先发空画面，等特效层回报「空画面已上屏」再隐藏（最多等 0.4 秒）。
+  const OVERLAY_HIDE_TIMEOUT = 400;
+  let hidePending = false;
+  let hideTimer = 0;
+  const finishHide = () => {
+    if (hideTimer) window.clearTimeout(hideTimer);
+    hideTimer = 0;
+    if (!hidePending) return;
+    hidePending = false;
+    if (overlayMode === 'off') platform.setOverlay('off');
+  };
+  const showOverlay = (mode: Exclude<OverlayMode, 'off'>) => {
+    hidePending = false;
+    if (hideTimer) window.clearTimeout(hideTimer);
+    hideTimer = 0;
+    overlayMode = mode;
+    platform.setOverlay(mode);
+  };
+  const hideOverlay = () => {
+    const from = overlayMode;
+    overlayMode = 'off';
+    platform.sendOverlay(brain.overlayState);
+    // 激光模式下特效层接管着鼠标：先切回穿透，鼠标立刻还给桌面
+    if (from === 'laser') platform.setOverlay('passive');
+    hidePending = true;
+    if (hideTimer) window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(finishHide, OVERLAY_HIDE_TIMEOUT);
+  };
   platform.onOverlayPainted((key) => {
+    if (key === 'clean') {
+      if (hidePending) finishHide();
+      return;
+    }
     overlayPainted = key;
     wakeLoop();
   });
+
+  /**
+   * 双猫演出（换班、串门）和主窗口之间的交接，分三段：
+   *   prep：主窗口的猫先转向剧本开场的朝向、坐好（特效层同时显示出来热身，但还不画猫）；
+   *   twin：特效层画开场第一帧，主窗口画演出镜像里同一只猫——两边逐像素一致，等特效层回报上屏；
+   *   live：主窗口收起自己的猫，演出开始计时。没收到回报前演出时间停在 0，开场不会被跳过。
+   * 演完时主窗口直接接过镜像里那只猫的渲染器，特效层停在最后一帧再多留两帧，然后才清空。
+   */
+  interface Duo {
+    key: string;
+    phase: 'prep' | 'twin' | 'live';
+    t: number;
+    prep: number;
+    init: PetState;
+    woke: boolean;
+  }
+  let duo: Duo | null = null;
+  /** 演出刚结束：特效层还停在最后一帧，主窗口画接过来的猫（不推进），保持这么多帧再继续 */
+  let duoHold = 0;
+  const DUO_HOLD_FRAMES = 2;
+  const handoverMirror = new DuoMirror('handover');
+  const visitMirror = new DuoMirror('visit');
   /** 特效层显示较慢时最多等这么久，之后照常收起主窗口的猫。 */
-  const OVERLAY_HANDOFF_TIMEOUT = 0.6;
+  const OVERLAY_HANDOFF_TIMEOUT = 1.0;
+  const startDuo = (key: string, init: DuoActor): Duo => ({
+    key,
+    phase: 'prep',
+    t: 0,
+    // 已经朝着开场方向的，稍微坐稳就行；要转身的多给一点时间
+    prep: brain.state.facing === init.state.facing ? 0.3 : 0.55,
+    init: init.state,
+    woke: false,
+  });
+
   // 主窗口画布已经清空时不再每帧清空重画，透明窗口就不必反复合成。
   let stageBlank = false;
   const blankStage = () => {
@@ -218,50 +286,141 @@ async function main() {
     ctx.clearRect(0, 0, STAGE_W, STAGE_H);
     stageBlank = true;
   };
+  /** 在主窗口画一只猫（以脚底为中心按大小缩放）；dx 为演出里相对原位的水平偏移 */
+  const drawStage = (r: PetRenderer, dx = 0) => {
+    const dpr = window.devicePixelRatio || 1;
+    stageBlank = false;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+    ctx.translate(PET_X, GROUND_Y);
+    ctx.scale(zoom.zoom, zoom.zoom);
+    ctx.translate(-PET_X + dx, -GROUND_Y);
+    r.draw(ctx);
+  };
+  const adoptRenderer = (r: PetRenderer) => {
+    renderer = r;
+    brain.adoptRenderer(r);
+    const dbg = (window as unknown as { __pet?: Record<string, unknown> }).__pet;
+    if (dbg) Object.assign(dbg, { renderer });
+  };
+
+  /**
+   * 推进一帧双猫演出。返回 'done' 表示刚演完，由调用方把猫接回主窗口。
+   */
+  const stepDuo = (
+    d: Duo,
+    scene: ShiftHandover | CatVisit,
+    mirror: DuoMirror,
+    overlayOf: () => OverlayState,
+    voiceOf: (actor: 'resident' | 'guest') => PetVoice | null,
+    dt: number,
+  ): 'run' | 'done' => {
+    world.flush();
+    d.t += dt;
+    if (overlayMode !== 'passive') showOverlay('passive');
+    const takeOver = () => {
+      blankStage();
+      platform.setClickThrough(true);
+      if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
+    };
+    if (d.phase === 'prep') {
+      scene.step(0, world);
+      if (!d.woke) {
+        d.woke = true;
+        platform.sendOverlay(brain.overlayState);
+      }
+      renderer.update(dt, { ...d.init, time: d.t - d.prep }, 0);
+      drawStage(renderer);
+      if (d.t >= d.prep) {
+        d.phase = 'twin';
+        d.t = 0;
+      }
+      return 'run';
+    }
+    if (d.phase === 'twin') {
+      scene.step(0, world);
+      platform.sendOverlay(overlayOf());
+      overlayStale = true;
+      if (overlayPainted === d.key || d.t >= OVERLAY_HANDOFF_TIMEOUT) {
+        d.phase = 'live';
+        takeOver();
+      } else {
+        const pose = mirror.sync(scene.overlay);
+        drawStage(pose.resident, pose.frame.resident.dx);
+      }
+      return 'run';
+    }
+    const cues = scene.step(dt, world);
+    if (brain.settings.sound) {
+      for (const cue of cues) {
+        void voiceOf(cue.actor)?.play(cue.sound, cue.intensity !== undefined ? { intensity: cue.intensity } : undefined);
+      }
+    }
+    platform.sendOverlay(overlayOf());
+    overlayStale = true;
+    mirror.sync(scene.overlay);
+    if (scene.done) return 'done';
+    takeOver();
+    return 'run';
+  };
+
   const cancelVisit = () => {
     if (!activeVisit) return;
+    const visit = activeVisit;
     activeVisit = null;
     visitGuestVoice = null;
+    // 演到一半被打断（被拎走、开了专注、玩起道具）：接过镜像里在岗猫当下的样子，主窗口里的猫不会跳回演出前的姿势
+    const adopted = duo?.phase === 'live' ? visitMirror.take('resident', visit.id) : null;
+    visitMirror.clear();
+    if (adopted) adoptRenderer(adopted);
+    duo = null;
+    stageBlank = false;
     nextVisitAt = brain.state.time + 90 + Math.random() * 90;
-    platform.sendOverlay({ ...brain.overlayState, visit: null });
-    if (brain.overlayMode === 'off' && overlayMode !== 'off') {
-      overlayMode = 'off';
-      platform.setOverlay('off');
-    }
+    if (brain.overlayMode === 'off') {
+      if (overlayMode !== 'off') hideOverlay();
+    } else platform.sendOverlay(brain.overlayState);
+    overlayStale = false;
   };
   const triggerVisit = (style?: VisitStyle): boolean => {
     if (handover || activeVisit || !brain.canStartVisit()) return false;
     brain.prepareForVisit();
+    duoHold = 0;
     activeVisit = new CatVisit(pet.id, world, brain.settings.muteChat, style);
     visitGuestVoice = getPet(activeVisit.guestId).createVoice(audio);
+    visitMirror.clear();
+    duo = startDuo(`visit:${activeVisit.id}`, visitMirror.sync(activeVisit.overlay).frame.resident);
     wakeLoop();
     return true;
   };
   const persist = () =>
     save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, garden: brain.gardenSave, x: world.x, savedAt: Date.now() });
-  const completeHandover = (h: ShiftHandover) => {
+  /** 换班完成：adopted 是演出镜像里接班猫的渲染器（演完时）；中途打断时为 null，现场预热一个 */
+  const completeHandover = (h: ShiftHandover, adopted: PetRenderer | null) => {
     const nextPet = getPet(h.toId);
-    const nextRenderer = nextPet.createRenderer();
     const nextVoice = handoverGuestVoice ?? nextPet.createVoice(audio);
     const facing = (-h.dir) as 1 | -1;
-    const warmState = {
-      ...brain.state,
-      activity: 'idle' as const,
-      activityTime: 0,
-      expression: 'happy' as const,
-      facing,
-      moveSpeed: 0,
-      airborne: 0,
-      lookAt: null,
-      headPet: null,
-      nuzzle: null,
-      fishing: null,
-      ledgePrank: null,
-      handoverSwat: null,
-      ledge: world.onLedge,
-    };
-    for (let i = 0; i < 45; i++) {
-      nextRenderer.update(1 / 60, { ...warmState, time: i / 60 }, 0);
+    let nextRenderer = adopted;
+    if (!nextRenderer) {
+      nextRenderer = nextPet.createRenderer();
+      const warmState = {
+        ...brain.state,
+        activity: 'idle' as const,
+        activityTime: 0,
+        expression: 'happy' as const,
+        facing,
+        moveSpeed: 0,
+        airborne: 0,
+        lookAt: null,
+        headPet: null,
+        nuzzle: null,
+        fishing: null,
+        ledgePrank: null,
+        handoverSwat: null,
+        ledge: world.onLedge,
+      };
+      for (let i = 0; i < 45; i++) {
+        nextRenderer.update(1 / 60, { ...warmState, time: i / 60 }, 0);
+      }
     }
     pet = nextPet;
     renderer = nextRenderer;
@@ -269,28 +428,36 @@ async function main() {
     brain.swapPet(nextPet, nextRenderer, nextVoice, facing);
     const dbg = (window as unknown as { __pet?: Record<string, unknown> }).__pet;
     if (dbg) Object.assign(dbg, { pet, renderer });
-    finishHandoverFrame = true;
+  };
+  /** 换班中途被打断（又换了一只、猫被拎下窗沿）：就地切过去 */
+  const abortHandover = () => {
+    if (!handover) return;
+    completeHandover(handover, null);
+    handover = null;
+    handoverGuestVoice = null;
+    handoverMirror.clear();
+    duo = null;
+    stageBlank = false;
   };
   const switchPet = (id: string, style?: HandoverStyle) => {
     cancelVisit();
     if (id === petId && !handover) return;
     if (handover) {
-      if (!finishHandoverFrame) completeHandover(handover);
-      handover = null;
-      handoverGuestVoice = null;
-      finishHandoverFrame = false;
+      abortHandover();
       if (id === pet.id) {
         petId = id;
         persist();
         return;
       }
     }
+    duoHold = 0;
     petId = id;
     persist();
     brain.prepareForHandover();
     handover = new ShiftHandover(pet.id, id, world, brain.settings.muteChat, style);
     handoverGuestVoice = getPet(id).createVoice(audio);
-    finishHandoverFrame = false;
+    handoverMirror.clear();
+    duo = startDuo(`handover:${handover.id}`, handoverMirror.sync(handover.overlay).frame.resident);
     wakeLoop();
   };
   setInterval(persist, 10_000);
@@ -366,132 +533,59 @@ async function main() {
     }
     world.update(dt);
 
+    // 双猫演出刚演完：特效层还停在最后一帧，主窗口画已经接过来的猫（不推进），两边逐像素一致，
+    // 多保持两帧再让特效层清空——两个窗口之间既不会出现「都没有猫」的空帧，也不会叠出两只姿势不同的猫。
+    if (duoHold > 0) {
+      duoHold--;
+      drawStage(renderer);
+      bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
+      pace = PACE.lively;
+      return;
+    }
+
     // 摸鱼换班演出：接管全屏特效层绘出双猫同框，结束后无缝热切回主窗口。
-    if (handover) {
-      if (finishHandoverFrame) {
-        handover = null;
-        handoverGuestVoice = null;
-        finishHandoverFrame = false;
+    if (handover && duo) {
+      if (handover.wasOnLedge && !world.onLedge) {
+        abortHandover();
       } else {
-        world.flush();
-        if (handover.wasOnLedge && !world.onLedge) {
-          completeHandover(handover);
+        const active = handover;
+        const result = stepDuo(duo, active, handoverMirror, () => ({ ...brain.overlayState, handover: active.overlay }),
+          (actor) => (actor === 'resident' ? voice : handoverGuestVoice), dt);
+        if (result === 'done') {
+          completeHandover(active, handoverMirror.take('guest', active.id));
           handover = null;
           handoverGuestVoice = null;
-          finishHandoverFrame = false;
-        } else {
-          const active = handover;
-          const cues = active.step(dt, world);
-          if (brain.settings.sound) {
-            for (const cue of cues) {
-              const actorVoice = cue.actor === 'resident' ? voice : handoverGuestVoice;
-              void actorVoice?.play(cue.sound, cue.intensity !== undefined ? { intensity: cue.intensity } : undefined);
-            }
-          }
-          if (overlayMode !== 'passive') {
-            overlayMode = 'passive';
-            platform.setOverlay('passive');
-          }
-          platform.sendOverlay({ ...brain.overlayState, handover: active.overlay });
-          overlayStale = true;
-          const dpr = window.devicePixelRatio || 1;
-          if (active.done) {
-            stageBlank = false;
-            completeHandover(active);
-            renderer.update(0, brain.state, 0);
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-            ctx.translate(PET_X, GROUND_Y);
-            ctx.scale(zoom.zoom, zoom.zoom);
-            ctx.translate(-PET_X, -GROUND_Y);
-            renderer.draw(ctx);
-            bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
-            pace = PACE.lively;
-            return;
-          }
-          if (overlayPainted === `handover:${active.id}` || active.time >= OVERLAY_HANDOFF_TIMEOUT) {
-            blankStage();
-            platform.setClickThrough(true);
-            if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
-          } else {
-            stageBlank = false;
-            renderer.update(dt, brain.state, 0);
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-            ctx.translate(PET_X, GROUND_Y);
-            ctx.scale(zoom.zoom, zoom.zoom);
-            ctx.translate(-PET_X, -GROUND_Y);
-            renderer.draw(ctx);
-          }
-          pace = PACE.lively;
-          return;
+          duo = null;
+          duoHold = DUO_HOLD_FRAMES;
+          drawStage(renderer);
+          bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
         }
+        pace = PACE.lively;
+        return;
       }
     }
 
     // 搭子串门演出：同样走全屏特效层渲染真双猫，结束后无缝接回主窗口。
-    if (activeVisit) {
+    if (activeVisit && duo) {
       if (brain.focusMode || brain.propsActive || world.dragging || (activeVisit.wasOnLedge && !world.onLedge)) {
         cancelVisit();
       } else {
-        world.flush();
         const visit = activeVisit;
-        const cues = visit.step(dt, world);
-        if (brain.settings.sound) {
-          for (const cue of cues) {
-            const actorVoice = cue.actor === 'resident' ? voice : visitGuestVoice;
-            void actorVoice?.play(cue.sound, cue.intensity !== undefined ? { intensity: cue.intensity } : undefined);
-          }
-        }
-        if (overlayMode !== 'passive') {
-          overlayMode = 'passive';
-          platform.setOverlay('passive');
-        }
-        platform.sendOverlay({ ...brain.overlayState, visit: visit.overlay });
-        overlayStale = true;
-        const dpr = window.devicePixelRatio || 1;
-        if (visit.done) {
-          const handedOff = stageBlank;
-          stageBlank = false;
+        const result = stepDuo(duo, visit, visitMirror, () => ({ ...brain.overlayState, visit: visit.overlay }),
+          (actor) => (actor === 'resident' ? voice : visitGuestVoice), dt);
+        if (result === 'done') {
+          // 接过镜像里在岗猫的渲染器：姿势、朝向、眨眼都和特效层最后一帧一致，接回主窗口时不会跳一下
+          const adopted = visitMirror.take('resident', visit.id);
           activeVisit = null;
           visitGuestVoice = null;
+          duo = null;
           nextVisitAt = brain.state.time + 120 + Math.random() * 120;
           brain.finishVisit(visit.dir);
-          // 主窗口的猫在演出期间没有推进，先按特效层里在岗猫的收尾姿势（站着、朝向串门方向）
-          // 预热到位，接回主窗口时不会突然转身或跳一下姿势。
-          if (handedOff) {
-            for (let i = 0; i < 40; i++) renderer.update(1 / 60, brain.state, 0);
-          }
-          platform.sendOverlay({ ...brain.overlayState, visit: null });
-          overlayStale = false;
-          if (brain.overlayMode === 'off') {
-            overlayMode = 'off';
-            platform.setOverlay('off');
-          }
-          renderer.update(0, brain.state, 0);
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-          ctx.translate(PET_X, GROUND_Y);
-          ctx.scale(zoom.zoom, zoom.zoom);
-          ctx.translate(-PET_X, -GROUND_Y);
-          renderer.draw(ctx);
+          if (adopted) adoptRenderer(adopted);
+          else for (let i = 0; i < 40; i++) renderer.update(1 / 60, brain.state, 0);
+          duoHold = DUO_HOLD_FRAMES;
+          drawStage(renderer);
           bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
-          pace = PACE.lively;
-          return;
-        }
-        if (overlayPainted === `visit:${visit.id}` || visit.time >= OVERLAY_HANDOFF_TIMEOUT) {
-          blankStage();
-          platform.setClickThrough(true);
-          if (canvas.dataset.cursor !== '') canvas.dataset.cursor = '';
-        } else {
-          stageBlank = false;
-          renderer.update(dt, brain.state, 0);
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-          ctx.translate(PET_X, GROUND_Y);
-          ctx.scale(zoom.zoom, zoom.zoom);
-          ctx.translate(-PET_X, -GROUND_Y);
-          renderer.draw(ctx);
         }
         pace = PACE.lively;
         return;
@@ -533,10 +627,11 @@ async function main() {
     const mode = brain.overlayMode;
     const overlayFrame = brain.overlayNeedsFrame();
     if (mode !== overlayMode) {
-      overlayMode = mode;
-      if (mode === 'off') platform.sendOverlay(brain.overlayState);
-      platform.setOverlay(mode);
-      if (mode !== 'off') platform.sendOverlay(brain.overlayState);
+      if (mode === 'off') hideOverlay();
+      else {
+        showOverlay(mode);
+        platform.sendOverlay(brain.overlayState);
+      }
       overlayStale = false;
     } else if (mode !== 'off' && (overlayFrame || overlayStale)) {
       platform.sendOverlay(brain.overlayState);
