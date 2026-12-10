@@ -107,7 +107,10 @@ export type FishingPhase =
 export type TreasureId = 'wetSlipper' | 'driftBottle' | 'glowStar' | 'octopus' | 'otherCatTail';
 export type FishingPrize = 'fish' | 'bug' | 'none' | TreasureId;
 
-export type AccessoryId = 'strawHat' | 'sunglasses' | 'sleepCap' | 'starCharm' | 'festivalBow';
+export type AccessoryId =
+  | 'christmasHat' | 'roundGlasses' | 'heartGlasses' | 'crown' | 'beret' | 'flowerCrown' | 'witchHat'
+  | 'knitBeanie' | 'reindeerAntlers' | 'halo' | 'topHat' | 'partyHat' | 'monocle' | 'headphones' | 'rubberDuck'
+  | 'strawHat' | 'sunglasses' | 'starCharm' | 'sleepCap' | 'festivalBow';
 export interface WardrobeState {
   item: AccessoryId | 'focusGlasses' | null;
 }

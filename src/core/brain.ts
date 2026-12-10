@@ -271,9 +271,15 @@ export class Brain {
   private yarnGame = {
     bats: 0, goal: 7, time: 0, swatCd: 0, pounceCd: 0, pendingSwat: -1,
     swatKind: 'side' as 'side' | 'up', line: 0, pouncing: false, end: null as YarnEnd | null,
+    /** 猫站在球的哪一侧（带滞回，球从脚下滚过时不来回翻） */
+    side: 1 as 1 | -1,
+    /** 挂着的球左右摆，猫跟的是摆动的平均位置 */
+    aimX: NaN,
   };
   // 固定初值：构造时不额外消耗随机数。
   private nextYarnAt = 240;
+  /** 花圃自然生长用的真实时钟（Date.now 毫秒）；0 表示还没开始计时 */
+  private gardenClock = 0;
   /** 睡着时盖的小毛毯：reach 是拉到的最高处，away / still 是光标离开、停住的时长 */
   private blanket: { cover: number; reach: number; color: number; tucked: boolean; away: number; still: number; slipping: boolean } | null = null;
   private blanketPrevY: number | null = null;
@@ -856,6 +862,7 @@ export class Brain {
   private resetYarnGame() {
     Object.assign(this.yarnGame, {
       bats: 0, goal: Math.round(rand(6, 9)), time: 0, swatCd: 0.4, pounceCd: 1.5, pendingSwat: -1, line: rand(6, 10), pouncing: false, end: null,
+      side: 1, aimX: NaN,
     });
   }
 
@@ -3115,12 +3122,30 @@ export class Brain {
 
   // ───────────────────────────── 窗沿小花圃 ─────────────────────────────
 
+  /** 存档前先把到现在为止的真实时间折成生长：桌宠藏起来时不出帧，但定时存档照样在推进 savedAt，不结算就白白丢了这段 */
   get gardenSave(): GardenSave {
+    this.creditGardenTime(GROW.natural, 0);
     return this.garden.save;
   }
 
-  restoreGarden(save?: Partial<GardenSave>) {
+  /**
+   * 自然生长按真实时间算：主循环被系统节流、桌宠藏起来或电脑睡眠时，单帧 dt 会被截到 0.1 秒以内，
+   * 按 dt 算的话花几乎停长。正常帧间隔（2 秒内）按 liveRate 算，超出的部分按「不在身边」的速度补上。
+   */
+  private creditGardenTime(liveRate: number, dt: number) {
+    const now = Date.now();
+    const wall = this.gardenClock ? clamp((now - this.gardenClock) / 1000, 0, 7 * 86400) : dt;
+    this.gardenClock = now;
+    const live = Math.min(wall, 2);
+    this.feedGarden(liveRate * live + GROW.away * (wall - live));
+  }
+
+  /** awaySeconds：上次存档到现在过了多久。程序没开的这段时间，花也按「不在身边」的速度长着。 */
+  restoreGarden(save?: Partial<GardenSave>, awaySeconds = 0) {
     this.garden.restore(save);
+    if (awaySeconds > 0) this.feedGarden(GROW.away * Math.min(awaySeconds, 7 * 86400));
+    // 已经长好的部分直接显示，不用打开时再慢慢补长一遍
+    for (const p of this.garden.plants) p.shown = p.growth;
   }
 
   get gardenInfo() {
@@ -3138,9 +3163,14 @@ export class Brain {
     return this.laser.on || !!this.fish || !!this.cup || !!this.yarn || !!this.heistFake || g;
   }
 
-  /** 特效层上有东西在动，主循环需要满帧 */
+  /** 特效层上有东西在快速运动，主循环需要满帧 */
   get overlayAnimating(): boolean {
-    return this.laser.on || !!this.fish || !!this.cup || !!this.yarn || !!this.heistFake || this.garden.animating;
+    return this.laser.on || !!this.fish || !!this.cup || !!this.yarn || !!this.heistFake || this.garden.brisk;
+  }
+
+  /** 花圃在轻轻摇摆、飘花瓣或有蝴蝶：主循环至少保持平静帧率，特效层才跟得上 */
+  get gardenAnimating(): boolean {
+    return this.garden.animating;
   }
 
   private get flowerSpecies(): FlowerSpecies {
@@ -3537,12 +3567,10 @@ export class Brain {
       this.renderer.trigger('earTwitch');
       this.flashExpr('surprised', 0.8);
     }
-    // 生长：打字、猫在窗沿上陪着、以及一点点自然生长
-    if (g.plants.length) {
-      if (this.input.keys > 0) this.feedGarden(this.input.keys * GROW.perKey);
-      const resting = a === 'idle' || a === 'loaf' || a === 'sleep' || a === 'groom';
-      this.feedGarden((onHost && resting ? GROW.company : GROW.natural) * dt);
-    }
+    // 生长：打字、猫在窗沿上陪着、以及自然生长（按真实时间，见 creditGardenTime）
+    if (this.input.keys > 0) this.feedGarden(this.input.keys * GROW.perKey);
+    const resting = a === 'idle' || a === 'loaf' || a === 'sleep' || a === 'groom';
+    this.creditGardenTime(onHost && resting ? GROW.company : GROW.natural, dt);
     if (s.earFlower && s.time > this.earFlowerUntil) s.earFlower = null;
 
     // 小蝴蝶来了：猫压低身子、竖起耳朵盯着看
@@ -4118,7 +4146,9 @@ export class Brain {
     }
     const dx = b.x - px;
     const adx = Math.abs(dx);
-    const dir: 1 | -1 = dx >= 0 ? 1 : -1;
+    // 球在哪一侧：越过脚下一小段才换边，否则球从肚子底下滚过时目标点会左右跳、猫原地抽搐
+    if (adx > 14) G.side = dx >= 0 ? 1 : -1;
+    const dir = G.side;
     const height = surf - b.bottom;
     const headH = this.headHeight;
     s.lookAt = w.toLocal(b.x, b.y);
@@ -4136,12 +4166,12 @@ export class Brain {
     }
 
     if (b.phase === 'held') {
-      // 球还挂在你手里：跑到下面，够得着就拍，够不着就跳起来拍
-      if (adx > 46) this.runToward(b.x - dir * 30, 320, dt);
-      else {
-        this.runToward(px, 320, dt);
-        if (Math.abs(this.run.v) < 40) s.facing = dir;
-      }
+      // 球还挂在你手里：跑到下面，够得着就拍，够不着就跳起来拍。
+      // 跟的是摆动的平均位置，球来回荡时猫不会一步一停地小碎步。
+      G.aimX = Number.isFinite(G.aimX) ? damp(G.aimX, b.x, 3.5, dt) : b.x;
+      const aimSide: 1 | -1 = Math.abs(G.aimX - px) > 14 ? (G.aimX >= px ? 1 : -1) : dir;
+      this.runToward(G.aimX - aimSide * 26, 340, dt);
+      if (Math.abs(this.run.v) < 40) s.facing = dir;
       if (G.swatCd <= 0 && !this.hop && adx < 80) {
         if (height < headH * 0.85) {
           this.yarnSwat('side');
@@ -4161,10 +4191,14 @@ export class Brain {
       return;
     }
 
+    G.aimX = NaN;
+    // 冲刺上限随球速连续变化：球慢下来时不会一下从 560 掉到 420，步态也不会突然换挡
+    const top = 400 + clamp(b.speed - 60, 0, 300) * 0.55;
     if (!b.grounded) {
       // 球在空中：盯着落点跑；落到脸前时跳起来再拍一下
       const land = this.predictYarnLanding(b, surf);
-      this.runToward(land - Math.sign(land - px || 1) * 26, 560, dt);
+      const landSide: 1 | -1 = Math.abs(land - px) > 14 ? (land >= px ? 1 : -1) : dir;
+      this.runToward(land - landSide * 34, Math.max(top, 520), dt);
       if (G.swatCd <= 0 && !this.hop && adx < 75 && b.vy > -150 && height > headH * 0.7 && height < headH + 120) {
         this.yarnHopSwat(height - headH * 0.5, 'up');
       }
@@ -4181,14 +4215,15 @@ export class Brain {
         return;
       }
     }
-    if (adx > 70) {
-      this.runToward(b.x - dir * 38 + b.vx * 0.25, b.speed > 160 ? 560 : 420, dt);
-      return;
-    }
-    // 到了球旁边：单爪拍出去，或者小跳一下挑飞
-    this.runToward(px, 420, dt);
-    if (Math.abs(this.run.v) < 60) s.facing = dir;
-    if (G.swatCd <= 0 && !this.hop) {
+    // 始终朝球身后一小段跟过去，由 runToward 按距离平滑减速，球慢慢滚时就跟着小跑，
+    // 不再在「冲刺」和「原地急停」之间来回切换（那样一跑一停，看起来像卡顿）。
+    // 只在球往远处滚时提前量：球朝猫滚回来（比如撞墙弹回）时目标点不会落到猫身后，猫就不会背对着球倒退
+    const lead = Math.max(0, b.vx * dir) * dir * 0.25;
+    this.runToward(b.x - dir * 36 + lead, top, dt);
+    if (adx > 70) return;
+    // 到了球旁边：单爪拍出去，或者小跳一下挑飞。近处让位时也一直盯着球
+    if (Math.abs(this.run.v) < 60 || Math.sign(this.run.v) !== dir) s.facing = dir;
+    if (G.swatCd <= 0 && !this.hop && Math.abs(this.run.v) < 260) {
       if (chance(0.28)) this.yarnHopSwat(40, 'up');
       else {
         this.yarnSwat('side');

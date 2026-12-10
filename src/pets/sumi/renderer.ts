@@ -4,18 +4,41 @@ import { CAST_RELEASE, FISHING_SECONDS, SETTLE_END, TOSS_CONTACT, isTreasurePriz
 import { drawFishShape, MOUTH_FISH } from '../../core/fx';
 import { CHEW_SPEED, GROOM_SPEED } from '../../core/rhythm';
 import { clamp, damp, easeInOut, invLerp, lerp, noise1, rand, chance, Spring, Spring2, TAU } from '../../core/math';
-import { GROUND_Y, PET_X } from '../../core/stage';
+import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from '../../core/stage';
 import { WalkContacts } from './contacts';
 import { actionLeg, drawProfileLeg, drawProfileTail, GAIT_OFFSET, legLoad, legPose, placeWalkSole, strideLeg, runAmount, RUN_STRIDE, STRIDE, SUMI_SCALE as S, walkingCarriage, walkingTail } from './gait';
 import type { ProfileLeg } from './gait';
 import { blendLeg, gallopCarriage, gallopTail } from './gallop';
 import { stretchPawMark, stretchPose } from './stretch';
 import { HEAD_RX, HEAD_RY, makeEar } from './ear';
+import { coversHeadTop, drawStarCharm, drawWardrobe, type WardrobeEye, type WardrobeItem } from './wardrobe';
 import { mixColor, mixPoint, torsoOutline, torsoProfile, turnToward } from './turn';
 import { DEFAULT_BUILD, SUMI_COAT } from './coat';
 import type { Build, Coat, Ramp } from './coat';
 export { STRIDE } from './gait';
-import type { AccessoryId, Expression, FishingState, HitZone, PetAnchors, PetRenderer, PetState, PetTrigger, TreasureId, Vec2 } from '../types';
+import type { Expression, FishingState, HitZone, PetAnchors, PetRenderer, PetState, PetTrigger, TreasureId, Vec2 } from '../types';
+
+/**
+ * 直接画在调用方画布上时，先把绘图状态恢复成新画布的默认值（保留变换、裁剪和整体透明度），
+ * 结果才和以前画在干净的离屏画布上一致，不受调用方残留的线型、阴影等影响。
+ */
+function resetPaintState(ctx: CanvasRenderingContext2D) {
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 10;
+  ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.filter = 'none';
+  ctx.imageSmoothingEnabled = true;
+}
 
 /**
  * 黑猫「墨丸」渲染器
@@ -1961,17 +1984,51 @@ export class SumiRenderer implements PetRenderer {
 
   // ═════════════════════════════ 绘制 ═════════════════════════════
 
+  /**
+   * 不透明时直接画在目标画布上，省掉一整块离屏画布的清空和回贴。
+   * 只有整只猫要半透明（串门/换班的淡入淡出）时才先画到离屏画布再整体贴回，
+   * 这样身体各部件重叠处不会透出叠加的深浅；离屏画布只包住猫所在的舞台区域，
+   * 在铺满桌面的特效层里也不会变成整屏大小。
+   */
   draw(ctx: CanvasRenderingContext2D) {
     if (!this.st) return;
+    if (ctx.globalAlpha >= 0.999) {
+      ctx.save();
+      resetPaintState(ctx);
+      this.paint(ctx);
+      ctx.restore();
+      return;
+    }
+    // 舞台区域（四周留出钓线、钓获飞出的余量）换算到设备像素，和画布求交
+    const m = ctx.getTransform();
     const canvas = ctx.canvas;
-    if (this.off.width !== canvas.width || this.off.height !== canvas.height) {
-      this.off.width = canvas.width;
-      this.off.height = canvas.height;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [sx, sy] of [[-STAGE_W, -STAGE_H / 2], [STAGE_W * 2, -STAGE_H / 2], [-STAGE_W, STAGE_H * 1.5], [STAGE_W * 2, STAGE_H * 1.5]]) {
+      const x = m.a * sx + m.c * sy + m.e, y = m.b * sx + m.d * sy + m.f;
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+    x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0));
+    x1 = Math.min(canvas.width, Math.ceil(x1)); y1 = Math.min(canvas.height, Math.ceil(y1));
+    const w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return;
+    // 只增不减，避免每帧重新分配；每次只清空用到的那一块
+    if (this.off.width < w || this.off.height < h) {
+      this.off.width = Math.max(this.off.width, w);
+      this.off.height = Math.max(this.off.height, h);
     }
     const o = this.off.getContext('2d')!;
     o.setTransform(1, 0, 0, 1, 0, 0);
-    o.clearRect(0, 0, this.off.width, this.off.height);
-    o.setTransform(ctx.getTransform());
+    o.clearRect(0, 0, w, h);
+    o.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
+    this.paint(o);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.off, 0, 0, w, h, x0, y0, w, h);
+    ctx.restore();
+  }
+
+  private paint(o: CanvasRenderingContext2D) {
     // 钓上来的东西和「吃」动作的小鱼干在同一层（猫身后），交接时不会换层闪一下。
     this.drawPrize();
     this.rodTip = null;
@@ -1979,11 +2036,6 @@ export class SumiRenderer implements PetRenderer {
     this.drawCat(o);
     this.drawFocusReward(o);
     this.drawFishingLine(o);
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.off, 0, 0);
-    ctx.restore();
   }
 
   // ═════════════════════════════ 钓鱼 ═════════════════════════════
@@ -2439,7 +2491,6 @@ export class SumiRenderer implements PetRenderer {
       this.drawLegTongue(ctx);
     } else this.legAnchor = null;
     this.drawPendant(ctx, hook);
-    if (s.wardrobe?.item === 'starCharm') this.drawCharm(ctx, '#ffdf62', 'star');
     this.drawPads(ctx, true);
 
     ctx.restore();
@@ -2832,7 +2883,6 @@ export class SumiRenderer implements PetRenderer {
   /** 项圈两端始终按画面从左到右排列，铃铛与它一起从胸前绕向下巴。 */
   private drawCollar(ctx: CanvasRenderingContext2D): Vec2 {
     const kind = this.coat.accessory.kind;
-    if (kind === 'none') return { x: 0, y: 0 };
     const g = this.g, d = this.bodySide, p = this.profile;
     const y = -g.bodyH + 7, w = g.topW + 4;
     const back = this.headPoint(-23 * d, 33.5), chin = this.headPoint(22 * d, 40);
@@ -2841,6 +2891,8 @@ export class SumiRenderer implements PetRenderer {
     const right = mixPoint(this.seatPoint(w, y - 3), d > 0 ? chin : back, p);
     const turn = Math.sin(g.psi);
     const hook = mixPoint(this.seatPoint(turn * 16, y + 3), this.headPoint(d * 8 + turn * 6, 42), p);
+    // 没有项圈的猫也要给星星挂件留个挂点
+    if (kind === 'none') return hook;
 
     if (kind === 'scarf') {
       const [hi, midC, dark] = this.coat.accessory.trim;
@@ -3030,6 +3082,7 @@ export class SumiRenderer implements PetRenderer {
       ctx.setTransform(m);
     }
     this.drawBell(ctx, hook.x, hook.y);
+    if (this.st.wardrobe?.item === 'starCharm') drawStarCharm(ctx, hook.x + 12, hook.y - 2.5, this.bell.value);
     ctx.restore();
   }
 
@@ -4943,12 +4996,13 @@ export class SumiRenderer implements PetRenderer {
     ctx.restore();
     this.drawWhiskers(ctx, psi);
 
-    if (this.coat.headProp) {
-      ctx.translate(0, -g.faceY);
+    // 回到头骨坐标系画头顶道具和衣橱配饰
+    ctx.translate(0, -g.faceY);
+    const wear = s.wardrobe?.item ?? null;
+    if (this.coat.headProp && !(this.coat.headProp === 'tangerine' && coversHeadTop(wear))) {
       this.drawHeadProp(ctx, psi, ears[1].root);
     }
-    ctx.translate(0, -g.faceY);
-    this.drawWardrobeAccessory(ctx, s.wardrobe?.item ?? null, psi);
+    this.drawWardrobeAccessory(ctx, wear, psi, g.faceY);
     if (s.earFlower) this.drawEarFlower(ctx, s.earFlower, psi);
 
     ctx.restore();
@@ -4991,103 +5045,32 @@ export class SumiRenderer implements PetRenderer {
     ctx.restore();
   }
 
-  private drawWardrobeAccessory(ctx: CanvasRenderingContext2D, item: AccessoryId | 'focusGlasses' | null, psi: number) {
-    if (!item) return;
-    const headY = -HEAD_RY / Math.sqrt(this.b.headAspect);
-    if (item === 'strawHat') {
-      ctx.save();
-      ctx.translate(Math.sin(psi) * 10, headY - 5);
-      ctx.rotate(-this.g.headAngle * 0.2);
-      ctx.fillStyle = '#e7b75b';
-      ctx.beginPath();
-      ctx.ellipse(0, 4, 36, 8, 0, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#f2cc78';
-      ctx.beginPath();
-      ctx.ellipse(0, -2, 23, 14, 0, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#e07a45';
-      ctx.fillRect(-22, 1, 44, 4);
-      ctx.restore();
-      return;
-    }
-    if (item === 'sleepCap') {
-      ctx.save();
-      ctx.translate(Math.sin(psi) * 10, headY - 4);
-      ctx.fillStyle = '#6b79c9';
-      ctx.beginPath();
-      ctx.moveTo(-23, 5);
-      ctx.quadraticCurveTo(-22, -22, 2, -25);
-      ctx.quadraticCurveTo(14, -27, 24, -16);
-      ctx.quadraticCurveTo(14, -5, 18, 5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#f8e9ff';
-      ctx.beginPath();
-      ctx.arc(4, -25, 4, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    if (item === 'festivalBow') {
-      ctx.save();
-      ctx.translate(34 + Math.sin(psi) * 8, headY + 5);
-      ctx.rotate(-0.15);
-      ctx.fillStyle = '#f06a85';
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.ellipse(side * 7, 0, 8, 5, side * 0.4, 0, TAU);
-        ctx.fill();
-      }
-      ctx.fillStyle = '#ffd76a';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.2, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    if (item === 'sunglasses' || item === 'focusGlasses') {
-      ctx.save();
-      ctx.translate(0, this.b.eyeY + 1);
-      ctx.strokeStyle = item === 'focusGlasses' ? '#8d6b42' : '#1f2635';
-      ctx.fillStyle = item === 'focusGlasses' ? 'rgba(237,220,180,0.32)' : 'rgba(24,30,43,0.86)';
-      ctx.lineWidth = item === 'focusGlasses' ? 1.6 : 2.2;
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.ellipse(side * 22, 0, 14, 9, 0, 0, TAU);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.moveTo(-8, 0);
-      ctx.lineTo(8, 0);
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-    if (item === 'starCharm') return;
-  }
-
-  private drawCharm(ctx: CanvasRenderingContext2D, color: string, kind: 'star') {
-    ctx.save();
-    ctx.translate(this.g.bodyX + this.st.facing * 2, 42);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = 'rgba(92,57,32,0.55)';
-    ctx.lineWidth = 0.8;
-    if (kind === 'star') {
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 ? 2.3 : 5.2;
-        const angle = -Math.PI / 2 + i * Math.PI / 5;
-        const x = Math.cos(angle) * r;
-        const y = Math.sin(angle) * r;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
+  private drawWardrobeAccessory(ctx: CanvasRenderingContext2D, item: WardrobeItem | null, psi: number, faceY: number) {
+    if (!item || item === 'starCharm') return;
+    const es = this.b.eyeStyle;
+    const eye = (side: -1 | 1): WardrobeEye => {
+      const spread = this.b.eyeSpread;
+      const phi = side * spread + psi;
+      const fore = clamp(Math.cos(phi) / Math.cos(spread), 0.55, 1.05);
+      // 镜片按品种的基础眼睛尺寸配，不跟着惊讶时的瞳孔放大一起抖
+      const size = this.b.eyeSize * clamp(this.eyeScale, 0.95, 1.08);
+      return {
+        x: Math.sin(phi) * 46,
+        y: -1 + this.b.eyeY + faceY,
+        rx: 12.5 * size * fore * (es === 'cozy' ? 1.08 : es === 'almond' ? 1.05 : 1),
+        ry: 14 * size * (es === 'cozy' || es === 'almond' ? 0.88 : 1),
+        fore,
+      };
+    };
+    drawWardrobe(ctx, item, {
+      psi,
+      top: -HEAD_RY / Math.sqrt(this.b.headAspect),
+      headRx: HEAD_RX * this.b.headAspect,
+      eyes: [eye(-1), eye(1)],
+      time: this.st.time,
+      sway: this.bell.value,
+      skull: this.headMask?.path ?? null,
+    });
   }
 
   /** 头顶小橘子（大橘）/ 耳畔樱花（三花）：无描边柔和 3D 质感 */

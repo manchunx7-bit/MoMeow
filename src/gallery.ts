@@ -1,11 +1,12 @@
 /**
  * 开发用画廊：把宠物的各种行为/表情并排渲染，方便设计和调试新 IP。
- * 打开 http://localhost:1420/gallery.html  （可加 ?pet=sumi&light）
+ * 打开 http://localhost:1420/gallery.html  （可加 ?pet=sumi&light&wear=christmasHat；?wardrobe 看全部配饰）
  */
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { OverlayView } from './overlay/view';
-import { getPet } from './pets/registry';
-import type { Activity, Expression, PetState } from './pets/types';
+import { getPet, PETS } from './pets/registry';
+import type { AccessoryId, Activity, Expression, PetState, WardrobeState } from './pets/types';
+import { ACCESSORY_META } from './core/companion';
 
 const params = new URLSearchParams(location.search);
 if (params.has('light')) document.body.classList.add('light');
@@ -59,7 +60,7 @@ const dpr = window.devicePixelRatio || 1;
 // ?only=hunt,falling：只看名称里包含这些词的动作（中文或英文都行）
 const only = params.get('only')?.split(',').filter(Boolean);
 const picked = only ? cases.filter(([label]) => only.some((word) => label.includes(word))) : cases;
-const animatedCases = params.has('walk') || params.has('overlay') ? [] : picked;
+const animatedCases = params.has('walk') || params.has('overlay') || params.has('wardrobe') ? [] : picked;
 const items = animatedCases.map(([label, activity, expression, extra]) => {
   const cell = document.createElement('div');
   cell.className = 'cell';
@@ -74,7 +75,8 @@ const items = animatedCases.map(([label, activity, expression, extra]) => {
   const r = pet.createRenderer();
   const state: PetState = {
     time: 0, activity, activityTime: 0.8, expression, facing: -1, lookAt: null, moveSpeed: 0,
-    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null, ...extra,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+    wardrobe: { item: (params.get('wear') as WardrobeState['item']) ?? null }, ...extra,
   };
   if (activity === 'typing') setInterval(() => r.trigger('tap'), 180);
   return { canvas, r, state };
@@ -192,6 +194,48 @@ if (params.has('overlay')) {
     for (let i = 0; i <= 12; i++) {
       v.cursor = { x: 80 + i * 22, y: 170 - Math.sin(i / 4) * 60 };
       v.draw(ctx, CW, CH, i * 0.016);
+    }
+  }
+}
+
+// ───── 衣橱预览：?wardrobe[&items=strawHat,sunglasses][&look=600][&zoom=2][&fy=150][&fx=-10] —— 每只猫 × 每件配饰 ─────
+if (params.has('wardrobe')) {
+  grid.innerHTML = '';
+  const itemsParam = params.get('items')?.split(',').filter(Boolean);
+  const all: (WardrobeState['item'])[] = [null, ...(Object.keys(ACCESSORY_META) as AccessoryId[]), 'focusGlasses'];
+  const wardrobeItems = itemsParam ? all.filter((id) => id && itemsParam.includes(id)) : all;
+  const zoom = Number(params.get('zoom')) || 1;
+  /** 放大时对准的高度（离地多少），看头顶配饰可调大 */
+  const focusUp = Number(params.get('fy')) || 95;
+  const focusDx = Number(params.get('fx')) || 0;
+  const lookX = Number(params.get('look') ?? NaN);
+  const expr = (params.get('expr') as Expression) || 'neutral';
+  const pets = params.get('pets')?.split(',').filter(Boolean).map((id) => PETS[id]).filter(Boolean) ?? Object.values(PETS);
+  grid.style.gridTemplateColumns = `repeat(${wardrobeItems.length}, ${W}px)`;
+  for (const p of pets) {
+    for (const item of wardrobeItems) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const canvas = document.createElement('canvas');
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.width = `${W}px`;
+      canvas.style.height = `${H}px`;
+      cell.appendChild(canvas);
+      cell.appendChild(document.createTextNode(`${p.id} · ${item ?? '无'}`));
+      grid.appendChild(cell);
+      const r = p.createRenderer();
+      const state: PetState = {
+        time: 0, activity: 'idle', activityTime: 0.8, expression: expr, facing: -1,
+        lookAt: Number.isFinite(lookX) ? { x: lookX, y: GROUND_Y - 90 } : null, moveSpeed: 0,
+        airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+        wardrobe: { item },
+      };
+      for (let i = 0; i < 120; i++) r.update(1 / 60, state);
+      const ctx = canvas.getContext('2d')!;
+      const k = (dpr * W) / STAGE_W;
+      ctx.setTransform(k * zoom, 0, 0, k * zoom, -(zoom - 1) * (PET_X + focusDx) * k, -(zoom - 1) * (GROUND_Y - focusUp) * k);
+      r.draw(ctx);
     }
   }
 }

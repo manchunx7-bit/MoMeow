@@ -44,11 +44,12 @@ export const FLOWER_META: Record<FlowerSpecies, { name: string; height: number; 
 /** 生长值 0~3：0 双叶嫩芽，1 抽茎长叶，2 含苞，≥ BLOOM 盛开 */
 export const BLOOM = 2.85;
 /**
- * 生长速度（生长值 0 → BLOOM 约 2.85 才开花）：
+ * 生长速度（生长值 / 秒，按真实时间算；0 → BLOOM 约 2.85 才开花）：
  *   - 自然生长 natural：约 30 分钟开花
  *   - 猫在花圃那扇窗上歇着 company：约 5 分钟开花
  *   - 打字 perKey：约 700 次按键开花
  *   - 浇一次水 water：长一大截，嫩芽浇三次就能开；冷却 waterCooldown
+ *   - 程序没开、桌宠藏起来或电脑睡着 away：约 6 小时开花，第二天打开一定开好了
  */
 export const GROW = {
   natural: 0.0016,
@@ -56,6 +57,7 @@ export const GROW = {
   perKey: 0.004,
   water: 1,
   waterCooldown: 3 * 60_000,
+  away: BLOOM / (6 * 3600),
 } as const;
 /** 植株之间、离窗口两角至少留出的空隙（逻辑像素） */
 const SPACING = 38;
@@ -212,6 +214,12 @@ export class Garden {
   private layoutCache: { w: number; version: number; slots: Map<number, Slot> } | null = null;
   private vine = { angle: 0, vel: 0 };
   private nextButterflyAt = 75;
+  /** 宿主窗口上一次挪动 / 改变宽度的时刻 */
+  private movedAt = -Infinity;
+  /** 宿主窗口正在被拖动或调整大小 */
+  private get hostMoving() {
+    return this.alpha > 0.01 && this.time - this.movedAt < 0.3;
+  }
   /** 画面有变化，需要通知特效层 */
   private dirty = true;
 
@@ -259,9 +267,21 @@ export class Garden {
   /** 画面上是否还有东西在动：有的话主循环要逐帧发送、保持满帧 */
   get animating(): boolean {
     if (this.particles.length || this.butterfly || this.cloud || this.seed) return true;
-    if (this.alpha > 0.01 && this.alpha < 0.99) return true;
-    return this.plants.some((p) => p.pop < 1 || Math.abs(p.vel) > 0.01 || Math.abs(p.angle - p.rest) > 0.004 || Math.abs(p.shown - p.growth) > 0.002)
-      || Math.abs(this.vine.vel) > 0.01 || Math.abs(this.vine.angle) > 0.004;
+    // 花圃不在屏幕上（宿主窗口不在前台）：花草怎么晃都看不见，不必为它出帧。
+    if (this.alpha <= 0.01) return false;
+    if (this.alpha < 0.99) return true;
+    // 生长值每帧都在一点点涨，画面要攒够一小截才跟上（见 update）。只有真正在补长的那 0.6 秒算在动，
+    // 否则只要还没长满，主循环和全屏特效层就会一直被拉满帧。
+    return this.plants.some((p) => p.pop < 1 || Math.abs(p.vel) > 0.01 || Math.abs(p.angle - p.rest) > 0.004 || p.shownTarget !== undefined)
+      || Math.abs(this.vine.vel) > 0.01 || Math.abs(this.vine.angle) > 0.004 || this.hostMoving;
+  }
+
+  /**
+   * 需要满帧的花圃动画：种子下落、雨云浇水、宿主窗口正在被拖动（花草要贴着窗沿走）。
+   * 其余的摇摆、飘花瓣、蝴蝶都很柔和，30 帧就够了，全屏特效层能少合成一半的帧。
+   */
+  get brisk(): boolean {
+    return !!(this.cloud || this.seed) || this.hostMoving;
   }
 
   /** 取走"有变化"的标记：静止的花圃只在变化后发一次 */
@@ -535,6 +555,12 @@ export class Garden {
       if (this.host === null || away) this.bind(world.ledge.hwnd);
     }
     const rect = found ?? this.resolveHost(world);
+    const prev = this.rect;
+    // 窗口位置约 30Hz 才更新一次，移动后保持一小会儿，拖动途中不会一帧满帧一帧降帧地来回切。
+    if (rect && prev && (rect.x !== prev.x || rect.y !== prev.y || rect.w !== prev.w)) {
+      this.movedAt = this.time;
+      this.dirty = true;
+    }
     if (rect) this.rect = rect;
     else this.lastMove = null;
     const before = this.alpha;

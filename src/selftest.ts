@@ -829,7 +829,7 @@ async function run() {
   if (scenario === 'garden') {
     brain.settings.quiet = false;
     brain.settings.roam = brain.settings.perch = true;
-    type Plant = { id: number; species: string; u: number; growth: number; angle: number; vel: number; puffedAt?: number };
+    type Plant = { id: number; species: string; u: number; growth: number; shown: number; angle: number; vel: number; puffedAt?: number };
     type G = {
       plants: Plant[]; host: number | null; particles: { kind: string }[]; butterfly: unknown; cloud: unknown; visible: boolean; animating: boolean;
       wateredAt: number; save: { plants: unknown[] }; restore(s: unknown): void; addPlant(sp: string, u: number, g: number): Plant;
@@ -876,6 +876,24 @@ async function run() {
     await wait(4000);
     g.takeDirty();
     check('花草静止：不需要逐帧重画，也不拉满帧率', !g.animating && !g.takeDirty() && !brain.overlayAnimating);
+    // 没长满的花每帧都在一点点长：画面攒够一截才补长，平时仍算静止（以前会一直把帧率拉满）
+    // 猫路过会把花草拨晃：这一小段先让它在窗沿上睡着（睡下时两边的花草让开一次，之后就不动了）。
+    const grown = g.plants.map((p) => p.growth);
+    brain.forceSleep();
+    await wait(2500);
+    for (const p of g.plants) p.growth = p.shown = 1.2;
+    // 长出一小截但还没攒够补长的量：旧逻辑在这里会一直判定「在动」，把主循环和特效层拉满帧
+    inner.feedGarden(0.01);
+    let still = 0;
+    const samples = 30;
+    for (let i = 0; i < samples; i++) {
+      await wait(100);
+      if (!brain.gardenAnimating) still++;
+    }
+    check('花还在慢慢长：静止时同样不逐帧重画', g.plants[0].growth - g.plants[0].shown > 0.005 && still >= samples * 0.9,
+      `静止 ${still}/${samples}，growth ${g.plants[0].growth.toFixed(4)} shown ${g.plants[0].shown.toFixed(4)}`);
+    g.plants.forEach((p, i) => { p.growth = p.shown = grown[i]; });
+    brain.wake();
 
     // 5) 光标扫过花头：点头、飘花瓣
     const p0 = g.plants[0];
@@ -1169,10 +1187,25 @@ async function run() {
     let trail = 0;
     let minR = 99;
     const acts = new Set<string>();
+    // 一跑一停的次数：追球时在冲刺和原地急停之间来回切换，看起来就像卡顿
+    let moving = false;
+    let stopGo = 0;
+    let chaseTime = 0;
+    let lastT = brain.state.time;
     await watch(12000, () => {
       const b = ball();
       phases.add(b?.phase ?? '没了');
       acts.add(brain.state.activity);
+      const v = Math.abs(brain.state.moveSpeed);
+      if (brain.state.activity === 'chase' && b?.phase === 'loose' && !inner.yarnGame.end) {
+        chaseTime += brain.state.time - lastT;
+        if (!moving && v > 100) moving = true;
+        else if (moving && v < 15) {
+          moving = false;
+          stopGo++;
+        }
+      }
+      lastT = brain.state.time;
       if (b) {
         trail = Math.max(trail, b.trail.length / 2);
         minR = Math.min(minR, b.r);
@@ -1180,6 +1213,9 @@ async function run() {
     });
     check('停手 → 球落下 → 在地上滚、拖出一条线', phases.has('loose') && trail > 5 && minR < 13, `线上 ${trail} 个点，球半径缩到 ${minR.toFixed(1)}`);
     check('猫追着拍了好几下', inner.yarnGame.bats >= 2 || !!inner.yarnGame.end || !ball(), `拍了 ${inner.yarnGame.bats} 下，动作：${[...acts].join(' → ')}`);
+    // 每次停下多半是在球边挥一爪，正常约 1 秒一次；旧逻辑在球慢慢滚时一秒能急停两次以上
+    check('追球是连贯的，不会一跑一停', stopGo <= chaseTime + 2,
+      `${chaseTime.toFixed(1)} 秒里急停 ${stopGo} 次，拍了 ${inner.yarnGame.bats} 下`);
     const projected = projectOverlay(brain.overlayState, 2);
     if (ball()) check('特效层坐标换算包括地上的线', projected.yarn?.trail.length === ball()!.trail.length && projected.yarn!.x === ball()!.x * 2);
 

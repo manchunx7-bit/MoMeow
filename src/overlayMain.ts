@@ -107,7 +107,12 @@ async function main() {
     }
     // 最后一帧已经清空了画布、也回报过了，停下等下一次特效。
     if (view.busy || pendingAck) requestAnimationFrame(loop);
-    else running = false;
+    else {
+      running = false;
+      // 画面上什么都没有了（连花圃也没有）：交还铺满桌面的画布占用的显存，
+      // 4K 屏上单是这一张画布就有三十多 MB。下次有特效时 loop 会按窗口大小重新分配。
+      if (!view.scene.garden && !dirty) canvas.width = canvas.height = 0;
+    }
   }
   start();
 }

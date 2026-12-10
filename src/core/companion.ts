@@ -38,10 +38,87 @@ export interface AccessoryMeta {
   label: string;
   hint: string;
   seasonal?: 'night' | 'holiday';
+  /** 默认就在衣橱里，随时可以戴 */
+  starter?: true;
   goal?: { kind: 'fish' | 'facepaw' | 'star'; target: number };
 }
 
 export const ACCESSORY_META: Record<AccessoryId, AccessoryMeta> = {
+  christmasHat: {
+    label: '圣诞帽',
+    hint: '随时可戴 · 平安夜和圣诞节自动戴上',
+    starter: true,
+  },
+  roundGlasses: {
+    label: '文艺圆框镜',
+    hint: '随时可戴',
+    starter: true,
+  },
+  heartGlasses: {
+    label: '爱心眼镜',
+    hint: '随时可戴',
+    starter: true,
+  },
+  beret: {
+    label: '小贝雷帽',
+    hint: '随时可戴',
+    starter: true,
+  },
+  crown: {
+    label: '小王冠',
+    hint: '随时可戴',
+    starter: true,
+  },
+  flowerCrown: {
+    label: '小花环',
+    hint: '随时可戴',
+    starter: true,
+  },
+  witchHat: {
+    label: '小巫师帽',
+    hint: '随时可戴',
+    starter: true,
+  },
+  knitBeanie: {
+    label: '毛线帽',
+    hint: '随时可戴',
+    starter: true,
+  },
+  reindeerAntlers: {
+    label: '小鹿角发箍',
+    hint: '随时可戴',
+    starter: true,
+  },
+  halo: {
+    label: '天使光环',
+    hint: '随时可戴',
+    starter: true,
+  },
+  topHat: {
+    label: '绅士礼帽',
+    hint: '随时可戴',
+    starter: true,
+  },
+  partyHat: {
+    label: '派对尖帽',
+    hint: '随时可戴',
+    starter: true,
+  },
+  monocle: {
+    label: '单片眼镜',
+    hint: '随时可戴',
+    starter: true,
+  },
+  headphones: {
+    label: '摸鱼耳机',
+    hint: '随时可戴',
+    starter: true,
+  },
+  rubberDuck: {
+    label: '头顶小黄鸭',
+    hint: '随时可戴',
+    starter: true,
+  },
   strawHat: {
     label: '小草帽',
     hint: '钓鱼 10 次解锁',
@@ -68,6 +145,9 @@ export const ACCESSORY_META: Record<AccessoryId, AccessoryMeta> = {
     seasonal: 'holiday',
   },
 };
+
+/** 按时段/节日自动戴上的配饰 */
+export type AutoAccessory = 'sleepCap' | 'festivalBow' | 'christmasHat';
 
 export interface WeekStats {
   keysPeak: number;
@@ -107,7 +187,7 @@ export interface CompanionPanelState {
   unlockedAccessories: AccessoryId[];
   availableAccessories: AccessoryId[];
   equippedAccessory: AccessoryId | null;
-  autoAccessory: 'sleepCap' | 'festivalBow' | null;
+  autoAccessory: AutoAccessory | null;
   seasonalDismissed: boolean;
   displayedTreasure: TreasureId | null;
 }
@@ -174,6 +254,10 @@ function validAccessory(id: unknown): id is AccessoryId {
   return typeof id === 'string' && ACCESSORIES.includes(id as AccessoryId);
 }
 
+function isChristmas(at: Date): boolean {
+  return at.getMonth() === 11 && (at.getDate() === 24 || at.getDate() === 25);
+}
+
 function isHoliday(at: Date): boolean {
   const month = at.getMonth() + 1;
   const day = at.getDate();
@@ -234,14 +318,15 @@ export class CompanionBook {
     this.ensureUnlocks();
   }
 
-  private autoKey(at: Date): { item: 'sleepCap' | 'festivalBow'; key: string } | null {
+  private autoKey(at: Date): { item: AutoAccessory; key: string } | null {
     const h = at.getHours();
     if (h >= 1 && h < 6) return { item: 'sleepCap', key: `night:${dayStamp(at)}` };
+    if (isChristmas(at)) return { item: 'christmasHat', key: `holiday:${dayStamp(at)}` };
     if (isHoliday(at)) return { item: 'festivalBow', key: `holiday:${dayStamp(at)}` };
     return null;
   }
 
-  currentAutoAccessory(at: Date): 'sleepCap' | 'festivalBow' | null {
+  currentAutoAccessory(at: Date): AutoAccessory | null {
     return this.autoKey(at)?.item ?? null;
   }
 
@@ -373,6 +458,7 @@ export class CompanionBook {
     const unlock = (id: AccessoryId, condition: boolean) => {
       if (condition && !this.data.unlockedAccessories.includes(id)) this.data.unlockedAccessories.push(id);
     };
+    for (const id of ACCESSORIES) unlock(id, !!ACCESSORY_META[id].starter);
     unlock('strawHat', this.data.totals.fishTrips >= 10);
     unlock('sunglasses', this.data.totals.facepawCount >= 20);
     unlock('starCharm', this.data.treasureCounts.glowStar > 0);

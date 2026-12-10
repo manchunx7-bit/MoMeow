@@ -70,7 +70,7 @@ async function main() {
     size: selftest ? saved.settings?.size : size,
   }, companion);
   brain.restoreTyping(saved.typing);
-  brain.restoreGarden(saved.garden);
+  brain.restoreGarden(saved.garden, saved.savedAt ? Math.max(0, (Date.now() - saved.savedAt) / 1000) : 0);
   if (saved.needs) {
     brain.needs = { ...saved.needs };
     // 离开期间它自己睡了一觉
@@ -670,9 +670,11 @@ async function main() {
 
     const nearCursor = cursorKnown && cursorIdle < 0.6 &&
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
-    // 特效层上只有静止的花圃时不需要满帧；花草在晃、飘花瓣、来蝴蝶时才满帧
+    // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
     pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs), userIdle);
+    // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
+    if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
   };
 
   // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——

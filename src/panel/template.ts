@@ -15,6 +15,21 @@ export const gauges: { key: keyof Needs; label: string; icon: Icon }[] = [
 ];
 
 const ACCESSORY_ICONS: Record<AccessoryId, Icon> = {
+  christmasHat: 'santaHat',
+  roundGlasses: 'glasses',
+  heartGlasses: 'heartShades',
+  beret: 'beret',
+  crown: 'crown',
+  flowerCrown: 'flowerCrown',
+  witchHat: 'witchHat',
+  knitBeanie: 'beanie',
+  reindeerAntlers: 'antlers',
+  halo: 'halo',
+  topHat: 'topHat',
+  partyHat: 'partyHat',
+  monocle: 'monocle',
+  headphones: 'headphones',
+  rubberDuck: 'duck',
   strawHat: 'hat',
   sunglasses: 'shades',
   starCharm: 'starCharm',
@@ -211,7 +226,7 @@ export function template() {
 
     <div class="pocket-body">
       <section class="pocket-pane" data-pocket-pane="wardrobe" aria-label="衣橱">
-        <p class="pocket-lead">自然陪伴会慢慢解锁小配饰</p>
+        <p class="pocket-lead">挑一件给猫戴上，有些要陪伴解锁</p>
         <div class="wardrobe-grid">
           ${(Object.entries(ACCESSORY_META) as [AccessoryId, (typeof ACCESSORY_META)[AccessoryId]][])
             .map(
