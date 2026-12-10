@@ -554,6 +554,9 @@ export class Garden {
       const away = this.hostGoneAt !== null ? this.time - this.hostGoneAt > GONE_REHOST : this.time - this.hostSeenAt > STALE_REHOST;
       if (this.host === null || away) this.bind(world.ledge.hwnd);
     }
+    // 刚启动、花圃还没有窗口（窗口句柄不存档）：直接挂到眼前这扇窗上。
+    // 否则要等猫哪天跳上一扇够矮的窗才露面，窗口都开得靠上或最大化时，存着的花就一直看不见。
+    if (this.host === null && this.plants.length && gardenable(world.fg, world.monitors)) this.bind(world.fg.hwnd);
     const rect = found ?? this.resolveHost(world);
     const prev = this.rect;
     // 窗口位置约 30Hz 才更新一次，移动后保持一小会儿，拖动途中不会一帧满帧一帧降帧地来回切。
