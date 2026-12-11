@@ -9,32 +9,37 @@
  *   ?scenario=perch   跳上窗口 → 跟随移动 → 被甩下来 → 窗口最小化掉下来
  *   ?scenario=close-threat  跳到窗口右上角举爪威胁关闭键，鼠标靠近后收爪舔毛
  *   ?scenario=cupPush  窗沿出现水杯、三次推杯、坠落碎裂和探头收尾
+ *   ?scenario=cup-resize / garden-clipped / fishing-resize  道具够不到时收爪、收竿，跳过屏外花株
  *   ?scenario=cardboardBox  纸箱掉落、嗅闻、跃入暗算、连拍三次与装死收尾
  *   ?scenario=fishing  窗沿钓鱼：走到窗口角坐下、双爪捧竿、三种结局、点浮漂捉弄、逐帧不脱节、被打断时收竿或淡出
  *   ?scenario=handover  摸鱼换班：切猫时按性格触发拍尾抢班 / 小鱼干贿赂 / 击掌交接并就地热切换（含窗沿换班）
  *   ?scenario=peek    走到屏幕边缘 → 躲起来 → 探头 → 光标靠近后的反应
  *   ?scenario=screens&screens=2   从低的屏幕跳到高的屏幕
+ *   ?scenario=chase-screens&screens=2 / chase-edges   跨屏追逐、屏边和窗沿的目标
  *   ?scenario=quiet   工作时保持安静：键鼠活动、停手散步或跳窗，以及恢复操作时安全收住
  *   ?scenario=work-company / work-edges   长时间打字的散步频率，以及切窗、鼠标和开关的边界
  *   ?scenario=laser   激光笔：冲刺、急刹、转圈、扑、玩累了自动结束
  *   ?scenario=treat   扔小鱼干：近处凌空接住 / 远处掉地上走过去吃
  *   ?scenario=yarn    毛线球：挂着跳起来拍、落地滚出线、追着拍，缠成一团 / 抱球趴下两种收尾
+ *   ?scenario=yarn-edges  左右屏边的毛线球：停在墙边、撞墙滚回，以及猫把球拨回空处
  *   ?scenario=blanket 盖小毛毯：伸手不吵醒、拉一半滑回去、从身下拉到下巴盖好、呼噜、按键醒来收走
  *   ?scenario=legLick 举腿舔毛：举腿舔、自己放下；光标凑近僵住盯人、一直看着就嘴硬放下；光标走开继续舔
  *   ?scenario=heist   偷光标（隐藏）：潜行张望、叼走假光标拖去角落、一晃鼠标就吐出来舔毛；太高不偷；得手前被发现就作罢；没人管就放下
+ *   ?scenario=heist-edges / roam-edges   缩窗或移窗打断偷光标，散步中途失去目标与可见窗沿
  *   ?scenario=garden  窗沿小花圃：种花演出、混搭花园、开花、静止不重画、光标拂花、拖窗摇摆、摘花别耳边、浇水、陪学开花、存档、蝴蝶、蒲公英
  *   ?scenario=typing  打字陪伴：萤火虫、回车盖章、退格捂脸、停顿歪头、打瞌睡、惊醒
  *   &end=perch / &end=peek  结束时停在某个状态，方便截图
  */
 import type { Brain } from './core/brain';
 import { sprintProbe } from './selftest/sprint';
+import { checkChaseEdges } from './selftest/chase-edges';
 import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
 import { checkWalkStretch } from './selftest/walk-stretch';
 import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
 import { projectOverlay } from './platform/overlay';
-import { lerp } from './core/math';
+import { lerp, withSeed } from './core/math';
 import { GROUND_Y } from './core/stage';
 import type { World } from './core/world';
 import type { PetDefinition, PetRenderer } from './pets/types';
@@ -54,6 +59,7 @@ interface Pet {
   world: World;
   renderer: unknown;
   tick: (dt: number) => void;
+  pace: () => number;
   switchPet: (id: string, style?: 'tailPoke' | 'fishBribe' | 'highFive') => void;
   isHandover: () => boolean;
 }
@@ -98,7 +104,74 @@ async function run() {
 
   if (scenario === 'audio') await checkAudio(check);
 
-  if (scenario === 'walk') checkWalking(brain, world, renderer, tick, check);
+  if (scenario === 'cup-resize' || scenario === 'garden-clipped' || scenario === 'fishing-resize' || scenario === 'close-threat-seam') {
+    brain.settings.quiet = false;
+    brain.settings.roam = brain.settings.perch = true;
+    Object.assign(brain, { nextCupPrank: 1e9, nextFishing: 1e9, nextHeistAt: 1e9, nextYarnAt: 1e9, nextGardenAt: 1e9 });
+    const clipped = scenario === 'garden-clipped';
+    fake.win.w = clipped ? 730 : 420;
+    fake.move(clipped ? -250 : 230, 304);
+    world.setPetX(clipped ? 180 : 420);
+    await wait(300);
+    brain.perchNow();
+    check('在可见窗沿落脚', await until(() => world.onLedge && brain.state.activity === 'idle', 6000));
+
+    if (scenario === 'close-threat-seam') {
+      world.monitors = [{ x: 0, y: 0, w: 640, h: 800 }, { x: 640, y: 0, w: 640, h: 690 }];
+      world.mon = 0;
+      world.setPetX(598);
+      fake.win.w = 800;
+      fake.move(fake.win.x, fake.win.y);
+      brain.threatCloseNow();
+      let gap = 0;
+      for (let i = 0; i < 360; i++) {
+        tick(1 / 60);
+        if (brain.state.activity === 'threatClose') gap = Math.max(gap, Math.abs(world.petScreenX - fake.win.closeButton!.x));
+      }
+      check('关闭键在另一块屏时只在爪子能碰到的位置举爪', gap < 100, `举爪距离 ${gap.toFixed(0)}px`);
+    }
+    if (scenario === 'cup-resize') {
+      world.setPetX(420);
+      check('第一爪刚伸出', brain.cupPushNow() && await until(() => brain.state.ledgePrank?.phase === 'push1', 8000));
+      fake.win.w += 180;
+      fake.move(fake.win.x, fake.win.y);
+      tick(1 / 60);
+      const cup = brain.overlayState.cup;
+      const gap = cup ? Math.abs(cup.x - world.petScreenX) : 0;
+      check('杯子挪远时先收爪', brain.state.ledgePrank?.phase === 'walk' && !brain.state.ledgePrank.tip, `杯距 ${gap.toFixed(0)}px`);
+      check('走回杯边再推落', await until(() => brain.overlayState.cup?.phase === 'fall', 10000));
+      check('能结束这次推杯', await until(() => !brain.overlayState.cup && brain.state.activity === 'idle', 12000));
+    }
+    if (scenario === 'garden-clipped') {
+      const hiddenFlower = { id: 1, species: 'sakura' as const, u: 0.12, growth: 3 };
+      brain.restoreGarden({ plants: [hiddenFlower], layout: 'clumps' });
+      const result = brain.gardenNow('pick');
+      await until(() => brain.state.activity !== 'garden', 12000);
+      check('屏外盛开的花保留在原株上', result === 'cramped' && brain.gardenSave.plants[0].growth >= 2.85, result);
+      const visibleFlower = { id: 2, species: 'lily' as const, u: 0.85, growth: 3 };
+      brain.restoreGarden({ plants: [hiddenFlower, visibleFlower], layout: 'clumps' });
+      check('可见窗沿上的花照常摘到', brain.gardenNow('pick') === 'ok' &&
+        await until(() => brain.state.earFlower === 'lily', 12000) && brain.gardenSave.plants[0].growth >= 2.85);
+      await until(() => brain.state.activity === 'idle', 3000);
+      const cloudX = () => brain.overlayState.garden?.cloud?.x;
+      check('在可见花株旁唤出雨云', brain.gardenNow('water') === 'ok' && await until(() => cloudX() !== undefined, 10000));
+      const before = cloudX();
+      fake.move(fake.win.x + 18, fake.win.y);
+      tick(1 / 60);
+      check('拖动花窗时云与花一起走', before !== undefined && Math.abs((cloudX() ?? -1e4) - before - 18) < 2);
+    }
+    if (scenario === 'fishing-resize') {
+      world.setPetX(566);
+      const before = brain.companionSnapshot.treasureCounts.glowStar;
+      check('走到右角放下浮漂', brain.fishingNow('glowStar') && await until(() => brain.state.fishing?.phase === 'wait', 6000));
+      fake.win.w += 180;
+      fake.move(fake.win.x, fake.win.y);
+      check('窗口变宽，收竿离开', await until(() => brain.state.activity === 'idle', 3000));
+      check('中途收竿没有打捞到宝物', brain.companionSnapshot.treasureCounts.glowStar === before);
+    }
+  }
+
+  if (scenario === 'walk') checkWalking(brain, world, renderer, tick, check, api.pace);
   if (scenario === 'walk-stretch') checkWalkStretch(brain, world, renderer, tick, check);
 
   if (scenario === 'basic') {
@@ -203,6 +276,8 @@ async function run() {
     await sleep(0);
   };
   const ground = () => world.supportY;
+
+  if (scenario === 'chase-edges') await checkChaseEdges(brain, world, tick, pointer, fake, check);
 
   if (scenario === 'close-threat') {
     brain.settings.quiet = false;
@@ -981,6 +1056,81 @@ async function run() {
     check('花瓣散尽后自动收起特效层', !g.visible && brain.overlayMode === 'off' && brain.gardenClear() === 'empty');
   }
 
+  if (scenario === 'heist-edges' || scenario === 'roam-edges') {
+    brain.settings.quiet = false;
+    brain.settings.roam = false;
+    const inner = brain as unknown as {
+      go(action: 'walk' | 'idle'): void;
+      walkTarget: number;
+      heist: { stage: string } | null;
+    };
+    if (scenario === 'roam-edges') {
+      world.setPetX(world.area.x + world.area.w / 2);
+      fake.move(world.area.x - fake.win.w - 20, 304);
+      check('整条窗沿都移出屏幕时，留在地面', !brain.perchNow() && world.onGround);
+      fake.move(230, 304);
+      check('去屏幕边探头的途中可以哄睡', brain.peekNow());
+      brain.forceSleep();
+      inner.go('walk');
+      inner.walkTarget = world.petScreenX;
+      tick(1 / 60);
+      check('下一次普通散步结束时不会突然探头', brain.state.activity === 'idle');
+    }
+    fake.move(230, 304);
+    world.setPetX(fake.win.x + fake.win.w / 2);
+    inner.go('idle');
+    brain.perchNow();
+    check('跳上模拟窗口', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+    if (scenario === 'heist-edges') {
+      for (const stage of ['sneak', 'grab']) {
+        world.setPetX(fake.win.x + 90);
+        const cursorX = fake.win.x + 280;
+        await pointer(cursorX, ground() - (stage === 'grab' ? 200 : 50));
+        await wait(100);
+        check('窗沿上够得到静止光标', brain.heistNow() && await until(() => inner.heist?.stage === stage, 10000), stage);
+        // 缩窄或下移窗口，光标始终停在原来的屏幕坐标。
+        if (stage === 'sneak') fake.win.w = 150;
+        fake.move(fake.win.x, fake.win.y + (stage === 'grab' ? 48 : 0));
+        let copied = false;
+        await watch(2200, () => { copied ||= !!brain.overlayState.heist; });
+        check('够不到就收手，原地不出现光标替身', world.onLedge && !inner.heist && !copied, stage);
+        await pointer(cursorX + 80, ground() - 35);
+        await wait(4500);
+        fake.win.w = 420;
+        fake.move(230, 304);
+        inner.go('idle');
+      }
+      world.setPetX(fake.win.x + 90);
+      await pointer(fake.win.x + 280, ground() - 50);
+      await wait(100);
+      check('开始叼走已经够到的光标', brain.heistNow() && await until(() => inner.heist?.stage === 'drag', 10000));
+      for (let i = 0; i < 14; i++) {
+        fake.move(fake.win.x + 5, fake.win.y);
+        await wait(33);
+      }
+      const corner = world.localWalkSpan[0] + 36;
+      check('窗沿拖动后仍叼到新的角落', await until(() => inner.heist?.stage === 'guard', 3000) &&
+        Math.abs(world.petScreenX - corner) < 3, `停在 ${world.petScreenX.toFixed(0)}，角落 ${corner}`);
+    } else {
+      // 窗口左边露出屏外，猫仍稳稳站在可见处。
+      world.setPetX(fake.win.x + fake.win.w - 60);
+      for (let i = 1; i <= 36; i++) {
+        fake.move(230 - i * 12, 304);
+        await wait(33);
+      }
+      const [lo, hi] = world.localWalkSpan;
+      withSeed(1, () => inner.go('walk'));
+      check('闲逛目的地在可见窗沿内', world.onLedge && inner.walkTarget >= lo && inner.walkTarget <= hi,
+        `目标 ${inner.walkTarget.toFixed(0)}，范围 ${lo}–${hi}`);
+      // 在行走途中收窄可见范围，模拟原来的目的地已经移出窗沿。
+      inner.walkTarget = lo - 160;
+      let left = world.petScreenX;
+      await watch(5000, () => { left = Math.min(left, world.petScreenX); });
+      check('移动窗沿后散步能在可见边界停住', left >= lo - 1 && brain.state.activity !== 'walk',
+        `最左 ${left.toFixed(0)}，边界 ${lo}`);
+    }
+  }
+
   if (scenario === 'heist') {
     brain.settings.quiet = true;
     type Heist = { stage: string } | null;
@@ -1159,6 +1309,40 @@ async function run() {
     check('叫醒后毯子收走', !blanket());
   }
 
+  if (scenario === 'yarn-edges') {
+    const inner = brain as unknown as {
+      yarn: import('./core/yarn').YarnBall | null;
+      yarnGame: { bats: number };
+    };
+    await wait(500);
+    const [left, right] = world.desktopSpan;
+    for (const side of [-1, 1] as const) {
+      const wall = side < 0 ? left : right;
+      for (const speed of [0, 180]) {
+        const label = `${side < 0 ? '左' : '右'}侧 · ${speed ? '滚向边缘' : '停在边缘'}`;
+        brain.prepareForHandover();
+        world.setPetX(wall - side * 87);
+        if (!brain.yarnNow() || !inner.yarn) {
+          check(label, false, '没有进入追球');
+          continue;
+        }
+        const ball = inner.yarn;
+        const x = wall - side * (speed ? 43 : ball.r + 1);
+        Object.assign(ball, { phase: 'loose', x, y: world.supportY - ball.r, vx: side * speed, vy: 0, grounded: true });
+        let outwardBats = 0, escaped = false;
+        for (let i = 0; i < 300; i++) {
+          const previousBats = inner.yarnGame.bats;
+          tick(1 / 60);
+          const room = (wall - ball.x) * side;
+          if (inner.yarnGame.bats > previousBats && room < 65 && ball.vx * side > 0) outwardBats++;
+          if (room >= 145) { escaped = true; break; }
+        }
+        check(`${label}，猫把球带回空处`, escaped && inner.yarnGame.bats > 0);
+        check(`${label}，拍球方向避开近墙`, outwardBats === 0, `朝墙挥中 ${outwardBats} 次`);
+      }
+    }
+  }
+
   if (scenario === 'yarn') {
     brain.settings.quiet = true;
     type Ball = { phase: string; x: number; y: number; vx: number; vy: number; r: number; trail: number[]; grounded: boolean };
@@ -1298,6 +1482,44 @@ async function run() {
     await key('a');
     await watch(100, () => {});
     check('一敲键盘：惊醒', brain.state.doze === 0 && brain.state.expression === 'surprised');
+  }
+
+  if (scenario === 'chase-screens' && world.monitors.length === 2) {
+    await wait(400);
+    world.mon = 0;
+    world.surface = { kind: 'ground', mon: 0 };
+    world.y = world.groundY;
+    const [low, high] = world.monitors;
+    world.setPetX(low.x + 40);
+    const chase = brain as unknown as { runToward(x: number, speed: number, dt: number): void };
+    let blockedSpeed = 0;
+    for (let i = 0; i < 60; i++) {
+      chase.runToward(low.x, 220, 1 / 144);
+      blockedSpeed = Math.max(blockedSpeed, Math.abs(brain.state.moveSpeed));
+    }
+    check('144Hz 在外侧屏边停稳，脚底速度归零', blockedSpeed < 1, `最大速度 ${blockedSpeed.toFixed(1)}`);
+
+    world.setPetX(high.x - 100);
+    await pointer(high.x + 96, high.y + high.h - 20);
+    brain.setLaser(true);
+    (brain as unknown as { laser: { t: number } }).laser.t = 89.99;
+    tick(1 / 60);
+    check('激光游戏结束时在接缝前停下休息', !brain.laserOn && brain.state.activity === 'loaf' && world.mon === 0);
+    brain.prepareForHandover();
+
+    world.setPetX(high.x - 180);
+    const toyX = high.x + 96, toyY = high.y + high.h;
+    brain.feed();
+    const food = (brain as unknown as { fish: { phase: string; x: number; y: number } }).fish;
+    Object.assign(food, { phase: 'landed', x: toyX, y: toyY });
+    check('追到交界处蹲下蓄力', await until(() => brain.state.activity === 'prepLeap', 3000));
+    food.x = high.x - 90;
+    food.y = low.y + low.h;
+    tick(1 / 60);
+    check('蓄力时目标退回本屏，猫收住跳跃继续追', brain.state.activity === 'chase' && world.onGround && world.mon === 0);
+    Object.assign(food, { x: toyX, y: toyY });
+    check('追逐高屏上的小鱼干时跃过两屏高差', await until(() => world.mon === 1 && world.onGround, 6000));
+    check('抵达高屏后吃到小鱼干', await until(() => brain.state.activity === 'eat', 4000));
   }
 
   if (scenario === 'screens') {

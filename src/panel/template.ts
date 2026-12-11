@@ -6,7 +6,9 @@ import type { AccessoryId, TreasureId } from '../pets/types';
 import { icon, type Icon } from './icons';
 import { themeOf } from './themes';
 import type { BooleanSetting, PetAction } from './model';
+import { isTauri } from '../platform';
 import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
+import { customEditorTemplate } from './custom-editor';
 
 export const gauges: { key: keyof Needs; label: string; icon: Icon }[] = [
   { key: 'energy', label: '精力', icon: 'bolt' },
@@ -66,7 +68,9 @@ const STAMP_SVG = `<svg viewBox="0 0 100 100" aria-hidden="true">
 </svg>`;
 
 export function template() {
-  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+  const platform = navigator.platform || navigator.userAgent;
+  const isMac = /Mac/i.test(platform);
+  const supportsCaptureExclusion = isTauri() && (isMac || /Win/i.test(platform));
   const feedShortcut = isMac ? 'Control+Option+F' : 'Ctrl+Alt+F';
   const laserShortcut = isMac ? 'Control+Option+L' : 'Ctrl+Alt+L';
   const pets = Object.values(PETS);
@@ -91,8 +95,13 @@ export function template() {
 
     ${
       many
-        ? `<div class="pet-list" role="listbox" aria-label="换个搭子" hidden>
+        ? `<div class="pet-list" hidden>
       <div class="list-title"><img src="/app-icon.png" alt="">${BRAND.name}<span>换个搭子</span></div>
+      <button class="custom-launch" data-custom-open type="button"><span>我的宠物</span><small>用 AI 对话制作</small>${icon('arrow')}</button>
+      <div role="listbox" aria-label="换个搭子">
+      <button type="button" role="option" aria-selected="false" data-pet="custom" hidden>
+        <canvas class="face" aria-hidden="true" style="--hue:var(--pet)"></canvas>
+        <span class="pet-copy"><span class="pet-head"><strong></strong><em class="pet-species">自定义</em></span></span>${icon('check', 'ico tick')}</button>
       ${pets
         .map(
           (pet) => `<button type="button" role="option" aria-selected="false" data-pet="${pet.id}">
@@ -100,6 +109,7 @@ export function template() {
         <span class="pet-copy"><span class="pet-head"><strong>${pet.name}</strong><em class="pet-species">${pet.species}</em><span class="pet-hue" style="--hue:${themeOf(pet.id).deep}">${themeOf(pet.id).name}</span></span><small>${pet.tagline}</small></span>${icon('check', 'ico tick')}</button>`,
         )
         .join('')}
+      </div>
     </div>`
         : ''
     }
@@ -157,6 +167,7 @@ export function template() {
         <input class="volume size" type="range" min="${Math.round(SIZE_MIN * 100)}" max="${Math.round(SIZE_MAX * 100)}" step="5" id="den-size" aria-label="桌宠大小">
         <output class="size-word" for="den-size"></output></label>
       ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
+      ${supportsCaptureExclusion ? toggle('hideInScreenshots', '截图时隐藏猫咪', 'eyeOff', '猫咪仍在桌面上，支持此设置的截图工具会略过它和它的特效') : ''}
       ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿和串门')}
       ${toggle(
         'sound',
@@ -172,6 +183,8 @@ export function template() {
       <button class="link" type="button" data-act="return" title="${isMac ? '让它回到程序坞旁' : '让它回到任务栏上'}">${icon('taskbar')}<span>${isMac ? '回到程序坞' : '回到任务栏'}</span></button>
     </footer>
   </div>
+
+  ${customEditorTemplate}
 
   <div class="view-ticket" hidden>
     <header class="ticket-head">

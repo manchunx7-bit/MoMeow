@@ -1,7 +1,7 @@
 import { drawFishShape } from '../core/fx';
 import { HandoverPlayer } from '../core/handover';
 import { VisitPlayer } from '../core/visit';
-import { TAU } from '../core/math';
+import { duoSeed, TAU, withSeed } from '../core/math';
 import { YARN_COLORS } from '../core/yarn';
 import { drawGarden } from './garden-draw';
 import type { CupOverlayState, GardenOverlayState, HandoverOverlayState, VisitOverlayState, YarnOverlayState } from '../platform';
@@ -29,14 +29,11 @@ export class OverlayView {
   private handoverPlayer = new HandoverPlayer();
   private visitPlayer = new VisitPlayer();
 
-  /** 画面上还有东西要画（含激光余晖），没有时特效层可以停止出帧。花圃只在收到新状态时重画，不算在内。 */
-  get busy() {
-    return !!(this.scene.laser || this.scene.fish || this.scene.cup || this.scene.yarn || this.scene.heist || this.scene.handover || this.scene.visit || this.trail.length);
-  }
-
-  /** 激光余晖还在渐隐，需要逐帧重画。 */
-  get trailing() {
-    return this.trail.length > 0;
+  /** 与主窗口的演出镜像用同一个种子，两边交接时保留同一姿势。 */
+  drawFrame(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
+    const duo = this.scene.handover ?? this.scene.visit;
+    if (duo) withSeed(duoSeed(duo.id, duo.time), () => this.draw(ctx, w, h, now));
+    else this.draw(ctx, w, h, now);
   }
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {

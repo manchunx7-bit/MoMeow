@@ -9,8 +9,8 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       let answer: PanelAnswer;
       try {
         answer = { id, reply: await request(command) };
-      } catch {
-        answer = { id, error: '这次操作没有完成，请再试一次。' };
+      } catch (error) {
+        answer = { id, error: command.type === 'customPet' && error instanceof Error ? error.message : '这次操作没有完成，请再试一次。' };
       }
       await emitTo('panel', 'den-answer', answer);
     });
@@ -52,6 +52,7 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       });
       const leave = (reason?: PanelReply['desktop']) => {
         root.hidden = true;
+        panel.hide();
         toolbar.hidden = false;
         const petName = getPetName();
         hint.textContent = reason ? hints(petName)[reason] : `右键${petName}也能打开菜单。`;

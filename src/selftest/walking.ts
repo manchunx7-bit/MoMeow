@@ -1,7 +1,9 @@
 import type { Brain } from '../core/brain';
 import type { World } from '../core/world';
+import { PACE } from '../core/pace';
 import { GAIT_OFFSET, legPose, STRIDE, SUMI_SCALE, type ProfileLeg } from '../pets/sumi/gait';
-import type { PetRenderer, Vec2 } from '../pets/types';
+import { SumiRenderer } from '../pets/sumi/renderer';
+import type { PetRenderer, PetState, Vec2 } from '../pets/types';
 import { poseContinuity } from './pose-continuity';
 
 type Check = (label: string, pass: boolean, detail?: string) => void;
@@ -39,9 +41,42 @@ function checkStrideRhythm(check: Check) {
   check('慢走四次落脚间隔均匀，摆爪平顺通过身体下方', gaps.length === 4 && gaps.every(gap => gap > 0.19 && gap < 0.31) && peakPawSpeed < 4.5);
 }
 
+function checkGaitHandoffs(base: PetState, check: Check) {
+  for (const fps of [30, 60, 120]) {
+    const r = new SumiRenderer() as unknown as Inspection;
+    const state = { ...base, airborne: 0, skid: 0, spin: false, nuzzle: null, walkStretch: undefined };
+    const step = (activity: 'idle' | 'walk' | 'chase', speed: number, seconds: number, sample?: () => void) => {
+      state.activity = activity;
+      state.moveSpeed = speed;
+      state.facing = speed < 0 ? -1 : 1;
+      for (let i = 0; i < Math.round(seconds * fps); i++) {
+        state.time += 1 / fps;
+        state.activityTime = i / fps;
+        r.update(1 / fps, state);
+        sample?.();
+      }
+    };
+    step('idle', 0, 1);
+    step('walk', 84, 1.8);
+    let reach = 0;
+    step('walk', -84, 1.7, () => {
+      for (const { root, foot } of r.g.legs) reach = Math.max(reach, Math.hypot(foot.x - root.x, foot.y - root.y));
+    });
+    step('chase', -425, 1.6);
+    let previous = r.g.legs.map(l => l.foot), jump = 0;
+    step('walk', -86, 0.3, () => {
+      r.g.legs.forEach(({ foot }, i) => { jump = Math.max(jump, Math.hypot(foot.x - previous[i].x, foot.y - previous[i].y)); });
+      previous = r.g.legs.map(l => l.foot);
+    });
+    check(`${fps} fps 掉头时四爪依次换位，奔跑转慢走时接住前一帧的爪位`,
+      reach > 60 && reach < 90 && jump < 960 / fps, `最长伸展 ${reach.toFixed(1)}，交接单帧最大位移 ${jump.toFixed(1)}`);
+  }
+}
+
 /** Watch the real controller, window position and final rendered legs on the same tick. */
-export function checkWalking(brain: Brain, world: World, renderer: unknown, tick: (dt: number) => void, check: Check) {
+export function checkWalking(brain: Brain, world: World, renderer: unknown, tick: (dt: number) => void, check: Check, pace: () => number) {
   checkStrideRhythm(check);
+  checkGaitHandoffs(brain.state, check);
   const r = renderer as Inspection;
   const controller = brain as unknown as { go(a: 'walk' | 'idle'): void; duration: number; presetWalk: number; nextWalkPause: number; walkPause: number };
   Object.assign(brain.settings, { quiet: false, roam: true, perch: false, sound: false });
@@ -60,12 +95,17 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
     const picture = poseContinuity(r);
     let slip = 0, checkedFrames = 0, minSupport = 4;
     let paused = false, resumed = false, landings = 0;
+    let settlingFrames = 0, slowSettlingFrames = 0;
     // Use two frame cadences so sampling a phase boundary is not required for a planted foot.
     const dt = dir < 0 ? 1 / 30 : 1 / 120;
     for (let i = 0; i < 11 / dt; i++) {
       if (i === Math.round(2 / dt)) controller.walkPause = 1.5;
       if (brain.state.activity === 'idle') controller.duration = 100;
       tick(dt);
+      if (brain.state.activity === 'idle' && r.profile > 0.02) {
+        settlingFrames++;
+        if (pace() < PACE.lively) slowSettlingFrames++;
+      }
       if (!r.g.legs.length) continue;
       checkedFrames++;
       const side = r.bodySide, sq = r.squash.value;
@@ -93,6 +133,7 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
       if (r.profile < 0.99) picture.sample();
     }
     const label = dir > 0 ? '向右' : '向左';
+    check(`${label}停步后收爪坐定才降帧`, settlingFrames > 5 && slowSettlingFrames === 0 && pace() <= PACE.calm);
     check(`${label}起停和坐回时，承重脚留在落点`, checkedFrames > 80 && landings >= 8 && minSupport >= 2 && slip < 0.05, `最大偏移 ${slip.toFixed(3)} px · 落脚 ${landings} · 最少支撑 ${minSupport} · 帧 ${checkedFrames}`);
     // Bounds from the preferred side-view cycle, sampled at pickup, passing and push-off.
     check(`${label}四爪轮流抬起，前肘舒展、后膝有弧度`, lifted.size === 4 && peakElbow > 20 && peakElbow < 38 && peakStifle > 55 && peakStifle < 92,

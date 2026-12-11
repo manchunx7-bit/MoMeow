@@ -56,6 +56,14 @@ export async function checkAudio(check: Check) {
   }
   check('普通喵叫每轮三种录音，跨轮也不连播同一段', new Set(started.slice(0, 3)).size === 3 &&
     started.length === 7 && started.every((buf, i) => !i || buf !== started[i - 1]));
+  for (const key of ['treatRustle', 'foodCall', 'mrrp', 'preyChirp', 'boxRustle'] as const) {
+    started.length = 0;
+    for (let take = 0; take < 2; take++) {
+      await voice.play(key);
+      engine.stopAll();
+    }
+    check(`${key} 的两种片段均可解码播放`, new Set(started).size === 2);
+  }
   started.length = 0;
   await Promise.all(Array.from({ length: 12 }, () => voice.play('step')));
   check('一帧十二次脚步请求只触发一次', started.length === 1);

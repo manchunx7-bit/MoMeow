@@ -21,7 +21,7 @@ const DEFAULT_CARDBOARD_THEME: CardboardTheme = {
 
 export type CardboardPhase = 'drop' | 'approach' | 'sniff' | 'jump' | 'inside' | 'swat' | 'exit';
 export const MAX_BOX_SWATS = 3;
-export const BOX_TIME = { drop: 0.65, sniff: 1.14, jump: 0.68, contact: 0.16, slam: 0.44, swat: 0.64, exit: 0.82 } as const;
+export const BOX_TIME = { drop: 0.65, sniff: 1.14, jump: 0.68, flapClose: 0.48, contact: 0.16, slam: 0.44, swat: 0.64, exit: 0.82 } as const;
 
 export interface CardboardBoxState {
   phase: CardboardPhase;
@@ -89,8 +89,8 @@ export function toCardboardBoxView(
     case 'sniff': lid = 0.16 * ramp(t, 0.85, BOX_TIME.sniff); break;
     case 'jump':
       fold = ramp(t, 0.32, 0.62);
-      lid = (0.16 + 0.84 * ramp(t, 0, 0.27)) * (1 - ramp(t, 0.48, BOX_TIME.jump));
-      bulge = ramp(t, 0.48, BOX_TIME.jump);
+      lid = (0.16 + 0.84 * ramp(t, 0, 0.27)) * (1 - ramp(t, BOX_TIME.flapClose, BOX_TIME.jump));
+      bulge = ramp(t, BOX_TIME.flapClose, BOX_TIME.jump);
       break;
     case 'inside':
       fold = bulge = 1;

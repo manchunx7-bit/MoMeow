@@ -1,6 +1,6 @@
 墨丸 · DeskPals 录音来源 / Sound credits
 
-所有片段均经裁剪、均衡、淡入淡出与电平调整，再转为单声道 Ogg Vorbis。呼噜首尾做了交叉淡化，部分动作叠加了两个接触声。All audio used locally; excerpts have been edited and mixed for this pet.
+录音经过裁剪、均衡、淡入淡出与电平调整，随应用以单声道 AAC 分发。呼噜首尾做了交叉淡化。部分动作叠加了两个接触声。
 
 CC BY 4.0 — https://creativecommons.org/licenses/by/4.0/
 
@@ -31,3 +31,20 @@ https://freesound.org/people/giddster/sounds/414480/
 
 Sadiquecat — Mouth Pop. The firefly pop.
 https://freesound.org/people/Sadiquecat/sounds/784040/
+
+Ñado — Hungry cat meowing for food. Two excerpts of the artist's cat calling while fish was being prepared. Background noise reduced for foodCall_1 and foodCall_2.
+https://freesound.org/people/%C3%91ado/sounds/843100/
+
+CatPhony — Cat trills shortly (calm/quiet). Short greeting trill used for mrrp_1.
+https://freesound.org/people/CatPhony/sounds/850104/
+
+MBPL — Cat trill 4. Short greeting trill used for mrrp_2.
+https://freesound.org/people/MBPL/sounds/668825/
+
+CatPhony — Chatter and Trill, and Excited and desperate chatter. Bird-watching call and excited chatter excerpts used for preyChirp_1 and preyChirp_2 respectively.
+https://freesound.org/people/CatPhony/sounds/850103/
+https://freesound.org/people/CatPhony/sounds/850108/
+
+项目原创拟音 / Original digital Foley
+
+MoMeow — treatRustle_1、treatRustle_2 模拟零食袋拉开与回弹。boxRustle_1、boxRustle_2 模拟瓦楞纸箱弯折与合盖。

@@ -1,5 +1,7 @@
 import type { AccessoryId, FishingPrize, TreasureId, WardrobeState } from '../pets/types';
 
+export const FOCUS_BREAK = 25 * 60;
+
 export interface TreasureMeta {
   label: string;
   story: string;

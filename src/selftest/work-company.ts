@@ -39,7 +39,7 @@ function desktop() {
   fx.spawnFirefly = () => { noise.push('firefly'); };
   const brain = new Brain(pet, renderer, world, fx, bubble, {
     vocalizing: false, play: key => { noise.push(key); }, setLoop: (k, level) => { if (level) noise.push(k); },
-  }, { quiet: true, roam: true, perch: true, sound: true, babble: true, muteChat: false, volume: 1, idleBeforeRoam: 30 });
+  }, { quiet: true, roam: true, perch: true, sound: true, babble: true, muteChat: false, hideInScreenshots: false, volume: 1, idleBeforeRoam: 30 });
   const trigger = renderer.trigger.bind(renderer);
   renderer.trigger = kind => { gestures.push({ kind, pose: brain.state.activity, time: brain.state.time }); trigger(kind); };
   let frame = 0, idle = 0, cursorIdle = 90;

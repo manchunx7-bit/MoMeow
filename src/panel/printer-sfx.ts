@@ -1,11 +1,19 @@
 let audioCtx: AudioContext | null = null;
+let closeTimer = 0;
 
 function getCtx(): AudioContext | null {
   try {
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
     if (!audioCtx) audioCtx = new Ctor();
-    if (audioCtx.state === 'suspended') void audioCtx.resume();
+    if (audioCtx.state === 'suspended') void audioCtx.resume().catch(() => {});
+    clearTimeout(closeTimer);
+    // Allow the full paper feed and its stamp to share one output, then release the device.
+    closeTimer = window.setTimeout(() => {
+      const finished = audioCtx;
+      audioCtx = null;
+      void finished?.close().catch(() => {});
+    }, 1800);
     return audioCtx;
   } catch {
     return null;

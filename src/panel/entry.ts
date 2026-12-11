@@ -42,7 +42,12 @@ async function start() {
   // 由系统连同网页一起隐藏，收起期间菜单里的小头像和状态刷新不会在后台空转。
   const shown = (visible: boolean) => invoke('set_window_shown', { visible });
   const hide = () => void shown(false);
-  const panel = mountPanel(document.getElementById('den')!, request, hide);
+  const panel = mountPanel(document.getElementById('den')!, request, hide, (editing) => {
+    void invoke('set_panel_editing', { editing }).catch(() => {});
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) panel.hide();
+  });
   const card = document.querySelector<HTMLElement>('.card')!;
   const updater = mountUpdater(card, panel.announce);
   const autostart = mountAutostart(card, panel.announce);

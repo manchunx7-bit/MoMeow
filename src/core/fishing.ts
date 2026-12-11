@@ -149,10 +149,11 @@ export class FishingTrip {
   cancel() {
     if (this.cancelled) return;
     this.cancelled = true;
-    if (this.phase === 'walk') { this.enter('getup'); this.time = FISHING_SECONDS.getup; return; }
     // 钓上来的东西已经离开水面，就让它照常演完。
     if (this.phase === 'fly' || this.phase === 'inspect' || this.phase === 'toss' || this.phase === 'stare' ||
         this.phase === 'reel' || this.phase === 'getup') return;
+    this.prize = 'none';
+    if (this.phase === 'walk') { this.enter('getup'); this.time = FISHING_SECONDS.getup; return; }
     this.enter('reel');
   }
 
@@ -265,12 +266,13 @@ export class FishingTrip {
         this.walkVel += Math.sign(dv) * Math.min(Math.abs(dv), 240 * dt);
         const moved = world.moveX(clamp(this.walkVel * dt, -Math.abs(dx), Math.abs(dx)));
         this.moveSpeed = moved / Math.max(dt, 0.001);
-        if (Math.abs(seat - world.petScreenX) <= 2 || (Math.abs(dx) > 0.01 && Math.abs(moved) < 0.001) || this.time > 9) {
+        if (Math.abs(seat - world.petScreenX) <= 2) {
           this.walkVel = 0;
           this.moveSpeed = 0;
           this.enter('ready');
           return 'seated';
         }
+        if (this.time > 9) this.cancel();
         return undefined;
       }
       case 'ready':

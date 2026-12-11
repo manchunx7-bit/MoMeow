@@ -499,6 +499,36 @@ html.native-panel .den {
   background: var(--surface-hover);
   outline: none;
 }
+.pet-list [role='option'][hidden] {
+  display: none;
+}
+.den .custom-launch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+  font-weight: 650;
+}
+.custom-launch small {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.den .custom-launch:hover {
+  background: var(--surface-hover);
+}
+#pet-name,
+.pet-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .face {
   flex: none;
   width: 32px;

@@ -39,6 +39,7 @@ export class LedgeCup {
   private floor = 0;
   private walkFacing: 1 | -1;
   private walkVel = 0;
+  private resumeStroke: { phase: Phase; time: number } | null = null;
   moveSpeed = 0;
 
   private constructor(readonly hwnd: number, readonly side: 1 | -1, private frontFraction: number | null) {
@@ -157,6 +158,13 @@ export class LedgeCup {
     const [lo, hi] = world.localWalkSpan;
     if (seat < lo - 1 || seat > hi + 1) return 'cancel';
     this.sync(ledge);
+    if (phase !== 'appear' && phase !== 'walk' && Math.abs(seat - world.petScreenX) > 12) {
+      // A resize can move the cup beyond the paw. Hold it at the last contact point while the cat walks over.
+      this.resumeStroke = { phase, time: previous };
+      this.walkFacing = seat >= world.petScreenX ? 1 : -1;
+      this.enter('walk');
+      return;
+    }
     if (phase === 'walk') {
       // Start from a standstill, cruise at the cat's own pace and slow down for the last few steps,
       // so the stride reads as a deliberate walk instead of a glide that starts and stops in one frame.
@@ -167,10 +175,12 @@ export class LedgeCup {
       this.walkVel += Math.sign(dv) * Math.min(Math.abs(dv), 240 * dt);
       const moved = world.moveX(clamp(this.walkVel * dt, -Math.abs(dx), Math.abs(dx)));
       this.moveSpeed = moved / Math.max(dt, 0.001);
-      if (Math.abs(seat - world.petScreenX) <= 2 || (Math.abs(dx) > 0.01 && Math.abs(moved) < 0.001)) {
+      if (Math.abs(seat - world.petScreenX) <= 2) {
         this.walkVel = 0;
-        this.enter('stare');
-      }
+        this.enter(this.resumeStroke?.phase ?? 'stare');
+        this.time = this.resumeStroke?.time ?? 0;
+        this.resumeStroke = null;
+      } else if (this.time > 12) return 'cancel';
       return;
     }
     if (phase !== 'appear' && Math.abs(seat - world.petScreenX) > 1) {

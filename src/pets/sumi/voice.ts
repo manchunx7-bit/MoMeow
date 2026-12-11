@@ -6,7 +6,7 @@ type Cue = SoundKey | LoopKey;
 
 // Files directly in sounds/ are user replacements. The shipped takes live one level below.
 const audioFiles = import.meta.glob('./sounds/{*,bank/*}.{mp3,ogg,wav,m4a,webm}', {
-  eager: true, query: '?url', import: 'default',
+  eager: true, query: '?url&no-inline', import: 'default',
 }) as Record<string, string>;
 const stock = new Map<string, string[]>();
 const overrides = new Map<string, string[]>();
@@ -25,6 +25,9 @@ const mix: Record<SoundKey, CueMix> = {
   greet:    { gain: 0.90, gap: 1.20, priority: 2 },
   meow:     { gain: 0.79, gap: 0.85, priority: 2 },
   question: { gain: 0.72, gap: 0.58, priority: 2 },
+  mrrp:     { gain: 0.61, gap: 3.50, priority: 2 },
+  foodCall: { gain: 0.81, gap: 2.40, priority: 2 },
+  preyChirp: { gain: 0.65, gap: 2.20, priority: 2 },
   happy:    { gain: 0.72, gap: 0.85, priority: 2 },
   annoyed:  { gain: 0.70, gap: 1.20, priority: 3 },
   complain: { gain: 0.81, gap: 1.40, priority: 3 },
@@ -40,6 +43,8 @@ const mix: Record<SoundKey, CueMix> = {
   tap:      { gain: 0.25, gap: 0.12 },
   lick:     { gain: 0.41, gap: 0.25 },
   crunch:   { gain: 0.66, gap: 0.22 },
+  treatRustle: { gain: 0.52, gap: 0.65 },
+  boxRustle:   { gain: 0.53, gap: 0.20 },
   swat:     { gain: 0.58, gap: 0.18 },
   skid:     { gain: 0.46, gap: 0.32 },
   jingle:   { gain: 0.35, gap: 0.65 },

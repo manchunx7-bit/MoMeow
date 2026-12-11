@@ -10,6 +10,11 @@ const params = new URLSearchParams(location.search);
 const pet = getPet(params.get('pet'));
 
 const KEYS: [SoundKey | 'purr', string, number][] = [
+  ['treatRustle', '拆开小鱼干的袋子', 0.7],
+  ['foodCall', '盯着小鱼干催一声', 1.8],
+  ['mrrp', '摸到脑门 · 嗯噜？', 1.2],
+  ['preyChirp', '发现猎物的短啾', 1.2],
+  ['boxRustle', '钻进纸箱，盖子弹回来', 0.65],
   ['greet', '打招呼', 1.2],
   ['meow', '喵', 1],
   ['question', '戳一下 · 嗯？', 0.9],

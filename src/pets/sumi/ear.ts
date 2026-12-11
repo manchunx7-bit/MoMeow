@@ -1,4 +1,4 @@
-import { lerp } from '../../core/math';
+import { clamp, lerp } from '../../core/math';
 
 export const HEAD_RX = 50;
 export const HEAD_RY = 42;
@@ -39,31 +39,36 @@ export function makeEar(side: -1 | 1, flat: number, yaw: number, opts: EarOpts =
   const length = (34.5 + 6 * (1 - Math.cos(angle))) * (1 - 0.10 * Math.max(0, bend)) * scale;
   const tip = { x: root.x + side * length * Math.sin(rake), y: root.y - length * Math.cos(rake) };
 
-  const tipSpread = lerp(0.09, 0.26, round);
-  const midBulge = lerp(1.1, 3.8, round);
+  const tipSpread = lerp(0.15, 0.30, round);
+  const midBulge = lerp(2.0, 4.0, round);
   const midPos = lerp(0.52, 0.56, round);
   const tipLift = lerp(1.1, 3.4, round);
 
   // 两只耳朵均从画面左侧的底角起笔，和脸的轮廓保持相同绕向。
   const shell = new Path2D();
   shell.moveTo(left.x, left.y);
-  shell.quadraticCurveTo(lerp(left.x, tip.x, midPos) - midBulge, lerp(left.y, tip.y, midPos) - midBulge,
+  shell.quadraticCurveTo(lerp(left.x, tip.x, midPos) - midBulge * (side < 0 ? 1.6 : 0.35), lerp(left.y, tip.y, midPos) - midBulge,
     lerp(tip.x, left.x, tipSpread), lerp(tip.y, left.y, tipSpread));
   shell.quadraticCurveTo(tip.x, tip.y - tipLift, lerp(tip.x, right.x, tipSpread), lerp(tip.y, right.y, tipSpread));
-  shell.quadraticCurveTo(lerp(right.x, tip.x, midPos) + midBulge, lerp(right.y, tip.y, midPos) - midBulge, right.x, right.y);
+  shell.quadraticCurveTo(lerp(right.x, tip.x, midPos) + midBulge * (side > 0 ? 1.6 : 0.35), lerp(right.y, tip.y, midPos) - midBulge, right.x, right.y);
   shell.closePath();
 
   // 耳廓、内耳共用形变，转成侧面时粉色部分随透视收窄。
-  const innerWidth = 0.58 * (0.64 + 0.36 * Math.cos(angle));
-  const innerHeight = 0.58;
+  const perspective = 0.64 + 0.36 * Math.cos(angle);
+  const innerWidth = 0.69 * perspective;
+  const innerHeight = 0.72;
   const inner = new Path2D();
   inner.addPath(shell, new DOMMatrix([innerWidth, 0, 0, innerHeight, root.x * (1 - innerWidth), root.y * (1 - innerHeight)]));
 
-  // 内耳更深处的一层柔和凹陷阴影，让耳朵更有立体纵深感
-  const cavityW = innerWidth * 0.62;
-  const cavityH = innerHeight * 0.68;
+  // 耳窝内侧向外翻起一条弯折。局部 y 轴从耳根指向耳尖，x 轴始终朝外。
+  const dx = (tip.x - root.x) / length, dy = (tip.y - root.y) / length;
+  const pocket = new Path2D();
+  pocket.moveTo(-5.8, length * 0.16);
+  pocket.bezierCurveTo(-4, length * 0.32, 1, length * 0.41, 2.5, length * 0.60);
+  pocket.bezierCurveTo(4.2, length * 0.43, 5, length * 0.29, 5.5, length * 0.19);
+  pocket.closePath();
   const cavity = new Path2D();
-  cavity.addPath(shell, new DOMMatrix([cavityW, 0, 0, cavityH, root.x * (1 - cavityW) + side * 0.8, root.y * (1 - cavityH) + 1.5]));
+  cavity.addPath(pocket, new DOMMatrix([-dy * side * perspective, dx * side * perspective, dx, dy, root.x, root.y]));
 
   let tuft: Path2D | undefined;
   if (opts.lynxTuft) {
@@ -83,5 +88,25 @@ export function makeEar(side: -1 | 1, flat: number, yaw: number, opts: EarOpts =
     tuft.quadraticCurveTo(tip.x + ux * 1.4 + side * 0.8, tip.y + uy * 1.4, sx0 + nx * 0.8, sy0 + ny * 0.8);
     tuft.closePath();
   }
-  return { shell, inner, cavity, root, tip, tuft };
+  // 夹子穿在耳朵下三分之一处，和耳廓用同一条从耳根到耳尖的轴线。
+  const pin = {
+    x: lerp(root.x, tip.x, 0.30) - side * 0.9,
+    y: lerp(root.y, tip.y, 0.30),
+    tilt: Math.atan2(dx, -dy),
+    fore: clamp(Math.cos(angle), 0.50, 1),
+  };
+  return { shell, inner, cavity, root, tip, tuft, pin };
+}
+
+export type CatEars = readonly [ReturnType<typeof makeEar>, ReturnType<typeof makeEar>];
+
+/** 转到远侧的耳饰逐渐被额头挡住，轮廓外的部分始终保持不透明。 */
+export function clipEarAccessory(ctx: CanvasRenderingContext2D, skull: Path2D, side: -1 | 1, yaw: number) {
+  const turn = clamp((side * yaw - 0.10) / 0.34, 0, 1);
+  if (turn <= 0) return;
+  const offset = 26 * (1 - turn * turn * (3 - 2 * turn));
+  const mask = new Path2D();
+  mask.rect(-180, -180, 360, 360);
+  mask.addPath(skull, new DOMMatrix().translate(0, offset));
+  ctx.clip(mask, 'evenodd');
 }

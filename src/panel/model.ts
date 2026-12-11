@@ -1,6 +1,7 @@
 import type { Needs, Settings } from '../core/brain';
 import type { CompanionPanelState } from '../core/companion';
-import type { AccessoryId, Activity, Expression, TreasureId } from '../pets/types';
+import type { AccessoryId, Activity, Expression, PetState, TreasureId } from '../pets/types';
+import type { PetProfile } from '../pets/custom/profile';
 import type { OverlayMode } from '../platform/types';
 
 export const idleChoices = [
@@ -39,11 +40,13 @@ export type PanelCommand =
   | { type: 'set'; key: BooleanSetting; value: boolean }
   | { type: 'set'; key: 'volume' | 'idleBeforeRoam' | 'size'; value: number }
   | { type: 'pet'; id: string }
+  | { type: 'customPet'; profile: PetProfile }
   | { type: 'equip'; id: AccessoryId | null }
   | { type: 'treasure'; id: TreasureId | null };
 
-export interface PanelState {
+export interface PanelState extends Pick<PetState, 'wardrobe' | 'earFlower'> {
   petId: string;
+  customPet: PetProfile | null;
   activity: Activity;
   expression: Expression;
   mode: OverlayMode;

@@ -19,6 +19,11 @@ export async function createTauriPlatform(): Promise<Platform> {
   let ignoring: boolean | null = null;
   let pendingPosition: PhysicalPosition | null = null;
   let positionInFlight = false;
+  // 静止场景只发送一次。特效窗口比主窗口晚就绪或重载时，补发当前快照。
+  let latestOverlay: OverlayState | null = null;
+  await listen('overlay-ready', () => {
+    if (latestOverlay) void emitTo('overlay', 'overlay-state', latestOverlay);
+  });
 
   // Window movement is sampled at frame rate while a cat is on a ledge. Keep only the
   // newest native position so a slow OS call cannot make the transparent pet window
@@ -113,14 +118,17 @@ export async function createTauriPlatform(): Promise<Platform> {
     isPetVisible: () => win.isVisible(),
     // 连同网页一起收起：收起期间主循环不再出帧。
     setPetVisible: (visible) => invoke('set_window_shown', { visible }),
+    setPetCaptureExcluded: (enabled) => invoke('set_pet_capture_excluded', { enabled }),
 
     setOverlay(mode) {
+      if (mode === 'off') latestOverlay = null;
       void invoke('overlay_set', { mode });
     },
 
     sendOverlay(state: OverlayState) {
       // 特效层可能和主窗口不在同一缩放比例的屏幕上：统一用物理像素传
-      void emitTo('overlay', 'overlay-state', projectOverlay(state, scale));
+      latestOverlay = projectOverlay(state, scale);
+      void emitTo('overlay', 'overlay-state', latestOverlay);
     },
 
     onOverlayPainted(cb) {

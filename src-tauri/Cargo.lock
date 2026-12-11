@@ -601,6 +601,8 @@ name = "desk-pals"
 version = "0.5.3"
 dependencies = [
  "device_query",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
@@ -608,6 +610,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-updater",
  "windows-sys 0.59.0",
+ "windows-version",
 ]
 
 [[package]]

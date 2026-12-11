@@ -8,6 +8,8 @@
 //!   · 系统托盘菜单
 //!   · 自动更新（见 updater.rs）
 
+#[cfg(windows)]
+mod capture_windows;
 mod desktop;
 #[cfg(windows)]
 mod legacy;
@@ -15,11 +17,13 @@ mod legacy;
 mod macos;
 #[cfg(windows)]
 mod perch_events;
+mod chat_pet;
+mod pet_vision;
 mod updater;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -137,16 +141,84 @@ fn monitors(app: AppHandle) -> Result<Vec<Rect>, String> {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct PerchTarget { hwnd: Option<i64>, generation: u64 }
 
-static PERCH_TARGET: Mutex<PerchTarget> = Mutex::new(PerchTarget { hwnd: None, generation: 0 });
+struct DesktopWatch {
+    target: PerchTarget,
+    visible: bool,
+    refresh: bool,
+}
+
+static DESKTOP_WATCH: Mutex<DesktopWatch> = Mutex::new(DesktopWatch {
+    target: PerchTarget { hwnd: None, generation: 0 },
+    visible: true,
+    refresh: false,
+});
+static DESKTOP_CHANGED: Condvar = Condvar::new();
+
+fn desktop_visibility_changed(visible: bool) {
+    let mut watch = DESKTOP_WATCH.lock().unwrap();
+    watch.visible = visible;
+    watch.refresh = true;
+    DESKTOP_CHANGED.notify_all();
+}
+
+fn next_desktop_request(observed: PerchTarget) -> (PerchTarget, bool, bool) {
+    let watch = DESKTOP_WATCH.lock().unwrap();
+    // 隐藏时也必须先处理一次目标变更，以便卸掉前一个窗口的 WinEvent 钩子。
+    let mut watch = DESKTOP_CHANGED
+        .wait_while(watch, |w| !w.visible && w.target.hwnd.is_none() && observed == w.target)
+        .unwrap();
+    (watch.target, watch.visible, std::mem::take(&mut watch.refresh))
+}
+
+#[cfg(test)]
+mod desktop_watch_tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+
+    fn request_after(observed: PerchTarget) -> Receiver<(PerchTarget, bool, bool)> {
+        let (tx, rx) = channel();
+        thread::spawn(move || tx.send(next_desktop_request(observed)).unwrap());
+        rx
+    }
+
+    #[test]
+    fn hidden_ground_waits_for_visibility_or_a_new_perch() {
+        desktop_visibility_changed(false);
+        let ground = DESKTOP_WATCH.lock().unwrap().target;
+        let first = request_after(ground);
+        refresh_desktop();
+        assert!(matches!(
+            first.recv_timeout(Duration::from_millis(300)),
+            Err(RecvTimeoutError::Timeout)
+        ));
+
+        set_perch_target(Some(42));
+        let (attached, visible, refresh) = first.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(attached.hwnd, Some(42));
+        assert!(!visible && refresh);
+
+        set_perch_target(None);
+        let (detached, visible, _) = request_after(attached)
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert!(detached.hwnd.is_none() && !visible);
+
+        let resumed = request_after(detached);
+        desktop_visibility_changed(true);
+        let (_, visible, refresh) = resumed.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(visible && refresh);
+    }
+}
 
 #[tauri::command]
 fn set_perch_target(hwnd: Option<i64>) {
-    let mut target = PERCH_TARGET.lock().unwrap();
-    if target.hwnd != hwnd {
-        target.hwnd = hwnd;
-        target.generation = target.generation.wrapping_add(1);
+    let mut watch = DESKTOP_WATCH.lock().unwrap();
+    if watch.target.hwnd != hwnd {
+        watch.target.hwnd = hwnd;
+        watch.target.generation = watch.target.generation.wrapping_add(1);
     }
-    REFRESH_DESKTOP.store(true, Ordering::Release);
+    watch.refresh = true;
+    DESKTOP_CHANGED.notify_all();
 }
 
 #[derive(Serialize, Clone, PartialEq)]
@@ -161,11 +233,10 @@ struct DesktopWindows {
 }
 
 // 前端挂好监听后索取一次快照，即使启动后一直没有切过窗口也能找到落脚点。
-static REFRESH_DESKTOP: AtomicBool = AtomicBool::new(false);
-
 #[tauri::command]
 fn refresh_desktop() {
-    REFRESH_DESKTOP.store(true, Ordering::Relaxed);
+    DESKTOP_WATCH.lock().unwrap().refresh = true;
+    DESKTOP_CHANGED.notify_all();
 }
 
 /// 系统多久没有键鼠输入了；拿不到时按“有人在用”处理（返回零）。
@@ -226,16 +297,19 @@ fn spawn_window_poller(app: AppHandle) {
         let mut fast_until = next_foreground;
         let mut last_emit = next_foreground;
         loop {
+            let (requested, visible, refresh) = next_desktop_request(target);
             let now = Instant::now();
-            let refresh = REFRESH_DESKTOP.swap(false, Ordering::AcqRel);
-            let requested = *PERCH_TARGET.lock().unwrap();
             if requested != target {
                 target = requested;
                 lost = false;
                 #[cfg(windows)]
                 events.observe(target.hwnd);
             }
-            if now >= next_foreground || refresh {
+            if !visible && target.hwnd.is_none() {
+                continue;
+            }
+            let sampled_foreground = now >= next_foreground || refresh;
+            if sampled_foreground {
                 // 前台是自己（刚点了猫）时复核上一次的前台窗口。
                 last_fg = match desktop::foreground_window() {
                     Ok(fg) => fg,
@@ -245,7 +319,13 @@ fn spawn_window_poller(app: AppHandle) {
             }
             #[cfg(windows)]
             { lost |= events.lost(); }
-            let perch = target.hwnd.filter(|_| !lost).and_then(desktop::window_info).filter(|w| !w.maximized);
+            let perch = target.hwnd.filter(|_| !lost)
+                .and_then(|hwnd| {
+                    // 只复用本次扫描的边框。两次前台扫描之间，拖窗仍按 8ms 读取实时位置。
+                    last_fg.filter(|w| sampled_foreground && w.hwnd == hwnd)
+                        .or_else(|| desktop::window_info(hwnd))
+                })
+                .filter(|w| !w.maximized);
             // 任一渠道看见窗沿消失便锁存，直到换订阅；迟来的矩形或丢掉的一次消息不会复活它。
             lost |= target.hwnd.is_some() && perch.is_none();
             let fg = match last_fg {
@@ -272,9 +352,12 @@ fn spawn_window_poller(app: AppHandle) {
                 SCAN
             };
             #[cfg(windows)]
-            events.wait(period);
-            #[cfg(not(windows))]
-            thread::sleep(period);
+            if events.is_observing() {
+                events.wait(period);
+                continue;
+            }
+            let watch = DESKTOP_WATCH.lock().unwrap();
+            drop(DESKTOP_CHANGED.wait_timeout_while(watch, period, |w| !w.refresh).unwrap());
         }
     });
 }
@@ -290,11 +373,15 @@ fn set_shown<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) -> t
     let webview: &tauri::Webview<R> = w.as_ref();
     if visible {
         w.show()?;
-        webview.show()
+        webview.show()?;
     } else {
         webview.hide()?;
-        w.hide()
+        w.hide()?;
     }
+    if w.label() == MAIN {
+        desktop_visibility_changed(visible);
+    }
+    Ok(())
 }
 
 /// 前端显示 / 收起自己所在的窗口（桌宠、菜单）。
@@ -305,6 +392,43 @@ fn set_window_shown(window: tauri::WebviewWindow, visible: bool) -> Result<(), S
         FULLSCREEN_HIDDEN.store(false, Ordering::SeqCst);
     }
     set_shown(&window, visible).map_err(|e| e.to_string())
+}
+
+fn set_capture_excluded(window: &tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        capture_windows::set_excluded(hwnd.0 as _, enabled)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        window.set_content_protected(enabled).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (window, enabled);
+        Err("当前系统不支持从截图中隐藏猫咪".into())
+    }
+}
+
+#[tauri::command]
+fn set_pet_capture_excluded(app: AppHandle, enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    if enabled && windows_version::OsVersion::current().build < 19041 {
+        return Err("截图时隐藏猫咪需要 Windows 10 2004 或更高版本".into());
+    }
+    static EXCLUDED: Mutex<bool> = Mutex::new(false);
+    let mut previous = EXCLUDED.lock().map_err(|e| e.to_string())?;
+    let main = app.get_webview_window(MAIN).ok_or("找不到猫咪窗口")?;
+    let overlay = app.get_webview_window(OVERLAY).ok_or("找不到猫咪特效窗口")?;
+    set_capture_excluded(&overlay, enabled)?;
+    if let Err(error) = set_capture_excluded(&main, enabled) {
+        set_capture_excluded(&overlay, *previous)
+            .map_err(|rollback| format!("{error}（还原猫咪特效窗口失败：{rollback}）"))?;
+        return Err(error);
+    }
+    *previous = enabled;
+    Ok(())
 }
 
 fn hide_pet_overlays(app: &AppHandle) {
@@ -343,22 +467,28 @@ fn spawn_fullscreen_watcher(app: AppHandle) {
         let mut clear_ticks: u8 = 0;
         loop {
             thread::sleep(Duration::from_millis(350));
+            if USER_HIDDEN.load(Ordering::SeqCst) {
+                clear_ticks = 0;
+                let watch = DESKTOP_WATCH.lock().unwrap();
+                drop(DESKTOP_CHANGED
+                    .wait_while(watch, |w| !w.visible && USER_HIDDEN.load(Ordering::SeqCst))
+                    .unwrap());
+                continue;
+            }
             let fs = desktop::is_fullscreen_at(
                 PET_CENTER_X.load(Ordering::Relaxed),
                 PET_CENTER_Y.load(Ordering::Relaxed),
             );
-            let Some(main) = app.get_webview_window(MAIN) else {
-                continue;
-            };
             if fs {
                 clear_ticks = 0;
                 if !USER_HIDDEN.load(Ordering::SeqCst)
                     && !FULLSCREEN_HIDDEN.load(Ordering::SeqCst)
-                    && main.is_visible().unwrap_or(false)
                 {
-                    FULLSCREEN_HIDDEN.store(true, Ordering::SeqCst);
-                    hide_pet_overlays(&app);
-                    let _ = set_shown(&main, false);
+                    if let Some(main) = app.get_webview_window(MAIN).filter(|w| w.is_visible().unwrap_or(false)) {
+                        FULLSCREEN_HIDDEN.store(true, Ordering::SeqCst);
+                        hide_pet_overlays(&app);
+                        let _ = set_shown(&main, false);
+                    }
                 }
             } else if FULLSCREEN_HIDDEN.load(Ordering::SeqCst) {
                 clear_ticks = clear_ticks.saturating_add(1);
@@ -366,8 +496,10 @@ fn spawn_fullscreen_watcher(app: AppHandle) {
                     && FULLSCREEN_HIDDEN.swap(false, Ordering::SeqCst)
                     && !USER_HIDDEN.load(Ordering::SeqCst)
                 {
-                    let _ = set_shown(&main, true);
-                    let _ = main.set_always_on_top(true);
+                    if let Some(main) = app.get_webview_window(MAIN) {
+                        let _ = set_shown(&main, true);
+                        let _ = main.set_always_on_top(true);
+                    }
                 }
             }
         }
@@ -419,15 +551,26 @@ fn spawn_input_poller(app: AppHandle) {
             // 键鼠都没动过（系统的最后输入时间没变、没有按住的键或鼠标键、光标也没被程序挪动）时，
             // 不必逐个查询 256 个按键。持续空闲后逐步放慢（见 quiet_poll），一有输入立刻恢复。
             let tick = last_input_tick();
+            let position = cursor_pos();
             let quiet = tick.is_some() && tick == last_input && prev_keys.is_empty() && !last.2
-                && cursor_pos() == Some((last.0, last.1));
+                && position == Some((last.0, last.1));
             if quiet {
                 idle_polls = idle_polls.saturating_add(1);
                 thread::sleep(quiet_poll(idle_polls));
                 continue;
             }
             idle_polls = 0;
-            let mouse = state.get_mouse();
+            #[cfg(windows)]
+            let (x, y, down) = {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+                let (x, y) = position.unwrap_or((0, 0));
+                (x, y, unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0)
+            };
+            #[cfg(not(windows))]
+            let (x, y, down) = {
+                let mouse = state.get_mouse();
+                (mouse.coords.0, mouse.coords.1, mouse.button_pressed.get(1).copied().unwrap_or(false))
+            };
             let keys: HashSet<Keycode> = state.get_keys().into_iter().collect();
             let pressed: Vec<Keycode> = keys.difference(&prev_keys).copied().collect();
 
@@ -456,11 +599,6 @@ fn spawn_input_poller(app: AppHandle) {
             let enter = count(&|k| matches!(k, Keycode::Enter | Keycode::NumpadEnter));
             let back = count(&|k| matches!(k, Keycode::Backspace));
             let space = count(&|k| matches!(k, Keycode::Space));
-            prev_keys = keys.clone();
-
-            // button_pressed 从 1 开始编号，1 = 左键
-            let down = mouse.button_pressed.get(1).copied().unwrap_or(false);
-            let (x, y) = mouse.coords;
             let active = tick.zip(last_input).is_some_and(|(now, prev)| now != prev)
                 || !pressed.is_empty() || (last.0 != i32::MIN && (x, y, down) != last);
             last_input = tick;
@@ -468,12 +606,13 @@ fn spawn_input_poller(app: AppHandle) {
                 last = (x, y, down);
                 // 猫的窗口总要；特效层只在激光笔模式下画红点时才用得到光标，其余时间不去唤醒它。
                 let caret = if typed > 0 { desktop::foreground_caret() } else { None };
-                let input = GlobalInput { active, x, y, caret, keys: typed, enter, back, space, text: if hotkey { String::new() } else { input_text(&pressed, &keys) }, down };
+                let input = GlobalInput { active, x, y, caret, keys: typed, enter, back, space, text: if hotkey { String::new() } else { input_text(&app, &pressed, &keys) }, down };
                 let _ = app.emit_to(MAIN, "global-input", &input);
                 if LASER.load(Ordering::Relaxed) {
                     let _ = app.emit_to(OVERLAY, "global-input", &input);
                 }
             }
+            prev_keys = keys;
             thread::sleep(Duration::from_millis(16));
         }
     });
@@ -544,8 +683,6 @@ fn spawn_input_poller(app: AppHandle) {
             let enter = count(&|k| matches!(k, Keycode::Enter | Keycode::NumpadEnter));
             let back = count(&|k| matches!(k, Keycode::Backspace));
             let space = count(&|k| matches!(k, Keycode::Space));
-            prev_keys = keys.clone();
-
             let active = idle_secs < 0.08
                 || !pressed.is_empty()
                 || (last.0 != i32::MIN && (x, y, down) != last);
@@ -561,7 +698,7 @@ fn spawn_input_poller(app: AppHandle) {
                     enter,
                     back,
                     space,
-                    text: if hotkey { String::new() } else { input_text(&pressed, &keys) },
+                    text: if hotkey { String::new() } else { input_text(&app, &pressed, &keys) },
                     down,
                 };
                 let _ = app.emit_to(MAIN, "global-input", &input);
@@ -569,12 +706,18 @@ fn spawn_input_poller(app: AppHandle) {
                     let _ = app.emit_to(OVERLAY, "global-input", &input);
                 }
             }
+            prev_keys = keys;
             thread::sleep(Duration::from_millis(16));
         }
     });
 }
 
-fn input_text(pressed: &[Keycode], keys: &HashSet<Keycode>) -> String {
+fn input_text(app: &AppHandle, pressed: &[Keycode], keys: &HashSet<Keycode>) -> String {
+    // 编辑器包含 API Key；输入的字符不能出现在猫咪的打字气泡里。
+    if pressed.is_empty() || (PANEL_EDITING.load(Ordering::Relaxed)
+        && app.get_webview_window(PANEL).is_some_and(|panel| panel.is_focused().unwrap_or(true))) {
+        return String::new();
+    }
     let shift = keys.contains(&Keycode::LShift) || keys.contains(&Keycode::RShift);
     let caps = keys.contains(&Keycode::CapsLock);
     let mut text = String::new();
@@ -893,6 +1036,17 @@ const GROUND_Y: f64 = 284.0;
 /// 最近一次因失焦而自动收起的时刻。点托盘 / 右键猫时，失焦会先于点击发生，
 /// 借此把"再点一次"识别为"收起"，而不是收起后又立刻弹出来。
 static PANEL_BLURRED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+// 编辑器的系统选色、选文件对话框和切到 AI 聊天复制结果都会暂时拿走焦点。
+static PANEL_EDITING: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn set_panel_editing(window: tauri::WebviewWindow, editing: bool) -> Result<(), String> {
+    if window.label() != PANEL {
+        return Err("此命令仅适用于菜单窗口".into());
+    }
+    PANEL_EDITING.store(editing, Ordering::Relaxed);
+    Ok(())
+}
 
 /// 猫在桌面上时，菜单贴着它身旁、底边与猫脚对齐；猫被收起时，出现在鼠标所在屏幕的右下角（托盘附近）。
 /// 自动隐藏的任务栏平时不占工作区，但鼠标一到屏幕边缘就会弹出来，盖住贴边的菜单。
@@ -1043,7 +1197,7 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
     let handle = panel.clone();
     panel.on_window_event(move |event| {
         if let tauri::WindowEvent::Focused(false) = event {
-            if handle.is_visible().unwrap_or(false) {
+            if !PANEL_EDITING.load(Ordering::Relaxed) && handle.is_visible().unwrap_or(false) {
                 if let Ok(mut t) = PANEL_BLURRED_AT.lock() {
                     *t = Some(std::time::Instant::now());
                 }
@@ -1112,10 +1266,17 @@ pub fn run() {
             cardboard_swat,
             open_panel,
             set_window_shown,
+            set_pet_capture_excluded,
             fit_panel,
+            set_panel_editing,
             quit_app,
             autostart_get,
             autostart_set,
+            chat_pet::enable_chat_pet,
+            chat_pet::chat_pet_clients,
+            chat_pet::read_chat_pet,
+            chat_pet::ack_chat_pet,
+            pet_vision::pet_vision_request,
             updater::update_info,
             updater::update_check,
             updater::update_install,

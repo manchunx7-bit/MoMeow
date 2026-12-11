@@ -176,17 +176,24 @@ export function actionLeg(fore: boolean, near: boolean, socket: Vec2, foot: Vec2
 
 /** Fit the entire drawn leg between its socket and the ball of the planted (or lifted) paw.
  * A single rotation and uniform scale preserve the elbow and hock angles, even on a gathering step. */
-export function placeWalkSole(leg: ProfileLeg, foot: Vec2, angle: number, planted: boolean) {
+export function placeWalkSole(leg: ProfileLeg, foot: Vec2, angle: number, planted: boolean, striding: boolean) {
   const { root } = leg;
+  // A shoulder or hip can travel a little under the coat on the last part of
+  // a wide step. Keep the sole on the ground while the opposite paw takes over.
+  const reach = Math.hypot(foot.x - root.x, foot.y - root.y);
+  const excess = striding ? Math.max(0, reach - 81) : 0;
+  const yieldAmount = excess > 0 ? Math.min(10, excess * excess / (excess + 4)) / reach : 0;
+  const shiftX = (foot.x - root.x) * yieldAmount, shiftY = (foot.y - root.y) * yieldAmount;
+  leg.root = { x: root.x + shiftX, y: root.y + shiftY };
   const axisX = leg.foot.x - root.x, axisY = leg.foot.y - PAD_DEPTH - root.y;
-  const dx = foot.x - leg.foot.x, dy = foot.y - leg.foot.y;
+  const dx = foot.x - leg.foot.x - shiftX, dy = foot.y - leg.foot.y - shiftY;
   const spanSq = axisX * axisX + axisY * axisY;
   if (spanSq > 1e-6) {
     const along = (axisX * dx + axisY * dy) / spanSq;
     const across = (axisX * dy - axisY * dx) / spanSq;
     const fit = (point: Vec2) => {
       const x = point.x - root.x, y = point.y - root.y;
-      return { x: point.x + along * x - across * y, y: point.y + across * x + along * y };
+      return { x: point.x + shiftX + along * x - across * y, y: point.y + shiftY + across * x + along * y };
     };
     leg.knee = fit(leg.knee);
     leg.joint = fit(leg.joint);
@@ -202,22 +209,21 @@ function closedContour(knots: Vec2[]): Path2D {
   path.moveTo(knots[0].x, knots[0].y);
   const n = knots.length;
   // Limit each handle to its own span. A long shin must not pull a tiny toe curve into a loop.
-  const tangents = knots.map((point, i) => {
-    const previous = knots[(i + n - 1) % n];
+  const edges = knots.map((point, i) => {
     const next = knots[(i + 1) % n];
-    const before = Math.hypot(point.x - previous.x, point.y - previous.y) || 1;
-    const after = Math.hypot(next.x - point.x, next.y - point.y) || 1;
-    return {
-      x: ((point.x - previous.x) / before + (next.x - point.x) / after) / 6,
-      y: ((point.y - previous.y) / before + (next.y - point.y) / after) / 6,
-    };
+    const dx = next.x - point.x, dy = next.y - point.y;
+    const span = Math.hypot(dx, dy);
+    return { x: dx / (span || 1), y: dy / (span || 1), span };
   });
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const a = knots[i], b = knots[j];
-    const span = Math.hypot(b.x - a.x, b.y - a.y);
-    path.bezierCurveTo(a.x + tangents[i].x * span, a.y + tangents[i].y * span,
-      b.x - tangents[j].x * span, b.y - tangents[j].y * span, b.x, b.y);
+    const prev = edges[(i + n - 1) % n], edge = edges[i], next = edges[j];
+    path.bezierCurveTo(
+      a.x + (prev.x + edge.x) / 6 * edge.span, a.y + (prev.y + edge.y) / 6 * edge.span,
+      b.x - (edge.x + next.x) / 6 * edge.span, b.y - (edge.y + next.y) / 6 * edge.span,
+      b.x, b.y,
+    );
   }
   path.closePath();
   return path;

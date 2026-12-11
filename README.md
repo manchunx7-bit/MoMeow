@@ -15,6 +15,7 @@
   <p>
     <a href="#ai-install"><strong>🤖 AI 一键安装</strong></a> &nbsp;·&nbsp;
     <a href="#cats"><strong>🐈 九只猫</strong></a> &nbsp;·&nbsp;
+    <a href="#chat-pet"><strong>📷 用我家猫制作</strong></a> &nbsp;·&nbsp;
     <a href="#play"><strong>🎮 怎么玩</strong></a> &nbsp;·&nbsp;
     <a href="#manual-install"><strong>📥 手动下载</strong></a> &nbsp;·&nbsp;
     <a href="#privacy"><strong>🔒 隐私</strong></a> &nbsp;·&nbsp;
@@ -72,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/i
   </tr>
   <tr>
     <td width="50%" valign="top"><strong>🔋 不打扰工作</strong><br />猫睡觉、发呆时自动降帧，CPU 与显卡占用比早期版本降了约三分之一；全屏看剧、打游戏时自动退让并暂停画面与声音。</td>
-    <td width="50%" valign="top"><strong>🔒 不碰你打的字</strong><br />只看按键节奏、是不是回车或退格，<strong>从不记录按了什么字</strong>。所有数据只存在本机，自动更新经过发布签名校验。</td>
+    <td width="50%" valign="top"><strong>🔒 打字反馈在本机处理</strong><br />在其他应用打字时，猫咪身边也可能飘出对应字符。打字统计只保存日期和当天的字符数。自动更新经过发布签名校验。</td>
   </tr>
 </table>
 
@@ -95,6 +96,16 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/i
 | 布丁 Pudding | 加白橘猫 | 心形小刘海的甜心糖豆 |
 
 每只猫打开菜单时，卡片都会换成它专属的配色。
+
+<a id="chat-pet"></a>
+
+### 在 Codex 或 Claude Code 里制作我家猫
+
+第一次使用时，右键桌宠，在换猫菜单里打开 **「我的宠物」**，启用自己常用的 Codex 或 Claude Code。然后在这台电脑上的 AI 新对话里附上一张猫照片，告诉它：
+
+> 把照片里的猫做成我的摸喵桌宠。它叫栗子，保留它的虎斑和绿色眼睛。
+
+AI 做完，栗子就会出现在桌面上。想微调，直接在对话里接着说「眼睛再偏绿一点」。这条流程使用聊天助手自带的看图能力，无需填写 API Key。[对话制作指南](docs/CUSTOM_PETS.md)
 
 <a id="play"></a>
 
@@ -198,7 +209,9 @@ curl -fsSL https://raw.githubusercontent.com/manchunx7-bit/MoMeow/main/scripts/i
 
 ## 🔒 它在电脑上会读取什么
 
-所有反应都在本机计算：鼠标位置、前台窗口的位置，以及键盘按了几下、是不是回车或退格。**不会记录你按了哪些字。** 没有账号、没有统计上报，性格数值和设置只保存在你自己的电脑上。自动更新与一键安装只从本项目的 GitHub Releases 下载，自动更新在安装前会校验发布签名。
+摸喵在本机读取鼠标位置、前台窗口的位置和按键来驱动动画。**在其他应用输入时，猫咪身边也可能显示按键对应的字母、数字或标点。** 最近最多 36 个字符暂存在内存中，新输入会覆盖旧字符，退出即清除。打字统计写入本机存档的只有日期和当天的字符数。没有账号、没有统计上报，性格数值和设置只保存在你自己的电脑上。自动更新与一键安装只从本项目的 GitHub Releases 下载，自动更新在安装前会校验发布签名。
+
+「我的宠物」在本机准备照片预览。点击 AI 识别才会将缩小的照片发送到你指定的模型服务，本机存档和分享文件仅保留生成的形象参数。
 
 ## 🛠️ 从源码运行
 

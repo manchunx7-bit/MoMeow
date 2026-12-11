@@ -43,6 +43,17 @@ export const FLOWER_META: Record<FlowerSpecies, { name: string; height: number; 
 
 /** 生长值 0~3：0 双叶嫩芽，1 抽茎长叶，2 含苞，≥ BLOOM 盛开 */
 export const BLOOM = 2.85;
+
+export function stemHeight(species: FlowerSpecies, growth: number): number {
+  if (growth < 1) return 7 + growth * 7;
+  return 14 + (FLOWER_META[species].height - 14) * clamp((growth - 1) / 1.8, 0, 1);
+}
+
+/** 花簇中心相对茎梢的位置，供蝴蝶停靠、摘花和花瓣粒子共用。 */
+const BLOOM_OFFSETS: Partial<Record<FlowerSpecies, readonly [number, number]>> = {
+  lily: [13, 4], lavender: [0, -7], foxtail: [4, -5], sakura: [0, -5], forgetMeNot: [0, -3],
+};
+
 /**
  * 生长速度（生长值 / 秒，按真实时间算；0 → BLOOM 约 2.85 才开花）：
  *   - 自然生长 natural：约 30 分钟开花
@@ -59,8 +70,11 @@ export const GROW = {
   waterCooldown: 3 * 60_000,
   away: BLOOM / (6 * 3600),
 } as const;
-/** 植株之间、离窗口两角至少留出的空隙（逻辑像素） */
-const SPACING = 38;
+/** 同一丛里的两三株靠得近些，两丛之间留出一段窗沿（逻辑像素）。 */
+const PLANTING_PATTERN = [
+  { gap: 108, neighbors: 0 }, { gap: 32, neighbors: 1 },
+  { gap: 120, neighbors: 0 }, { gap: 30, neighbors: 1 }, { gap: 41, neighbors: 2 },
+] as const;
 const EDGE = 30;
 const MAX_PLANTS = 14;
 /** 蒲公英被吹散后多久重新长出绒球（毫秒） */
@@ -94,7 +108,7 @@ export function gardenable(w: WinInfo | null, monitors: readonly Rect[]): w is W
 interface Slot {
   /** 植株到窗口左端的距离 */
   off: number;
-  /** 挤的时候整体缩小；0 表示窗口太窄先收起来 */
+  /** 植株本身的大小，乘以当前窗沿的缩放；0 表示窗口太窄先收起来 */
   scale: number;
 }
 
@@ -131,6 +145,7 @@ export interface GardenSave {
   plants: PlantSave[];
   nextId: number;
   wateredAt?: number;
+  layout?: 'clumps';
 }
 
 interface Plant extends PlantSave {
@@ -145,6 +160,7 @@ interface Plant extends PlantSave {
   bloomed: boolean;
   petalCd: number;
   seed: number;
+  lean: number;
 }
 
 interface Particle {
@@ -230,9 +246,20 @@ export class Garden {
       .filter((p) => p && species.has(p.species) && Number.isFinite(p.u) && Number.isFinite(p.growth))
       .slice(0, MAX_PLANTS)
       .map((p) => this.revive(p));
+    if (save.layout !== 'clumps') {
+      // 旧花园里等距的花，两三株向同一处略微靠拢。只在读旧存档时调整一次。
+      const row = [...this.plants].sort((a, b) => a.u - b.u);
+      for (let i = 0; i < row.length;) {
+        const group = row.slice(i, i + (i % 5 === 0 ? 2 : 3));
+        const center = (group[0].u + group[group.length - 1].u) / 2;
+        for (const p of group) p.u += clamp((center - p.u) * 0.4, -0.022, 0.022);
+        i += group.length;
+      }
+    }
     this.nextId = Math.max(save.nextId ?? 1, ...this.plants.map((p) => p.id + 1));
     this.wateredAt = Number.isFinite(save.wateredAt) ? save.wateredAt! : 0;
     this.layoutVersion++;
+    this.dirty = true;
   }
 
   get save(): GardenSave {
@@ -240,14 +267,17 @@ export class Garden {
       plants: this.plants.map(({ id, species, u, growth, puffedAt }) => ({ id, species, u, growth: Math.round(growth * 1000) / 1000, puffedAt })),
       nextId: this.nextId,
       wateredAt: this.wateredAt,
+      layout: 'clumps',
     };
   }
 
   private revive(p: PlantSave): Plant {
     const growth = clamp(p.growth, 0, 3);
+    // 相邻种下的花高矮交错，同一株重新打开时仍向原来的方向生长。
+    const seed = ((p.id * Math.SQRT2 + 0.36) % 1) * 10;
     return {
       ...p, growth, u: clamp(p.u, 0, 1), angle: 0, vel: 0, rest: 0, pop: 1, shown: growth,
-      bloomed: growth >= BLOOM, petalCd: 0, seed: Math.random() * 10,
+      bloomed: growth >= BLOOM, petalCd: 0, seed, lean: Math.sin(seed * 1.7) * 0.15,
     };
   }
 
@@ -335,7 +365,7 @@ export class Garden {
       xs[m - 1] = hi;
       for (let i = m - 2; i >= 0; i--) xs[i] = Math.min(xs[i], xs[i + 1] - gap);
     }
-    shown.forEach((p, i) => slots.set(p.id, { off: xs[i], scale }));
+    shown.forEach((p, i) => slots.set(p.id, { off: xs[i], scale: scale * (0.75 + 0.058 * p.seed) }));
     for (const p of this.plants) if (!slots.has(p.id)) slots.set(p.id, { off: clamp(p.u * w, lo, hi), scale: 0 });
     this.layoutCache = { w, version: this.layoutVersion, slots };
     return slots;
@@ -359,14 +389,32 @@ export class Garden {
   }
 
   /** 在 x 附近找一个空位，返回 0~1 的位置；窗口太窄或种满了返回 null */
-  freeSlot(rect: WinInfo, nearX: number): number | null {
+  freeSlot(rect: WinInfo, nearX: number, visible?: [number, number]): number | null {
     if (this.plants.length >= MAX_PLANTS || rect.w < EDGE * 2 + 20) return null;
-    const lo = rect.x + EDGE, hi = rect.x + rect.w - EDGE;
-    const taken = this.host === null ? [] : this.plants.map((p) => this.plantX(p, rect));
+    const lo = Math.max(rect.x + EDGE, visible?.[0] ?? -Infinity);
+    const hi = Math.min(rect.x + rect.w - EDGE, visible?.[1] ?? Infinity);
+    if (lo > hi) return null;
+    const spot = clamp(nearX, lo, hi);
+    const taken = this.plants.map((p) => this.plantX(p, rect));
+    const distance = (x: number, roots: number[]) => roots.reduce((min, root) => Math.min(min, Math.abs(root - x)), Infinity);
+    // 猫已经走到另一段空窗沿时，就地种下新的一丛。
+    if (distance(spot, taken) > 170) return (spot - rect.x) / rect.w;
+    // 先种两株，然后另起一丛三株。给刚种的那丛配花时，优先保留与前一丛之间的空隙。
+    const { gap, neighbors } = PLANTING_PATTERN[taken.length % PLANTING_PATTERN.length];
+    const cluster = neighbors ? taken.slice(-neighbors) : taken;
+    const others = neighbors ? taken.slice(0, -neighbors) : [];
     let best: number | null = null;
-    for (let x = lo; x <= hi; x += 6) {
-      if (taken.some((t) => Math.abs(t - x) < SPACING)) continue;
-      if (best === null || Math.abs(x - nearX) < Math.abs(best - nearX)) best = x;
+    let bestScore = Infinity;
+    for (let x = lo; x <= hi; x += 2) {
+      if (distance(x, taken) < LAYOUT_GAP) continue;
+      const clusterFit = Math.abs(distance(x, cluster) - gap);
+      const crowding = Math.max(0, 88 - distance(x, others));
+      const walk = Math.abs(x - spot);
+      const score = clusterFit + crowding + 0.18 * walk + Math.max(0, walk - 280);
+      if (score < bestScore) {
+        bestScore = score;
+        best = x;
+      }
     }
     return best === null ? null : (best - rect.x) / rect.w;
   }
@@ -401,11 +449,11 @@ export class Garden {
   pick(id: number): FlowerSpecies | null {
     const p = this.plants.find((q) => q.id === id);
     if (!p || p.growth < BLOOM) return null;
+    this.burst(p, 4, 'petal');
     p.growth = 1.3;
     p.shown = 1.3;
     p.bloomed = false;
     p.vel += 4;
-    this.burst(p, 4, 'petal');
     this.dirty = true;
     return p.species;
   }
@@ -426,16 +474,17 @@ export class Garden {
     return true;
   }
 
-  headOf(p: Plant): Vec2 {
-    const h = this.heightOf(p);
-    return { x: this.plantX(p) + Math.sin(p.angle) * h, y: (this.rect?.y ?? 0) - Math.cos(p.angle) * h };
-  }
-
-  private heightOf(p: Plant): number {
-    const g = p.shown;
-    const full = FLOWER_META[p.species].height;
-    const scale = this.rect ? this.slotOf(p, this.rect).scale : 1;
-    return (g < 1 ? 7 + g * 7 : 14 + (full - 14) * clamp((g - 1) / 1.8, 0, 1)) * scale;
+  headOf(p: Plant, rect = this.rect): Vec2 {
+    const scale = rect ? this.slotOf(p, rect).scale : 1;
+    const open = clamp((p.shown - 1.4) / (BLOOM - 1.4), 0, 1);
+    const offset = BLOOM_OFFSETS[p.species];
+    const dx = (offset?.[0] ?? 0) * open * scale;
+    const h = (stemHeight(p.species, p.shown) - (offset?.[1] ?? 0) * open) * scale;
+    const angle = p.angle + p.lean;
+    return {
+      x: this.plantX(p, rect) + Math.sin(angle) * h + Math.cos(angle) * dx,
+      y: (rect?.y ?? 0) - Math.cos(angle) * h + Math.sin(angle) * dx,
+    };
   }
 
   /** 种花时：小种子从猫嘴边掉进土里 */
@@ -794,7 +843,7 @@ export class Garden {
         const slot = this.slotOf(p, r);
         if (slot.scale <= 0) return [];
         return [{
-          x: r.x + slot.off, y: r.y, species: p.species, growth: p.shown, angle: p.angle, pop: Math.max(0, p.pop),
+          x: r.x + slot.off, y: r.y, species: p.species, growth: p.shown, angle: p.angle + p.lean, pop: Math.max(0, p.pop),
           puffed: !!p.puffedAt && now - p.puffedAt < DANDELION_REGROW, seed: p.seed, scale: slot.scale,
         }];
       })

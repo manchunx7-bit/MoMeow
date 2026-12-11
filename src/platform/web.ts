@@ -1,5 +1,5 @@
 import { STAGE_H, STAGE_W } from '../core/stage';
-import { OverlayView } from '../overlay/view';
+import { createOverlaySurface } from '../overlay/surface';
 import type { DesktopWindows, GlobalInput, Hotkey, MenuAction, OverlayMode, Platform, Rect, WinInfo } from './types';
 
 /**
@@ -26,6 +26,8 @@ export function createWebPlatform(): Platform {
     if (!cursorKnown || cursor.x !== e.clientX || cursor.y !== e.clientY) active = true;
     cursorKnown = true;
     cursor = { x: e.clientX, y: e.clientY };
+    surface.setCursor(cursor);
+    queueInput();
   };
   window.addEventListener('pointerdown', (e) => {
     notePointer(e);
@@ -35,16 +37,18 @@ export function createWebPlatform(): Platform {
   window.addEventListener('pointerup', () => {
     active = true;
     down = false;
+    queueInput();
   });
-  window.addEventListener('wheel', () => { active = true; }, { passive: true });
+  window.addEventListener('wheel', () => { active = true; queueInput(); }, { passive: true });
 
   window.addEventListener('pointermove', notePointer);
   window.addEventListener('pointerout', (e) => {
-    if (!e.relatedTarget) cursorKnown = false;
+    if (!e.relatedTarget) { cursorKnown = false; queueInput(); }
   });
-  window.addEventListener('blur', () => { cursorKnown = false; down = false; });
+  window.addEventListener('blur', () => { cursorKnown = false; down = false; queueInput(); });
   window.addEventListener('keydown', (e) => {
     active = true;
+    queueInput();
     if (e.repeat) return;
     const k = e.key.toLowerCase();
     const hot: Hotkey | null =
@@ -64,18 +68,24 @@ export function createWebPlatform(): Platform {
   });
   window.addEventListener('compositionend', (e) => {
     active = true;
+    queueInput();
     if (!e.data) return;
     text += e.data;
     keys += Array.from(e.data).length;
   });
-  // 模拟 Rust 端 60Hz 轮询
-  setInterval(() => {
+  // 合并同一帧内的输入。静止时不唤醒页面，也不清掉上一帧的光标位置。
+  let inputFrame = 0;
+  function queueInput() {
+    if (!inputFrame) inputFrame = requestAnimationFrame(flushInput);
+  }
+  function flushInput() {
+    inputFrame = 0;
     const snap = { ...cursor, cursorKnown, caret: null, keys, enter, back, space, text, down, active };
     active = false;
     keys = enter = back = space = 0;
     text = '';
     listeners.forEach((l) => l(snap));
-  }, 16);
+  }
 
   // —— 模拟桌面：多屏 ——
   const params = new URLSearchParams(location.search);
@@ -181,32 +191,14 @@ export function createWebPlatform(): Platform {
   const fxCanvas = document.createElement('canvas');
   fxCanvas.className = 'web-overlay';
   document.body.appendChild(fxCanvas);
-  const fxView = new OverlayView();
-  const fxCtx = fxCanvas.getContext('2d')!;
-  const fxLoop = () => {
-    if (overlayMode === 'off') return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    if (fxCanvas.width !== Math.round(w * dpr) || fxCanvas.height !== Math.round(h * dpr)) {
-      fxCanvas.width = Math.round(w * dpr);
-      fxCanvas.height = Math.round(h * dpr);
-    }
-    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fxView.cursor = cursor;
-    fxView.draw(fxCtx, w, h, performance.now() / 1000);
-    const scene = fxView.scene;
-    const empty = !scene.laser && !scene.fish && !scene.cup && !scene.yarn && !scene.heist && !scene.garden;
-    const key = scene.handover ? `handover:${scene.handover.id}` : scene.visit ? `visit:${scene.visit.id}` : empty ? 'clean' : null;
-    if (key) paintedListeners.forEach((l) => l(key));
-    requestAnimationFrame(fxLoop);
-  };
+  const paintedListeners: ((key: string) => void)[] = [];
+  const surface = createOverlaySurface(fxCanvas, key => paintedListeners.forEach(l => l(key)));
+  surface.setVisible(false);
   fxCanvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     if (overlayMode === 'laser') menuListeners.forEach((l) => l('toggle-laser'));
   });
   const menuListeners: ((a: MenuAction) => void)[] = [];
-  const paintedListeners: ((key: string) => void)[] = [];
 
   return {
     kind: 'web',
@@ -214,6 +206,7 @@ export function createWebPlatform(): Platform {
       return { ...pos };
     },
     setWindowPos(x, y) {
+      if (x === pos.x && y === pos.y && stage.style.transform) return;
       pos = { x, y };
       stage.style.transform = `translate(${x}px, ${y}px)`;
     },
@@ -256,25 +249,21 @@ export function createWebPlatform(): Platform {
     },
     onGlobalInput(cb) {
       listeners.push(cb);
+      queueInput();
     },
     onMenuAction(cb: (a: MenuAction) => void) {
       menuListeners.push(cb);
     },
     setOverlay(mode) {
-      if (overlayMode === 'off' && mode !== 'off') requestAnimationFrame(fxLoop);
-      // 收起时把画布清干净：下次显示时第一帧还没画之前，不会先露出上一次留下的画面
-      if (mode === 'off') {
-        fxCtx.setTransform(1, 0, 0, 1, 0, 0);
-        fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
-      }
       overlayMode = mode;
+      surface.setVisible(mode !== 'off');
       fxCanvas.style.display = mode === 'off' ? 'none' : 'block';
       // 激光笔模式：画布接管鼠标、隐藏光标（右键退出）
       fxCanvas.style.pointerEvents = mode === 'laser' ? 'auto' : 'none';
       fxCanvas.style.cursor = mode === 'laser' ? 'none' : '';
     },
     sendOverlay(state) {
-      fxView.scene = state;
+      surface.setScene(state);
     },
     onOverlayPainted(cb) {
       paintedListeners.push(cb);

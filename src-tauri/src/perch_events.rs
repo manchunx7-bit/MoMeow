@@ -89,11 +89,11 @@ impl PerchEvents {
         LOST.get()
     }
 
+    pub fn is_observing(&self) -> bool {
+        !self.hooks.is_empty()
+    }
+
     pub fn wait(&self, period: Duration) {
-        if self.hooks.is_empty() {
-            std::thread::sleep(period);
-            return;
-        }
         unsafe {
             MsgWaitForMultipleObjectsEx(
                 0,

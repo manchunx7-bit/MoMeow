@@ -13,7 +13,8 @@ import { load, save } from './core/store';
 import { World } from './core/world';
 import { createPanelController } from './panel/controller';
 import { attachPanel } from './panel/host';
-import { getPet } from './pets/registry';
+import { CUSTOM_PET_ID } from './pets/custom/definition';
+import { getPet, storeCustomProfile } from './pets/registry';
 import type { HitZone, PetRenderer, PetState, PetVoice, Vec2 } from './pets/types';
 import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode, type OverlayState } from './platform';
 import { autoSize, withZoom } from './platform/zoom';
@@ -66,9 +67,20 @@ async function main() {
     babble: saved.settings?.babble ?? true,
     perch: saved.settings?.perch ?? true,
     quiet: saved.settings?.quiet ?? true,
+    hideInScreenshots: false,
     idleBeforeRoam: saved.settings?.idleBeforeRoam ?? 30,
     size: selftest ? saved.settings?.size : size,
   }, companion);
+  // 在猫咪的第一帧之前恢复系统窗口的截图设置。
+  let captureRestoreFailed = false;
+  if (saved.settings?.hideInScreenshots === true && platform.setPetCaptureExcluded) {
+    try {
+      await platform.setPetCaptureExcluded(true);
+      brain.settings.hideInScreenshots = true;
+    } catch {
+      captureRestoreFailed = true;
+    }
+  }
   brain.restoreTyping(saved.typing);
   brain.restoreGarden(saved.garden, saved.savedAt ? Math.max(0, (Date.now() - saved.savedAt) / 1000) : 0);
   if (saved.needs) {
@@ -299,9 +311,9 @@ async function main() {
   };
   const adoptRenderer = (r: PetRenderer) => {
     renderer = r;
-    brain.adoptRenderer(r);
+    brain.adoptRenderer(r, pet);
     const dbg = (window as unknown as { __pet?: Record<string, unknown> }).__pet;
-    if (dbg) Object.assign(dbg, { renderer });
+    if (dbg) Object.assign(dbg, { renderer, pet });
   };
 
   /**
@@ -394,11 +406,10 @@ async function main() {
   };
   const persist = () =>
     save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, garden: brain.gardenSave, x: world.x, savedAt: Date.now() });
-  /** 换班完成：adopted 是演出镜像里接班猫的渲染器（演完时）；中途打断时为 null，现场预热一个 */
-  const completeHandover = (h: ShiftHandover, adopted: PetRenderer | null) => {
-    const nextPet = getPet(h.toId);
-    const nextVoice = handoverGuestVoice ?? nextPet.createVoice(audio);
-    const facing = (-h.dir) as 1 | -1;
+  /** 接过演出里的渲染器，或直接预热新猫并放在当前落脚点。 */
+  const takePet = (id: string, facing: 1 | -1, adopted: PetRenderer | null, guestVoice: PetVoice | null) => {
+    const nextPet = getPet(id);
+    const nextVoice = guestVoice ?? nextPet.createVoice(audio);
     let nextRenderer = adopted;
     if (!nextRenderer) {
       nextRenderer = nextPet.createRenderer();
@@ -429,6 +440,8 @@ async function main() {
     const dbg = (window as unknown as { __pet?: Record<string, unknown> }).__pet;
     if (dbg) Object.assign(dbg, { pet, renderer });
   };
+  const completeHandover = (h: ShiftHandover, adopted: PetRenderer | null) =>
+    takePet(h.toId, h.dir === 1 ? -1 : 1, adopted, handoverGuestVoice);
   /** 换班中途被打断（又换了一只、猫被拎下窗沿）：就地切过去 */
   const abortHandover = () => {
     if (!handover) return;
@@ -441,7 +454,17 @@ async function main() {
   };
   const switchPet = (id: string, style?: HandoverStyle) => {
     cancelVisit();
-    if (id === petId && !handover) return;
+    if (id === petId && !handover) {
+      const current = getPet(id);
+      if (current !== pet) {
+        pet = current;
+        const updated = pet.createRenderer();
+        for (let i = 0; i < 40; i++) updated.update(1 / 60, brain.state, 0);
+        adoptRenderer(updated);
+        wakeLoop();
+      }
+      return;
+    }
     if (handover) {
       abortHandover();
       if (id === pet.id) {
@@ -464,6 +487,24 @@ async function main() {
   window.addEventListener('beforeunload', persist);
   if (platform.kind === 'tauri') {
     const { listen } = await import('@tauri-apps/api/event');
+    const { startChatPetReceiver } = await import('./pets/custom/chat-receiver');
+    startChatPetReceiver((profile) => {
+      if (handover || activeVisit || press || world.dragging || world.inFlight || !brain.canApplyChatPet) {
+        return false;
+      }
+      storeCustomProfile(profile);
+      if (petId === CUSTOM_PET_ID) {
+        // Revising the on-duty cat preserves its current activity, gaze and position.
+        switchPet(CUSTOM_PET_ID);
+      } else {
+        brain.prepareForHandover();
+        takePet(CUSTOM_PET_ID, brain.state.facing, null, null);
+        petId = CUSTOM_PET_ID;
+        wakeLoop();
+      }
+      if (!persist()) throw new Error('形象已显示，但保存当前角色失败，请检查设备存储空间后重新提交。');
+      return true;
+    });
     // 自动更新安装时进程会被直接结束，下载开始前先存档
     void listen('update-installing', persist);
     // 发现新版本时让桌宠提一句；同一个版本只提一次，不反复打扰
@@ -484,10 +525,11 @@ async function main() {
       world.rescale(ratio);
       brain.rescaleCup(ratio);
       brain.rescaleCardboard(ratio);
+      overlayStale = true;
     }
   }, persist, switchPet);
   const panel = await attachPanel(platform.kind, async (cmd) => {
-    if (cmd.type === 'act' || cmd.type === 'pet') cancelVisit();
+    if (cmd.type === 'act' || cmd.type === 'pet' || cmd.type === 'customPet') cancelVisit();
     return control(cmd);
   }, () => getPet(petId).name);
   canvas.addEventListener('contextmenu', (event) => {
@@ -672,7 +714,7 @@ async function main() {
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
     // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs), userIdle);
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || renderer.poseInMotion), userIdle);
     // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
     if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
   };
@@ -680,6 +722,7 @@ async function main() {
   // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——
   // 低帧率时用定时器休眠到下一帧，而不是每个屏幕刷新周期都醒来；高刷屏上活跃帧率也不超过约 60 帧。
   let pace: number = PACE.lively;
+  let due = last + 1000 / pace;
   let timer = 0;
   let queued = false;
   const request = () => {
@@ -688,21 +731,27 @@ async function main() {
     requestAnimationFrame(frame);
   };
   const schedule = () => {
-    const wait = 1000 / pace - (performance.now() - last);
+    const wait = due - performance.now();
     if (pace >= PACE.lively || wait <= 12) request();
     // 提前几毫秒醒来，交给下一个刷新周期出帧，节奏才均匀。
     else timer = window.setTimeout(() => { timer = 0; request(); }, wait - 6);
   };
   function frame(now: number) {
     queued = false;
+    // 沿目标帧率的时间线出帧，避免 144Hz 屏幕把 60 帧取整成 72 帧。
+    if (now + 1 < due) { schedule(); return; }
     const elapsed = Math.max(0, (now - last) / 1000);
-    if (elapsed < 0.8 / pace) { request(); return; }
+    const previousPace = pace;
     tick(Math.min(maxStep(pace), elapsed), elapsed);
     last = now;
+    const interval = 1000 / pace;
+    due += interval;
+    if (pace !== previousPace || due <= now + 1) due = now + interval;
     schedule();
   }
   wakeLoop = () => {
     pace = PACE.lively;
+    due = Math.min(due, last + 1000 / pace);
     if (!timer) return;
     clearTimeout(timer);
     timer = 0;
@@ -710,7 +759,10 @@ async function main() {
   };
   request();
 
-  setTimeout(() => brain.greet(), 700);
+  setTimeout(() => {
+    if (captureRestoreFailed) bubble.say('截图时隐藏猫咪未能开启，可在菜单中重试。', { priority: true, duration: 7 });
+    else brain.greet();
+  }, 700);
   // 调试用：在控制台里 window.__pet 查看状态
   Object.assign(window, { __pet: { pet, brain, world, renderer, tick, lastLocal: () => lastLocal, pace: () => pace, switchPet, triggerVisit, isHandover: () => !!handover, isVisit: () => !!activeVisit } });
 }

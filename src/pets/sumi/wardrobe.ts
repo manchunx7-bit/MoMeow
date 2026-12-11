@@ -1,5 +1,6 @@
 import { clamp, lerp, TAU } from '../../core/math';
 import type { AccessoryId } from '../types';
+import { clipEarAccessory, type CatEars } from './ear';
 
 /**
  * 衣橱配饰绘制
@@ -27,13 +28,16 @@ export interface WardrobeGeo {
   top: number;
   /** 头骨半宽 */
   headRx: number;
+  crown: { x: number; y: number };
+  ears: CatEars;
+  earFlowers: readonly [boolean, boolean];
   /** [左眼, 右眼]，已换算到当前坐标系 */
   eyes: [WardrobeEye, WardrobeEye];
   time: number;
   /** 头部摆动量（弧度），驱动毛球/帽尖的惯性 */
   sway: number;
   /** 头骨轮廓（与当前坐标系一致），用来把发箍、耳机、链子裁在头上，绕到脑后的部分不穿帮 */
-  skull?: Path2D | null;
+  skull: Path2D;
 }
 
 const HATS: ReadonlySet<WardrobeItem> = new Set<WardrobeItem>([
@@ -43,6 +47,10 @@ const HATS: ReadonlySet<WardrobeItem> = new Set<WardrobeItem>([
 
 /** 会盖住头顶小道具（大橘的小橘子）的配饰 */
 export const coversHeadTop = (item: WardrobeItem | null | undefined) => !!item && HATS.has(item);
+
+/** 软帽帽口压住耳根，耳尖自然从两侧露出。 */
+export const wearsSoftCap = (item: WardrobeItem | null | undefined) =>
+  item === 'christmasHat' || item === 'sleepCap' || item === 'knitBeanie' || item === 'beret';
 
 export function drawWardrobe(ctx: CanvasRenderingContext2D, item: WardrobeItem | null, geo: WardrobeGeo) {
   if (!item) return;
@@ -57,12 +65,12 @@ export function drawWardrobe(ctx: CanvasRenderingContext2D, item: WardrobeItem |
     case 'halo': return drawHalo(ctx, geo);
     case 'reindeerAntlers': return drawAntlers(ctx, geo);
     case 'headphones': return drawHeadphones(ctx, geo);
+    case 'flowerCrown': return drawFlowerCrown(ctx, geo);
   }
   ctx.save();
   // 帽子跟着头顶在球面上滑动：转头时偏向朝向一侧并略微收窄
-  const slide = Math.sin(geo.psi);
-  ctx.translate(slide * 18, geo.top);
-  ctx.scale(1 - Math.abs(slide) * 0.12, 1);
+  ctx.translate(geo.crown.x, geo.crown.y + 2.3);
+  ctx.scale(geo.headRx / 50 * (1 - Math.abs(Math.sin(geo.psi)) * 0.12), 1);
   const wobble = Math.sin(geo.time * 1.9) * 0.6 + clamp(geo.sway, -0.5, 0.5) * 14;
   switch (item) {
     case 'christmasHat': drawChristmasHat(ctx, wobble); break;
@@ -71,7 +79,6 @@ export function drawWardrobe(ctx: CanvasRenderingContext2D, item: WardrobeItem |
     case 'crown': drawCrown(ctx); break;
     case 'beret': drawBeret(ctx); break;
     case 'witchHat': drawWitchHat(ctx, wobble); break;
-    case 'flowerCrown': drawFlowerCrown(ctx, geo); break;
     case 'knitBeanie': drawKnitBeanie(ctx, wobble); break;
     case 'topHat': drawTopHat(ctx); break;
     case 'partyHat': drawPartyHat(ctx, wobble); break;
@@ -466,89 +473,133 @@ function drawBeret(ctx: CanvasRenderingContext2D) {
 }
 
 function drawWitchHat(ctx: CanvasRenderingContext2D, wobble: number) {
-  ctx.rotate(-0.06);
-  contactShadow(ctx, 0, 6, 30, 7, 0.24);
-  // 帽檐
-  const brim = ctx.createRadialGradient(0, 0, 6, 0, 2, 36);
-  brim.addColorStop(0, '#231a3a');
-  brim.addColorStop(0.5, '#4b3a7a');
-  brim.addColorStop(1, '#5d4a92');
-  ctx.fillStyle = brim;
-  ctx.beginPath();
-  ctx.ellipse(0, 2, 34, 8, 0, 0, TAU);
-  ctx.fill();
-  // 尖帽身，帽尖弯向一边
-  const tx = 15 + wobble * 0.5, ty = -40;
+  ctx.rotate(-0.08);
+  contactShadow(ctx, 0, 5, 28, 5.4, 0.26);
+
+  // 双层毡檐，左边微卷，贴额头的一边能看见一条莓紫色包边。
+  const brim = new Path2D();
+  brim.moveTo(-33, -1.7);
+  brim.bezierCurveTo(-26, -4.8, -13, -5.3, 1, -4.5);
+  brim.bezierCurveTo(17, -4.4, 30, -1.6, 33, -3);
+  brim.bezierCurveTo(32, 4, 16, 8.1, 0, 8.2);
+  brim.bezierCurveTo(-17, 8.6, -31, 4.1, -33, -1.7);
+  const felt = ctx.createLinearGradient(-17, -6, 11, 9);
+  felt.addColorStop(0, '#9a80bd');
+  felt.addColorStop(0.48, '#685387');
+  felt.addColorStop(1, '#423052');
+  ctx.save();
+  ctx.translate(0, 1.3);
+  ctx.fillStyle = '#57364f';
+  ctx.fill(brim);
+  ctx.restore();
+  ctx.fillStyle = felt;
+  ctx.fill(brim);
+
+  const tipX = 14 + wobble * 0.66, tipY = -39 + Math.abs(wobble) * 0.15;
   const cone = new Path2D();
-  cone.moveTo(-16, 1);
-  cone.bezierCurveTo(-13, -14, -5, -26, 3, -33);
-  cone.quadraticCurveTo(9, -39, tx, ty);
-  cone.quadraticCurveTo(8, -33, 8, -26);
-  cone.bezierCurveTo(9, -16, 13, -7, 16, 1);
-  cone.ellipse(0, 1, 16, 3.5, 0, 0, Math.PI);
+  cone.moveTo(-19, 0.5);
+  cone.bezierCurveTo(-14, -10, -14, -20, -6, -28);
+  cone.quadraticCurveTo(2, -37.5, tipX, tipY);
+  cone.bezierCurveTo(11, -34, 4, -29, 7, -23);
+  cone.bezierCurveTo(8, -16, 16, -7, 18.5, 0.3);
+  cone.quadraticCurveTo(1, 6.9, -19, 0.5);
   cone.closePath();
-  const cg = ctx.createLinearGradient(-14, -30, 16, 0);
-  cg.addColorStop(0, '#7a64b8');
-  cg.addColorStop(0.5, '#4d3b80');
-  cg.addColorStop(1, '#2c2150');
-  ctx.fillStyle = cg;
+  const fabric = ctx.createLinearGradient(-17, -25, 16, -4);
+  fabric.addColorStop(0, '#ae94cd');
+  fabric.addColorStop(0.42, '#785d9c');
+  fabric.addColorStop(0.78, '#52406f');
+  fabric.addColorStop(1, '#382c50');
+  ctx.fillStyle = fabric;
   ctx.fill(cone);
   ctx.save();
   ctx.clip(cone);
-  // 帽带 + 金扣
-  ctx.fillStyle = '#f0a83c';
+  ctx.fillStyle = 'rgba(51,31,72,0.22)';
   ctx.beginPath();
-  ctx.moveTo(-18, -6);
-  ctx.quadraticCurveTo(0, -9, 18, -6);
-  ctx.lineTo(18, 0.5);
-  ctx.quadraticCurveTo(0, 3.5, -18, 0.5);
+  ctx.moveTo(-10, -24);
+  ctx.quadraticCurveTo(-1, -27, 7, -24);
+  ctx.quadraticCurveTo(2, -25, -10, -21);
+  ctx.fill();
+  const ribbon = ctx.createLinearGradient(0, -8, 1, 3);
+  ribbon.addColorStop(0, '#ad677c');
+  ribbon.addColorStop(0.5, '#94516b');
+  ribbon.addColorStop(1, '#643c56');
+  ctx.fillStyle = ribbon;
+  ctx.beginPath();
+  ctx.moveTo(-21, -7.8);
+  ctx.quadraticCurveTo(-1, -3.0, 19, -8.2);
+  ctx.lineTo(20, -0.6);
+  ctx.quadraticCurveTo(0, 4.3, -21, -1.3);
+  ctx.fill();
+  ctx.fillStyle = '#ffe3a1';
+  ctx.beginPath();
+  sparkle(ctx, -4.2, -16, 2.35);
+  sparkle(ctx, 1.3, -27.2, 1.35);
   ctx.fill();
   ctx.restore();
-  ctx.strokeStyle = '#ffe08a';
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(-3, -6.4, 6, 5.6);
-  // 小星星
-  ctx.fillStyle = '#ffe38a';
+
+  // 弯月扣焊在帽带上，内弧直接露出丝带。
+  const clasp = ctx.createLinearGradient(-5, -6, 2, 2);
+  clasp.addColorStop(0, '#fff1bd');
+  clasp.addColorStop(0.6, '#eac47b');
+  clasp.addColorStop(1, '#c78b54');
+  ctx.fillStyle = clasp;
   ctx.beginPath();
-  star(ctx, -4, -18, 3);
+  ctx.moveTo(0.3, -6.5);
+  ctx.bezierCurveTo(-6.6, -7.4, -7.2, 2.9, -0.4, 2.7);
+  ctx.quadraticCurveTo(2.0, 2.5, 3.2, 0.1);
+  ctx.bezierCurveTo(-1.7, 2.0, -4.0, -3.0, 0.3, -6.5);
   ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.strokeStyle = 'rgba(243,215,225,0.52)';
+  ctx.lineWidth = 0.72;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([1.6, 2.9]);
   ctx.beginPath();
-  ctx.arc(4, -27, 0.9, 0, TAU);
-  ctx.arc(-8, -9.5, 0.8, 0, TAU);
-  ctx.fill();
+  ctx.moveTo(-27, 1.7);
+  ctx.bezierCurveTo(-15, 8.0, 12, 9.3, 27.2, 2.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function drawFlowerCrown(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
-  // 沿头顶弧线排开的一圈小花（坐标原点为头顶）；转头时整圈一起沿球面转
-  const rx = geo.headRx * 0.8, ry = 34;
-  const colors = ['#ff9ab8', '#ffd45c', '#ffffff', '#c7a8ff', '#ff9ab8', '#ffd45c', '#ffffff'];
+  ctx.save();
+  const colors = ['#ed99a9', '#f2c470', '#fff5db', '#ba9ed6', '#ee92a7', '#efbf68', '#fff4df'];
   const n = colors.length;
-  const at = (a: number) => ({ x: rx * Math.sin(a) - Math.sin(geo.psi) * 18, y: ry * (1 - Math.cos(a)) + 3 });
-  // 先画藤蔓和叶子
-  ctx.strokeStyle = '#5fae61';
-  ctx.lineWidth = 1.6;
+  const at = (a: number) => ({
+    x: geo.headRx * Math.sin(a) + Math.sin(geo.psi) * 1.5,
+    y: geo.top * 0.91 * Math.cos(a) + 0.6,
+  });
+  // 整圈藤蔓贴着额角绕向脑后，转头只改变哪些花朵朝向镜头。
+  ctx.save();
+  ctx.clip(geo.skull);
+  ctx.strokeStyle = '#759465';
+  ctx.lineWidth = 1.65;
   ctx.lineCap = 'round';
   ctx.beginPath();
   for (let i = 0; i <= 20; i++) {
-    const p = at(lerp(-1.05, 1.05, i / 20) + geo.psi * 0.8);
+    const p = at(lerp(-1.65, 1.65, i / 20));
     if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
   }
   ctx.stroke();
-  ctx.fillStyle = '#6fc06c';
+  ctx.fillStyle = '#8eaf76';
   for (let i = 0; i < n - 1; i++) {
     const a = lerp(-0.95, 0.95, (i + 0.5) / (n - 1)) + geo.psi * 0.8;
     const p = at(a);
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y - 2.5, 3.6, 1.7, a - 0.6, 0, TAU);
+    ctx.ellipse(p.x, p.y - 1.6, 3.6, 1.7, a - 0.6, 0, TAU);
     ctx.fill();
   }
+  ctx.restore();
   for (let i = 0; i < n; i++) {
     const a = lerp(-0.95, 0.95, i / (n - 1)) + geo.psi * 0.8;
-    if (Math.abs(a) > 1.2) continue;
     const p = at(a);
-    const size = i === (n >> 1) ? 5.6 : 4.4;
-    const facing = clamp(Math.cos(a), 0.55, 1);
+    let size = i === (n >> 1) ? 5.6 : 4.4;
+    for (let ear = 0; ear < geo.ears.length; ear++) {
+      if (!geo.earFlowers[ear]) continue;
+      const pin = geo.ears[ear].pin;
+      const room = Math.hypot(p.x - pin.x, p.y - pin.y);
+      size *= clamp((room - 4) / 7, 0.25, 1);
+    }
+    const facing = clamp(Math.cos(a), 0.20, 1);
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(facing, 1);
@@ -564,19 +615,23 @@ function drawFlowerCrown(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
       ctx.stroke();
       ctx.restore();
     }
-    ctx.fillStyle = colors[i] === '#ffd45c' ? '#e08a2c' : '#ffcf4a';
+    ctx.fillStyle = i % 3 === 1 ? '#ad7549' : '#f2c773';
     ctx.beginPath();
     ctx.arc(0, 0, size * 0.3, 0, TAU);
     ctx.fill();
     ctx.restore();
   }
+  ctx.restore();
 }
 
 /** 别在右耳根的节日蝴蝶结 */
 function drawFestivalBow(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
+  const pin = geo.ears[1].pin;
   ctx.save();
-  ctx.translate(geo.headRx * 0.62 + Math.sin(geo.psi) * 10, geo.top + 7);
-  ctx.rotate(-0.22 + clamp(geo.sway, -0.4, 0.4) * 0.3);
+  clipEarAccessory(ctx, geo.skull, 1, geo.psi);
+  ctx.translate(pin.x, pin.y);
+  ctx.rotate(-0.26 + pin.tilt * 0.63);
+  ctx.scale(pin.fore, 1);
   const loop = (side: -1 | 1) => {
     const p = new Path2D();
     p.moveTo(0, 0);
@@ -642,49 +697,54 @@ interface Lens { x: number; y: number; rx: number; ry: number; side: -1 | 1; for
 /** 按真实眼睛计算镜片：比眼睛大一圈，两片之间留出鼻梁 */
 function lenses(geo: WardrobeGeo, padX: number, padY: number, round: boolean): [Lens, Lens] {
   const [l, r] = geo.eyes;
-  const mid = (l.x + r.x) / 2;
   const make = (e: WardrobeEye, side: -1 | 1): Lens => {
     const baseRx = e.rx / Math.max(e.fore, 0.01);
     let rx = baseRx + padX, ry = e.ry + padY;
     if (round) rx = ry = Math.max(rx, ry);
     rx *= e.fore;
-    // 内侧至少留 2px 鼻梁空隙
-    let x = e.x;
-    const inner = side * (x - mid) - rx;
-    if (inner < 2) x += side * (2 - inner);
-    return { x, y: e.y, rx, ry, side, fore: e.fore };
+    return { x: e.x, y: e.y, rx, ry, side, fore: e.fore };
   };
-  return [make(l, -1), make(r, 1)];
+  const pair: [Lens, Lens] = [make(l, -1), make(r, 1)];
+  const fit = Math.min(1, (r.x - l.x - 2.4) / (pair[0].rx + pair[1].rx));
+  for (const lens of pair) lens.rx *= fit;
+  return pair;
 }
 
 function glare(ctx: CanvasRenderingContext2D, L: Lens, alpha: number) {
   ctx.save();
   ctx.translate(L.x, L.y);
-  ctx.rotate(-0.7);
+  ctx.scale(L.rx, L.ry);
   ctx.fillStyle = `rgba(255,255,255,${alpha})`;
-  ctx.fillRect(-L.rx * 1.4, -L.ry * 0.62, L.rx * 2.8, L.ry * 0.28);
-  ctx.fillStyle = `rgba(255,255,255,${alpha * 0.6})`;
-  ctx.fillRect(-L.rx * 1.4, -L.ry * 0.22, L.rx * 2.8, L.ry * 0.1);
+  ctx.beginPath();
+  ctx.moveTo(-0.94, -0.26);
+  ctx.bezierCurveTo(-0.78, -0.76, -0.41, -1.00, -0.04, -0.94);
+  ctx.bezierCurveTo(-0.28, -0.83, -0.64, -0.50, -0.94, -0.26);
+  ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${alpha * 0.70})`;
+  ctx.beginPath();
+  ctx.ellipse(0.64, 0.57, 0.17, 0.042, -0.62, 0, TAU);
+  ctx.fill();
   ctx.restore();
 }
 
 /** 镜腿：从镜框外沿伸向脸侧，远侧转到脸后时淡出 */
 function temples(ctx: CanvasRenderingContext2D, geo: WardrobeGeo, pair: [Lens, Lens], color: string, width: number, lift: number) {
+  ctx.save();
+  ctx.clip(geo.skull);
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.lineCap = 'round';
   for (const L of pair) {
-    const x0 = L.x + L.side * L.rx * 0.96;
-    const edge = L.side * geo.headRx * 0.97 + Math.sin(geo.psi) * 6;
-    if ((edge - x0) * L.side < 2) continue;
-    ctx.save();
-    ctx.globalAlpha *= clamp((L.fore - 0.55) / 0.3, 0, 1);
+    const x0 = L.x + L.side * L.rx * Math.sqrt(1 - (lift / L.ry) ** 2);
+    const root = geo.ears[L.side < 0 ? 0 : 1].root;
+    const edge = L.side * geo.headRx * 1.12;
+    const y0 = L.y - lift;
     ctx.beginPath();
-    ctx.moveTo(x0, L.y - lift);
-    ctx.quadraticCurveTo(lerp(x0, edge, 0.5), L.y - lift - 2.5, edge, L.y - lift - 4);
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(lerp(x0, edge, 0.47), y0 - 3.4, edge, lerp(y0, root.y, 0.48));
     ctx.stroke();
-    ctx.restore();
   }
+  ctx.restore();
 }
 
 function drawRoundGlasses(ctx: CanvasRenderingContext2D, geo: WardrobeGeo, frame: string, width: number, tint: string) {
@@ -726,10 +786,10 @@ function drawRoundGlasses(ctx: CanvasRenderingContext2D, geo: WardrobeGeo, frame
 }
 
 function drawSunglasses(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
-  const pair = lenses(geo, 2.6, 0.8, false).map((L) => ({ ...L, y: L.y + 1 })) as [Lens, Lens];
+  const pair = lenses(geo, 3.2, 2.5, false);
   const shape = (L: Lens) => {
     const p = new Path2D();
-    const t = L.y - L.ry * 0.82, b = L.y + L.ry;
+    const t = L.y - L.ry, b = L.y + L.ry;
     const l = L.x - L.rx, r = L.x + L.rx;
     // 平直上沿 + 圆润下沿；外侧上角略微上挑更「酷」
     const lo = L.side < 0 ? 1.5 : 0, ro = L.side > 0 ? 1.5 : 0;
@@ -762,7 +822,7 @@ function drawSunglasses(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
   }
   // 粗横梁连起两片镜片的上沿
   const [l, r] = pair;
-  const t = (l.y + r.y) / 2 - l.ry * 0.82;
+  const t = (l.y + r.y) / 2 - l.ry;
   ctx.strokeStyle = '#111318';
   ctx.lineWidth = 2.6;
   ctx.lineCap = 'round';
@@ -777,42 +837,48 @@ function heartPath(cx: number, cy: number, w: number, h: number) {
   const p = new Path2D();
   p.moveTo(cx, cy + h);
   p.bezierCurveTo(cx - w * 0.4, cy + h * 0.62, cx - w, cy + h * 0.18, cx - w, cy - h * 0.32);
-  p.bezierCurveTo(cx - w, cy - h * 0.9, cx - w * 0.18, cy - h * 1.08, cx, cy - h * 0.48);
-  p.bezierCurveTo(cx + w * 0.18, cy - h * 1.08, cx + w, cy - h * 0.9, cx + w, cy - h * 0.32);
+  p.bezierCurveTo(cx - w, cy - h * 1.03, cx - w * 0.27, cy - h * 1.13, cx, cy - h * 0.62);
+  p.bezierCurveTo(cx + w * 0.27, cy - h * 1.13, cx + w, cy - h * 1.03, cx + w, cy - h * 0.32);
   p.bezierCurveTo(cx + w, cy + h * 0.18, cx + w * 0.4, cy + h * 0.62, cx, cy + h);
   p.closePath();
   return p;
 }
 
 function drawHeartGlasses(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
-  const pair = lenses(geo, 3, 1.8, false).map((L) => ({ ...L, y: L.y + 1.5 })) as [Lens, Lens];
+  const pair = lenses(geo, 3, 2.2, false);
+  for (const lens of pair) lens.y -= 0.6;
   ctx.save();
-  temples(ctx, geo, pair, '#d93d72', 2, pair[0].ry * 0.5);
+  const frame = '#bc4c6a';
+  temples(ctx, geo, pair, frame, 1.5, pair[0].ry * 0.32);
+  const [l, r] = pair;
+  const y = (l.y + r.y) / 2 - l.ry * 0.32;
+  ctx.strokeStyle = '#b77b50';
+  ctx.lineWidth = 1.65;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(l.x + l.rx, y);
+  ctx.quadraticCurveTo((l.x + r.x) / 2, y - 3.1, r.x - r.rx, y);
+  ctx.stroke();
   for (const L of pair) {
     const p = heartPath(L.x, L.y, L.rx, L.ry);
     const g = ctx.createLinearGradient(0, L.y - L.ry, 0, L.y + L.ry);
-    g.addColorStop(0, 'rgba(255,120,165,0.62)');
-    g.addColorStop(1, 'rgba(230,60,120,0.7)');
+    g.addColorStop(0, 'rgba(255,176,191,0.40)');
+    g.addColorStop(1, 'rgba(233,102,142,0.26)');
     ctx.fillStyle = g;
     ctx.fill(p);
     ctx.save();
     ctx.clip(p);
     glare(ctx, L, 0.4);
     ctx.restore();
-    ctx.strokeStyle = '#d93d72';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = frame;
+    ctx.lineWidth = 1.9;
     ctx.lineJoin = 'round';
     ctx.stroke(p);
+    ctx.fillStyle = '#f4d1a0';
+    ctx.beginPath();
+    ctx.arc(L.x + L.side * L.rx, L.y - L.ry * 0.32, 0.86, 0, TAU);
+    ctx.fill();
   }
-  const [l, r] = pair;
-  const y = (l.y + r.y) / 2 - l.ry * 0.3;
-  ctx.strokeStyle = '#d93d72';
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(l.x + l.rx * 0.55, y);
-  ctx.quadraticCurveTo((l.x + r.x) / 2, y - 3.5, r.x - r.rx * 0.55, y);
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -1369,7 +1435,8 @@ function drawHalo(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
   softSpot(ctx, hx, geo.top + 3, 24, 8, '255,214,120', 0.11);
   ctx.restore();
   ctx.save();
-  ctx.translate(hx, geo.top - 27 + Math.sin(t * 1.7) * 1.3);
+  const highestEar = Math.min(...geo.ears.map(ear => ear.tip.y - (ear.tuft ? 7 : 1)));
+  ctx.translate(hx, Math.min(geo.top - 28, highestEar - 11) + Math.sin(t * 1.7) * 1.1);
   ctx.rotate(-0.06 + clamp(geo.sway, -0.4, 0.4) * 0.25);
   const RX = 17.5, RY = 4.8;
   softSpot(ctx, 0, 0, RX * 1.7, RX * 1.7 * 0.32, '255,230,140', 0.32);
@@ -1401,10 +1468,12 @@ function drawHalo(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
   for (const [x, y, ph] of [[RX + 2.5, -4, 0], [-RX + 1, -6.5, 2.1]] as const) {
     const k = 0.5 + 0.5 * Math.sin(t * 2.6 + ph);
     if (k < 0.08) continue;
-    ctx.globalAlpha = k;
+    ctx.save();
+    ctx.globalAlpha *= k;
     ctx.beginPath();
     sparkle(ctx, x, y, 1.2 + k * 1.6);
     ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -1566,116 +1635,80 @@ function drawAntlers(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
   ctx.restore();
 }
 
-/** 摸鱼耳机：耳机梁贴头顶走，耳罩扣在头侧；转头时远侧耳罩绕到脑后，被头骨轮廓挡住 */
+/** 梁的两半接在各自耳罩的铰链上，远侧一半随着转头逐渐绕到颅骨后面。 */
 function drawHeadphones(ctx: CanvasRenderingContext2D, geo: WardrobeGeo) {
-  const A = 1.2;
-  const band = headBand(geo, -A, A, 0.955);
-  ctx.save();
-  clipSkull(ctx, geo, true);
-  ctx.lineCap = 'round';
-  ctx.save();
-  ctx.translate(0, 1.6);
-  ctx.strokeStyle = 'rgba(40,25,35,0.3)';
-  ctx.lineWidth = 6.4;
-  ctx.stroke(band);
-  ctx.restore();
-  ctx.strokeStyle = '#b8adb3';
-  ctx.lineWidth = 5.6;
-  ctx.stroke(band);
-  ctx.strokeStyle = '#f4eee9';
-  ctx.lineWidth = 4.4;
-  ctx.stroke(band);
-  ctx.save();
-  ctx.translate(0, -1);
-  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 1;
-  ctx.stroke(headBand(geo, -0.75, 0.55, 0.955));
-  ctx.restore();
-  // 头梁内侧的粉色软垫，只在头顶一段
-  ctx.save();
-  ctx.translate(0, 2.3);
-  ctx.strokeStyle = '#f0a3b3';
-  ctx.lineWidth = 2;
-  ctx.stroke(headBand(geo, -0.5, 0.5, 0.955));
-  ctx.restore();
-  ctx.restore();
-
+  const cx = geo.crown.x * 0.48, cy = geo.crown.y - 3.0;
   for (const side of [-1, 1] as const) {
-    const theta = side * 1.32 + geo.psi;
-    const nz = Math.cos(theta);
-    const end = onHead(geo, side * A + geo.psi * 0.35, 0.955);
-    const Rc = 10;
-    const cy = end.y + Rc - 2.5;
-    const d = 6.5;
-    const w = Math.max(2.8, Rc * 0.82 * Math.abs(nz));
-    const xi = end.x + side * 0.5;
-    const xo = xi + side * d * clamp(Math.abs(Math.sin(theta)), 0.4, 1);
-    const shell = new Path2D();
-    shell.ellipse(xi, cy, w, Rc, 0, 0, TAU);
-    shell.ellipse(xo, cy, w, Rc, 0, 0, TAU);
-    shell.rect(Math.min(xi, xo), cy - Rc, Math.abs(xo - xi), 2 * Rc);
-    const draw = () => {
-      // 滑杆
-      ctx.fillStyle = '#c9c1c6';
-      ctx.beginPath();
-      ctx.roundRect(end.x + side * 1.5 - 1.6, end.y - 1, 3.2, Rc * 0.6, 1.2);
-      ctx.fill();
-      const hg = ctx.createLinearGradient(0, cy - Rc, 0, cy + Rc);
-      hg.addColorStop(0, '#fffaf6');
-      hg.addColorStop(0.6, '#ebe2dc');
-      hg.addColorStop(1, '#c9bcb6');
-      ctx.fillStyle = hg;
-      ctx.fill(shell);
-      // 贴头一侧的深色耳垫
-      ctx.fillStyle = '#5f5560';
-      ctx.beginPath();
-      ctx.ellipse(xi, cy, Math.max(1.6, w * 0.55), Rc * 0.86, 0, 0, TAU);
-      ctx.fill();
-      // 外侧面板：朝向观众时才看得见，按透视收窄
-      if (nz > 0.02) {
-        const fw = Math.max(1.4, w * 0.82);
-        const fg = ctx.createRadialGradient(xo - side * fw * 0.3, cy - Rc * 0.4, 0.5, xo, cy, Rc);
-        fg.addColorStop(0, '#ffd3dc');
-        fg.addColorStop(0.6, '#f39aae');
-        fg.addColorStop(1, '#d9728b');
-        ctx.fillStyle = fg;
-        ctx.beginPath();
-        ctx.ellipse(xo, cy, fw, Rc * 0.82, 0, 0, TAU);
-        ctx.fill();
-        // 白色猫爪印
-        if (fw > 3.2) {
-          ctx.save();
-          ctx.translate(xo, cy + 1);
-          ctx.scale(fw / (Rc * 0.82), 1);
-          ctx.fillStyle = 'rgba(255,255,255,0.92)';
-          ctx.beginPath();
-          ctx.ellipse(0, 1.2, 2.6, 2.1, 0, 0, TAU);
-          for (const [x, y] of [[-2.9, -1.6], [-1, -3.3], [1, -3.3], [2.9, -1.6]]) {
-            ctx.moveTo(x + 0.95, y);
-            ctx.ellipse(x, y, 0.95, 1.2, 0, 0, TAU);
-          }
-          ctx.fill();
-          ctx.restore();
-        }
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        ctx.beginPath();
-        ctx.ellipse(xo - side * fw * 0.35, cy - Rc * 0.5, fw * 0.3, 1.4, 0, 0, TAU);
-        ctx.fill();
-      }
-    };
-    // 远侧耳罩转到脑后：头骨内的部分淡出，只留探出轮廓的那截
-    const front = clamp((nz + 0.05) / 0.2, 0, 1);
+    const { pin, root } = geo.ears[side < 0 ? 0 : 1];
+    const x = pin.x + side * (7.2 + 2.0 * pin.fore), y = lerp(root.y, pin.y, 0.48) + 3.8;
+    // 从正面看见窄侧面；转头时近侧面盖展开，远侧能看到更多绒垫。
+    const face = clamp(0.74 - side * Math.sin(geo.psi) * 0.56, 0.44, 1);
+    const w = 8.9 * face, h = 9.5;
+    const jointX = x - side * 0.8, jointY = y - h + 0.8;
+    const beam = new Path2D();
+    beam.moveTo(cx - side * 0.15, cy);
+    beam.bezierCurveTo(lerp(cx, jointX, 0.42), cy, jointX - side * 4.4, jointY - 6.3, jointX, jointY);
+
     ctx.save();
-    clipSkull(ctx, geo, false);
-    draw();
+    clipEarAccessory(ctx, geo.skull, side, geo.psi);
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = '#a56b70';
+    ctx.lineWidth = 4.9;
+    ctx.stroke(beam);
+    ctx.strokeStyle = '#f2c2b6';
+    ctx.lineWidth = 3.4;
+    ctx.stroke(beam);
+    ctx.save();
+    ctx.translate(0, -0.8);
+    ctx.strokeStyle = '#fff0d9';
+    ctx.lineWidth = 1.0;
+    ctx.stroke(beam);
     ctx.restore();
-    if (front > 0) {
-      ctx.save();
-      clipSkull(ctx, geo, true);
-      ctx.globalAlpha *= front;
-      draw();
-      ctx.restore();
+
+    ctx.translate(x, y);
+    ctx.rotate(side * 0.09 + pin.tilt * 0.13);
+    // 绒垫在内，奶油色包边和珐琅面盖向外突出。
+    const cushion = ctx.createLinearGradient(0, -h, 0, h);
+    cushion.addColorStop(0, '#d5aca8');
+    cushion.addColorStop(0.46, '#ab8187');
+    cushion.addColorStop(1, '#785965');
+    ctx.fillStyle = cushion;
+    ctx.beginPath();
+    ctx.ellipse(-side * 1.9, 0.6, w + 0.4, h, 0, 0, TAU);
+    ctx.fill();
+    ctx.translate(side * 1.1, 0);
+    ctx.fillStyle = '#ffebd4';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w, h, 0, 0, TAU);
+    ctx.fill();
+    const enamel = ctx.createLinearGradient(-w, -h, w * 0.6, h);
+    enamel.addColorStop(0, '#ffe3cc');
+    enamel.addColorStop(0.46, '#edaaae');
+    enamel.addColorStop(1, '#b9687b');
+    ctx.fillStyle = enamel;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w - 1.15, h - 1.05, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ab7d70';
+    ctx.beginPath();
+    ctx.arc(-side * 1.5, -h + 0.8, 1.7, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffe6ae';
+    ctx.beginPath();
+    ctx.arc(-side * 1.5, -h + 0.6, 0.85, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffeeda';
+    ctx.save();
+    ctx.scale(w / 9, 1);
+    ctx.beginPath();
+    ctx.ellipse(0, 1.4, 2.6, 1.85, 0, 0, TAU);
+    for (const [bx, by] of [[-2.7, -0.8], [-0.9, -2.3], [1.1, -2.3], [2.8, -0.7]]) {
+      ctx.moveTo(bx + 0.85, by);
+      ctx.ellipse(bx, by, 0.85, 1.05, 0, 0, TAU);
     }
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
   }
 }
 

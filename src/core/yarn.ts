@@ -11,6 +11,7 @@ export const YARN_COLORS = [
 ] as const;
 
 const G = 1800;
+const WALL_RESTITUTION = 0.6;
 /** 挂在光标下的那段毛线长度 */
 const STRING = 64;
 const R_FULL = 13;
@@ -82,6 +83,29 @@ export class YarnBall {
 
   get active() {
     return this.phase === 'held' || this.phase === 'loose';
+  }
+
+  /** 靠近桌面外沿时，爪子可以将球拨回的方向。相邻显示器的接缝允许球通过。 */
+  inwardAtWall(world: World): 1 | -1 | 0 {
+    if (this.phase !== 'loose') return 0;
+    const [left, right] = world.desktopSpan;
+    const margin = Math.min(140, (right - left) * 0.22);
+    if (this.x - this.r < left + margin) return 1;
+    if (this.x + this.r > right - margin) return -1;
+    return 0;
+  }
+
+  /** 预判球落回支撑面的位置，撞到桌面外壁后按实际回弹速度继续飞。 */
+  landingX(world: World, surfaceY: number) {
+    const disc = this.vy * this.vy + 2 * G * (surfaceY - this.bottom);
+    if (disc < 0) return this.x;
+    const t = Math.max(0, (this.vy + Math.sqrt(disc)) / G);
+    let x = this.x + this.vx * t;
+    const [left, right] = world.desktopSpan;
+    const lo = left + this.r, hi = right - this.r;
+    if (x < lo) x = lo + (lo - x) * WALL_RESTITUTION;
+    else if (x > hi) x = hi - (x - hi) * WALL_RESTITUTION;
+    return clamp(x, lo, hi);
   }
 
   /** 被爪子拍 / 被光标拨。挂着的时候按摆锤处理，松开的时候直接换速度。 */
@@ -226,10 +250,10 @@ export class YarnBall {
     const [left, right] = world.desktopSpan;
     if (this.x < left + this.r) {
       this.x = left + this.r;
-      this.vx = Math.abs(this.vx) * 0.6;
+      this.vx = Math.abs(this.vx) * WALL_RESTITUTION;
     } else if (this.x > right - this.r) {
       this.x = right - this.r;
-      this.vx = -Math.abs(this.vx) * 0.6;
+      this.vx = -Math.abs(this.vx) * WALL_RESTITUTION;
     }
     const ground = world.landingYAt(this.x, prevBottom - 1);
     this.grounded = false;

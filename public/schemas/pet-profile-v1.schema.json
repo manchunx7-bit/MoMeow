@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MoMeow Pet Profile v1",
+  "description": "A shareable appearance for MoMeow's animated cat.",
+  "type": "object",
+  "required": ["version", "name", "pattern", "furColor", "markingColor", "eyeColor"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24,
+      "allOf": [
+        { "pattern": "\\S" },
+        { "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" }
+      ]
+    },
+    "pattern": { "enum": ["solid", "tabby", "bicolor", "point"] },
+    "furColor": { "$ref": "#/$defs/color" },
+    "markingColor": { "$ref": "#/$defs/color" },
+    "eyeColor": { "$ref": "#/$defs/color" }
+  },
+  "$defs": {
+    "color": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" }
+  }
+}

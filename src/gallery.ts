@@ -4,7 +4,8 @@
  */
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { OverlayView } from './overlay/view';
-import { getPet, PETS } from './pets/registry';
+import { getCustomProfile, getPet, PETS } from './pets/registry';
+import { CUSTOM_PET_ID } from './pets/custom/definition';
 import type { AccessoryId, Activity, Expression, PetState, WardrobeState } from './pets/types';
 import { ACCESSORY_META } from './core/companion';
 
@@ -210,7 +211,11 @@ if (params.has('wardrobe')) {
   const focusDx = Number(params.get('fx')) || 0;
   const lookX = Number(params.get('look') ?? NaN);
   const expr = (params.get('expr') as Expression) || 'neutral';
-  const pets = params.get('pets')?.split(',').filter(Boolean).map((id) => PETS[id]).filter(Boolean) ?? Object.values(PETS);
+  const ids = params.get('pets')?.split(',') ?? [...Object.keys(PETS), ...(getCustomProfile() ? [CUSTOM_PET_ID] : [])];
+  const pets = ids.flatMap((id) => {
+    const pet = getPet(id);
+    return pet.id === id ? [pet] : [];
+  });
   grid.style.gridTemplateColumns = `repeat(${wardrobeItems.length}, ${W}px)`;
   for (const p of pets) {
     for (const item of wardrobeItems) {

@@ -45,6 +45,8 @@ export class World {
   private vx = 0;
   private vy = 0;
   private leapTarget: WinInfo | null = null;
+  private leapLaunchSpeed = 0;
+  private leapGroundY = 0;
   private leaping = false;
   private foregroundLanding = false;
   private watchedHwnd: number | null = null;
@@ -106,6 +108,13 @@ export class World {
   /** 竖直速度（逻辑像素/秒，向下为正），渲染跳跃姿态用 */
   get velY() {
     return this.vy;
+  }
+
+  /** 起跳为 1，最高点为 0，脚即将碰到落点为 -1。上下窗沿两段路程往往很不一样。 */
+  get leapRise() {
+    if (this.vy <= 0) return clamp(-this.vy / Math.max(1, this.leapLaunchSpeed), 0, 1);
+    const remaining = Math.max(0, (this.leapTarget?.y ?? this.leapGroundY) - this.petScreenY);
+    return -this.vy / Math.sqrt(this.vy * this.vy + 2 * GRAVITY * remaining);
   }
 
   get inFlight() {
@@ -186,10 +195,22 @@ export class World {
   }
 
   /** 给定窗沿时可在起跳前检查落点和可走的长度。 */
-  visibleWalkSpan(ledge?: WinInfo): [number, number] {
+  visibleWalkSpan(ledge?: WinInfo, area = this.area): [number, number] {
     const [lo, hi] = this.span(ledge);
-    const a = this.area;
-    return [Math.max(lo, a.x + 40), Math.min(hi, a.x + a.w - 40)];
+    return [Math.max(lo, area.x + 40), Math.min(hi, area.x + area.w - 40)];
+  }
+
+  /** 找到离想去的位置最近、在某块屏幕上留得下整只猫的窗沿。 */
+  visiblePerchX(ledge: WinInfo, preferred: number): number | null {
+    let nearest: number | null = null;
+    for (const area of this.monitors) {
+      if (ledge.y < area.y + 190 || ledge.y >= area.y + area.h - 80) continue;
+      const [lo, hi] = this.visibleWalkSpan(ledge, area);
+      if (lo > hi) continue;
+      const x = clamp(preferred, lo, hi);
+      if (nearest === null || Math.abs(x - preferred) < Math.abs(nearest - preferred)) nearest = x;
+    }
+    return nearest;
   }
 
   /** 往 dir 方向走是否已经到头，以及前面是什么 */
@@ -298,13 +319,17 @@ export class World {
     const sy = this.petScreenY;
     const tm = this.monitors[groundMon ?? this.monitorIndexAt(targetX, target ? target.y : sy)];
     const ty = target ? target.y : tm.y + tm.h;
-    const apex = Math.min(sy, ty) - 60 - Math.abs(targetX - sx) * 0.08;
+    // 下窗时只需轻轻蹬离边沿，上窗或平跳才需要给身体留出越过落点的高度。
+    const clearance = ty > sy + 20 ? 14 : 42;
+    const apex = Math.min(sy, ty) - clearance - Math.min(28, Math.abs(targetX - sx) * 0.06);
     const h1 = sy - apex;
     const h2 = ty - apex;
     const t1 = Math.sqrt((2 * h1) / GRAVITY);
     const t2 = Math.sqrt((2 * h2) / GRAVITY);
     this.leaveSurface();
-    this.vy = -Math.sqrt(2 * GRAVITY * h1);
+    this.leapLaunchSpeed = GRAVITY * t1;
+    this.leapGroundY = tm.y + tm.h;
+    this.vy = -this.leapLaunchSpeed;
     this.vx = (targetX - sx) / (t1 + t2);
     this.leapTarget = target;
     this.foregroundLanding = foregroundOnly;
@@ -495,9 +520,12 @@ export class World {
 
   private integrate(dt: number) {
     const prevFeet = this.petScreenY;
-    this.vy += (this.slipFromY === null ? GRAVITY : SLIP_GRAVITY) * dt;
+    const prevVy = this.vy;
+    const acceleration = this.slipFromY === null ? GRAVITY : SLIP_GRAVITY;
+    this.vy += acceleration * dt;
     this.x += this.vx * dt;
-    this.y += this.vy * dt;
+    // 主动跳跃用与起跳规划相同的恒加速度解，帧率不改变弧顶和落点。
+    this.y += (this.leaping ? (prevVy + this.vy) / 2 : this.vy) * dt;
     if (!this.leaping) this.vx *= Math.exp(-0.8 * dt);
 
     // 整个桌面的左右墙：撞墙反弹
@@ -515,23 +543,32 @@ export class World {
     if (this.vy <= 0) return;
     const feet = this.petScreenY;
     const cx = this.petScreenX;
-    let best: { y: number; surface: Surface; win?: WinInfo; mon?: number } | null = null;
-    const consider = (y: number, surface: Surface, extra: { win?: WinInfo; mon?: number }) => {
-      if (prevFeet <= y + 1 && feet >= y && (!best || y < best.y)) best = { y, surface, ...extra };
+    type Contact = { x: number; y: number; win?: WinInfo; mon?: number };
+    let best: Contact | null = null;
+    const consider = (y: number, left: number, right: number, extra: { win?: WinInfo; mon?: number }) => {
+      if (prevFeet > y + 1 || feet < y || (best && y >= best.y)) return;
+      let x = cx;
+      if (this.leaping) {
+        // 一帧可能跨过落点，用脚碰到支撑面的时刻判断是否踩在它的边界内。
+        const impactSpeed = Math.sqrt(Math.max(0, this.vy * this.vy - 2 * GRAVITY * (feet - y)));
+        x -= this.vx * clamp((this.vy - impactSpeed) / GRAVITY, 0, dt);
+      }
+      if (x >= left && x < right) best = { x, y, ...extra };
     };
     // 窗口顶：跳跃目标，或者被扔过去时正好落在前台窗口上
     // 脚下窗沿消失后，这一整次下落都落到任务栏，穿过重叠窗口的同高顶边。
     const w = this.leaping ? this.leapTarget : this.fg;
-    if (this.slipFromY === null && this.perchable(w) && cx > w.x + 24 && cx < w.x + w.w - 24) {
-      consider(w.y, { kind: 'ledge', hwnd: w.hwnd }, { win: w });
+    if (this.slipFromY === null && this.perchable(w)) {
+      consider(w.y, w.x + 24, w.x + w.w - 24, { win: w });
     }
     this.monitors.forEach((m, i) => {
-      if (cx >= m.x && cx < m.x + m.w) consider(m.y + m.h, { kind: 'ground', mon: i }, { mon: i });
+      consider(m.y + m.h, m.x, m.x + m.w, { mon: i });
     });
 
-    const hit = best as { y: number; surface: Surface; win?: WinInfo; mon?: number } | null;
+    const hit = best as Contact | null;
     if (hit) {
       const impact = this.vy;
+      this.x = hit.x - PET_X;
       this.y = hit.y - GROUND_Y;
       this.vx = this.vy = 0;
       this.falling = false;
@@ -546,7 +583,7 @@ export class World {
         this.lastFlipT = -Infinity;
         this.lastVxSign = 0;
         this.perchIsForeground = this.fg?.hwnd === hit.win.hwnd;
-        this.mon = this.monitorIndexAt(cx, hit.y);
+        this.mon = this.monitorIndexAt(hit.x, hit.y);
       } else {
         const from = this.mon;
         this.mon = hit.mon!;
@@ -586,6 +623,8 @@ export class World {
     if (this.ledge) this.ledge = scaleWindow(this.ledge);
     if (this.fg) this.fg = scaleWindow(this.fg);
     if (this.leapTarget) this.leapTarget = scaleWindow(this.leapTarget);
+    this.leapLaunchSpeed *= r;
+    this.leapGroundY *= r;
     if (this.slipFromY !== null) this.slipFromY *= r;
     this.vx *= r;
     this.vy *= r;

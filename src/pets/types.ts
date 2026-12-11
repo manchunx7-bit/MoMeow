@@ -177,7 +177,7 @@ export interface PetState {
   fishing: FishingState | null;
   /** 别在耳边的小花（花的品种 id），没有时为空 */
   earFlower?: string | null;
-  /** 跳跃的分段进度：crouch 起跳前蓄力，air 空中（rise 1 上升 ~ -1 下落），land 落地缓冲；t 为本段 0~1 */
+  /** 跳跃的分段进度：crouch 蓄力，air 腾空（t=0.5 为实际最高点，rise 从 1 经 0 降到 -1），land 从触地开始缓冲。 */
   leap?: { stage: 'crouch' | 'air' | 'land'; t: number; rise: number } | null;
   /** 举腿舔毛：side 举哪条腿，lift 0~1 腿举起的程度，lickTime 舔的节拍时钟，freeze 0~1 被撞见僵住的程度 */
   legLick?: { side: 1 | -1; lift: number; lickTime: number; freeze: number } | null;
@@ -231,6 +231,8 @@ export interface PetRenderer {
   readonly closePawGap?: number;
   /** 0 站着 ~ 1 坐着。从坐姿起步时，大脑等它侧过身站起来再迈步，免得坐着滑出去。 */
   readonly sitting?: number;
+  /** 身体仍在转向、收脚或卧下时，主循环继续按动作帧率绘制。 */
+  readonly poseInMotion?: boolean;
   /** 本帧在落脚面上实际走过的水平距离。展廊可用速度模拟移动的地面。 */
   update(dt: number, state: PetState, groundDx?: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
@@ -329,6 +331,9 @@ export type SoundKey =
   | 'greet' // 打招呼
   | 'meow' // 普通叫声
   | 'question' // 疑问的短叫 "mrrp?"
+  | 'mrrp' // 被摸到时闭着嘴的短颤音
+  | 'foodCall' // 盯着人手里的小鱼干催一声
+  | 'preyChirp' // 刚瞧见猎物时短促的啾声
   | 'happy' // 开心的颤音
   | 'annoyed' // 不满的咕噜
   | 'hiss' // 哈气
@@ -343,6 +348,8 @@ export type SoundKey =
   | 'tap'
   | 'lick'
   | 'crunch'
+  | 'treatRustle' // 打开零食袋
+  | 'boxRustle' // 纸箱盖弯折、扣回
   | 'swat'
   | 'skid' // 急刹时爪子在地上滑
   | 'jingle' // 铃铛

@@ -1,6 +1,7 @@
-import { BLOOM, FLOWER_META, type FlowerSpecies } from '../core/garden';
+import { BLOOM, FLOWER_META, stemHeight, type FlowerSpecies } from '../core/garden';
 import { clamp, easeOutBack, lerp, TAU } from '../core/math';
 import type { GardenOverlayState, GardenVineState, Rect } from '../platform';
+import { drawGardenCompanions } from './garden-companions';
 
 type Ctx = CanvasRenderingContext2D;
 type PlantView = GardenOverlayState['plants'][number];
@@ -12,12 +13,6 @@ const LEAF_DARK = '#4f9a4f';
 const BRANCH = '#8b5a45';
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
-
-/** 植株高度：和 core/garden 里的 heightOf 一致，花头位置才能和蝴蝶、光标对上 */
-function heightOf(species: FlowerSpecies, g: number): number {
-  const full = FLOWER_META[species].height;
-  return g < 1 ? 7 + g * 7 : 14 + (full - 14) * clamp((g - 1) / 1.8, 0, 1);
-}
 
 /** 整个花圃：小藤 → 花床后排（土垄、长草）→ 植株 → 花床前排（短草、小野花）→ 粒子和蝴蝶 */
 export function drawGarden(ctx: Ctx, gd: GardenOverlayState, time: number) {
@@ -38,7 +33,15 @@ export function drawGarden(ctx: Ctx, gd: GardenOverlayState, time: number) {
     ctx.rect(gd.ledge.x, gd.ledge.y, gd.ledge.w, gd.ledge.h);
     ctx.clip('evenodd');
   }
-  for (const b of beds) drawBedBack(ctx, b, s, dark);
+  for (const b of beds) {
+    drawBedBack(ctx, b, s, dark);
+    b.plants.forEach((p, i) => {
+      const prev = b.plants[i - 1], next = b.plants[i + 1];
+      const left = prev ? (p.x - prev.x) / 2 : p.x - b.x0;
+      const right = next ? (next.x - p.x) / 2 : b.x1 - p.x;
+      drawGardenCompanions(ctx, p, s, dark, left, right);
+    });
+  }
   if (gd.seed) drawSeed(ctx, gd.seed.x, gd.seed.y, s);
   for (const p of gd.plants) drawPlant(ctx, p, s, dark, time);
   for (const b of beds) drawBedFront(ctx, b, s);
@@ -56,7 +59,7 @@ function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: numbe
   const g = p.growth;
   const pop = (p.pop < 1 ? easeOutBack(Math.max(0, p.pop)) : 1) * (p.scale ?? 1);
   if (pop <= 0.01) return;
-  const h = heightOf(species, g);
+  const h = stemHeight(species, g);
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.scale(s * pop, s * pop);
@@ -76,8 +79,11 @@ function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: numbe
   ctx.lineWidth = woody ? 2.1 : species === 'foxtail' || species === 'lavender' ? 1.4 : 1.8;
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  const archX = species === 'lily' ? 5 : species === 'foxtail' ? 4 : bend;
-  ctx.quadraticCurveTo(archX, -h * 0.55, species === 'lily' ? 6 : bend * 0.4, -h);
+  if (species === 'lily' && g >= 1) {
+    ctx.bezierCurveTo(1, -h * 0.45, -1, -h * 1.03, 6, -h);
+  } else {
+    ctx.quadraticCurveTo(species === 'foxtail' ? 4 : bend, -h * 0.55, bend * 0.4, -h);
+  }
   ctx.stroke();
 
   // 叶子：嫩芽是顶上一对圆叶，长大后变成茎两侧的叶片
@@ -85,12 +91,17 @@ function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: numbe
     const open = 0.5 + 0.5 * g;
     leaf(ctx, 0, -h, -1, 4.6 + 2 * g, 0.9 * open);
     leaf(ctx, 0, -h, 1, 4.6 + 2 * g, 0.9 * open);
+  } else if (species === 'lily') {
+    // 铃兰从根部长出两片宽叶，一高一低夹着弯花梗。
+    const tilt = Math.sin(p.seed) * 0.18;
+    leaf(ctx, -0.6, -h * 0.06, -1, h * 0.78, 1.13 + tilt, true);
+    leaf(ctx, 0.5, -h * 0.05, 1, h * 0.59, 0.86 - tilt);
   } else {
     const k = clamp(g - 1, 0, 1);
-    const big = species === 'sunflower' ? 1.35 : species === 'lily' ? 1.25 : species === 'foxtail' ? 0.8 : 1;
-    leaf(ctx, bend * 0.15, -h * 0.22, -1, (6 + 2 * k) * big, 0.75, species === 'lily' || species === 'foxtail');
-    leaf(ctx, bend * 0.2, -h * 0.34, 1, (5.5 + 2 * k) * big, 0.7, species === 'lily' || species === 'foxtail');
-    if (g > 1.6 && species !== 'lily' && species !== 'foxtail') {
+    const big = species === 'sunflower' ? 1.35 : species === 'foxtail' ? 0.8 : 1;
+    leaf(ctx, bend * 0.15, -h * 0.22, -1, (6 + 2 * k) * big, 0.75, species === 'foxtail');
+    leaf(ctx, bend * 0.2, -h * 0.34, 1, (5.5 + 2 * k) * big, 0.7, species === 'foxtail');
+    if (g > 1.6 && species !== 'foxtail') {
       leaf(ctx, bend * 0.3, -h * 0.55, -1, 4.2 * big, 0.6);
     }
   }
@@ -277,38 +288,40 @@ function drawHead(ctx: Ctx, species: FlowerSpecies, bud: number, open: number, p
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(8, -2, 12, 6);
+      ctx.quadraticCurveTo(9, -1, 15, 5.5);
       ctx.stroke();
+      if (dark && k > 0.3) {
+        const glow = ctx.createRadialGradient(8, 4, 1, 8, 4, 11);
+        glow.addColorStop(0, `rgba(210,255,230,${0.32 * k})`);
+        glow.addColorStop(1, 'rgba(210,255,230,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(-3, -7, 22, 22);
+      }
       for (let i = 0; i < n; i++) {
-        const u = (i + 1) / 5;
-        const bx = 12 * u + 1, by = -1.6 + 8 * u * u;
-        const r = (1.6 + 1.2 * k) * (1 - i * 0.08);
-        if (dark && k > 0.3) {
-          const glow = ctx.createRadialGradient(bx, by + 3, 0, bx, by + 3, r * 4);
-          glow.addColorStop(0, `rgba(210,255,230,${0.45 * k})`);
-          glow.addColorStop(1, 'rgba(210,255,230,0)');
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(bx, by + 3, r * 4, 0, TAU);
-          ctx.fill();
-        }
+        const u = 0.08 + i * 0.3;
+        const bx = 18 * u - 3 * u * u, by = -2 * u + 7.5 * u * u;
+        const drop = 1.4 + (1 - u) * 2.4;
+        const r = (1.5 + 1.15 * k) * (1 - i * 0.08);
         ctx.strokeStyle = STEM;
         ctx.lineWidth = 0.6;
         ctx.beginPath();
         ctx.moveTo(bx, by);
-        ctx.lineTo(bx, by + 1.6);
+        ctx.quadraticCurveTo(bx - 0.9, by + 1, bx - 1.1, by + drop);
         ctx.stroke();
+        ctx.save();
+        ctx.translate(bx - 1.1, by + drop);
         ctx.fillStyle = k > 0.2 ? meta.petal : '#cfe8c8';
         ctx.beginPath();
-        ctx.moveTo(bx - r, by + 1.6 + r * 1.5);
-        ctx.quadraticCurveTo(bx - r * 1.05, by + 1.6, bx, by + 1.6);
-        ctx.quadraticCurveTo(bx + r * 1.05, by + 1.6, bx + r, by + 1.6 + r * 1.5);
-        ctx.quadraticCurveTo(bx + r * 0.5, by + 1.6 + r * 1.1, bx, by + 1.6 + r * 1.55);
-        ctx.quadraticCurveTo(bx - r * 0.5, by + 1.6 + r * 1.1, bx - r, by + 1.6 + r * 1.5);
+        ctx.moveTo(-r, 1.5 * r);
+        ctx.bezierCurveTo(-0.7 * r, r, -r, 0, 0, 0);
+        ctx.bezierCurveTo(r, 0, 0.7 * r, r, r, 1.5 * r);
+        ctx.quadraticCurveTo(r * 0.5, r * 1.2, 0, r * 1.65);
+        ctx.quadraticCurveTo(-r * 0.5, r * 1.2, -r, r * 1.5);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(60,90,75,0.28)';
+        ctx.strokeStyle = 'rgba(72,104,87,0.52)';
         ctx.lineWidth = 0.55;
         ctx.stroke();
+        ctx.restore();
       }
       break;
     }
@@ -464,46 +477,32 @@ interface Bed {
   plants: PlantView[];
   /** 0~1 繁茂度：随花草长势从一道光秃秃的土垄长成一片草丛 */
   lush: number;
-  /** 花床里种得最多的那种花的颜色，小野花里掺一些 */
-  petal: string;
-  center: string;
 }
 
 /** 相距不远的植株归成一块花床；单独一株也有一小片草窝 */
 function bedsOf(gd: GardenOverlayState, s: number): Bed[] {
   const plants = gd.plants.filter((p) => p.pop > 0.01 && (p.scale ?? 1) > 0).sort((a, b) => a.x - b.x);
   if (!plants.length) return [];
-  const groups: PlantView[][] = [];
-  for (const p of plants) {
-    const last = groups[groups.length - 1];
-    if (last && p.x - last[last.length - 1].x <= 84 * s) last.push(p);
-    else groups.push([p]);
-  }
   const lo = gd.ledge ? gd.ledge.x + 4 * s : -Infinity;
   const hi = gd.ledge ? gd.ledge.x + gd.ledge.w - 4 * s : Infinity;
   const origin = gd.ledge?.x ?? 0;
   const grown = (p: PlantView) => clamp(p.growth / BLOOM, 0, 1) * smooth(clamp(p.pop, 0, 1));
-  const pad = (p: PlantView) => (16 + 16 * grown(p)) * s * smooth(clamp(p.pop, 0, 1)) * (p.scale ?? 1);
+  const pad = (p: PlantView, side: number) => (10 + (22 + 5 * Math.sin(p.seed) * side) * grown(p)) *
+    s * smooth(clamp(p.pop, 0, 1)) * (p.scale ?? 1);
   const beds: Bed[] = [];
-  for (const ps of groups) {
-    const count = new Map<string, number>();
-    for (const p of ps) count.set(p.species, (count.get(p.species) ?? 0) + 1);
-    const top = [...count].sort((a, b) => b[1] - a[1])[0][0] as FlowerSpecies;
-    const meta = FLOWER_META[top] ?? FLOWER_META.lily;
-    const first = ps[0], last = ps[ps.length - 1];
-    const bed: Bed = {
-      x0: Math.max(lo, first.x - pad(first)),
-      x1: Math.min(hi, last.x + pad(last)),
-      y: first.y,
-      origin,
-      plants: ps,
-      lush: ps.reduce((a, p) => a + grown(p), 0) / ps.length,
-      petal: top === 'dandelion' ? '#ffd54a' : meta.petal,
-      center: meta.center,
-    };
-    if (bed.x1 - bed.x0 > 2 * s) beds.push(bed);
+  for (const p of plants) {
+    const x0 = Math.max(lo, p.x - pad(p, -1)), x1 = Math.min(hi, p.x + pad(p, 1));
+    const last = beds[beds.length - 1];
+    if (last && x0 <= last.x1) {
+      last.x0 = Math.min(last.x0, x0);
+      last.x1 = Math.max(last.x1, x1);
+      last.lush = (last.lush * last.plants.length + grown(p)) / (last.plants.length + 1);
+      last.plants.push(p);
+    } else {
+      beds.push({ x0, x1, y: p.y, origin, plants: [p], lush: grown(p) });
+    }
   }
-  return beds;
+  return beds.filter((b) => b.x1 - b.x0 > 2 * s);
 }
 
 /** 花床两端柔和收尖 */
@@ -555,9 +554,13 @@ function grassRow(ctx: Ctx, b: Bed, s: number, o: GrassRow) {
     const e = envAt(b, x, s);
     if (e < 0.05) continue;
     const h = lerp(o.hMin, o.hMax, Math.pow(hash(id + 1.7), 1.5)) * s * grow * (0.35 + 0.65 * e);
-    const lean = (hash(id + 3.3) - 0.5) * 2 * o.curl * h + swayAt(b, x, s) * h * 0.9;
+    const lean = (hash(id + 3.3) - 0.5) * o.curl * h + swayAt(b, x, s) * h * 0.9;
     const w = o.width * s * (0.8 + 0.4 * hash(id + 5.1));
-    blade(paths[Math.floor(hash(id + 8.9) * paths.length) % paths.length], x, b.y + 0.4 * s, h, w, lean);
+    const path = paths[Math.floor(hash(id + 8.9) * paths.length)];
+    const base = b.y - 0.4 * s;
+    blade(path, x, base, h, w, lean);
+    blade(path, x - w, base, h * 0.68, w * 0.83, lean - h * 0.45);
+    blade(path, x + w, base, h * 0.50, w * 0.72, lean + h * 0.57);
   }
   o.colors.forEach((c, i) => {
     ctx.fillStyle = c;
@@ -571,12 +574,12 @@ function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
   const topAt = (x: number) => {
     let bump = 0;
     for (const p of b.plants) {
-      const d = (x - p.x) / (7 * s);
+      const d = (x - p.x) / (13 * s * (p.scale ?? 1));
       bump += Math.exp(-d * d);
     }
     const u = (x - b.origin) / s;
     const wav = Math.sin(u / 5.3) * 0.25 + Math.sin(u / 2.1) * 0.15;
-    return b.y - (1.3 + 1.5 * b.lush + wav + Math.min(1, bump) * 1.3) * s * envAt(b, x, s);
+    return b.y - (0.8 + wav + Math.min(1, bump) * (1.3 + 2.6 * b.lush)) * s * envAt(b, x, s);
   };
   ctx.save();
   ctx.beginPath();
@@ -586,8 +589,8 @@ function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
   ctx.lineTo(b.x1, b.y + 0.6 * s);
   ctx.closePath();
   const soil = ctx.createLinearGradient(0, b.y - 5 * s, 0, b.y + 0.6 * s);
-  soil.addColorStop(0, '#9b7350');
-  soil.addColorStop(1, '#6a4a32');
+  soil.addColorStop(0, '#9a8563');
+  soil.addColorStop(1, '#766148');
   ctx.fillStyle = soil;
   ctx.fill();
   // 土面一线苔绿
@@ -599,29 +602,10 @@ function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
     else ctx.moveTo(x, ty);
     started = true;
   }
-  ctx.strokeStyle = dark ? '#5d9a52' : '#6cae5c';
-  ctx.lineWidth = 1.5 * s;
+  ctx.strokeStyle = dark ? '#799364' : '#879861';
+  ctx.lineWidth = 1.2 * s;
   ctx.stroke();
-  grassRow(ctx, b, s, { salt: 11, step: 2.2, hMin: 5, hMax: 13.5, width: 1.05, curl: 0.55, colors: ['#3f8045', '#4c9350', '#5aa45a'] });
-  // 每株花脚下一簇向两边散开的高草，花像是从草窝里长出来的
-  const tufts = [new Path2D(), new Path2D()];
-  for (const p of b.plants) {
-    const pop = smooth(clamp(p.pop, 0, 1));
-    const g = clamp(p.growth / BLOOM, 0, 1) * pop;
-    const sc = (p.scale ?? 1) * (0.3 + 0.7 * pop);
-    const n = 7, mid = (n - 1) / 2;
-    for (let i = 0; i < n; i++) {
-      const id = p.seed * 53.1 + i * 9.7;
-      const side = (i - mid) / mid;
-      const h = (7 + 8 * hash(id)) * s * sc * (0.45 + 0.55 * g) * (1 - Math.abs(side) * 0.45);
-      const lean = side * h * 0.55 + p.angle * h * 0.8;
-      blade(tufts[i % 2], p.x + (i - mid) * 1.5 * s * sc, b.y + 0.4 * s, h, 1.05 * s, lean);
-    }
-  }
-  ctx.fillStyle = '#468b4b';
-  ctx.fill(tufts[0]);
-  ctx.fillStyle = '#5fa95b';
-  ctx.fill(tufts[1]);
+  grassRow(ctx, b, s, { salt: 11, step: 6.6, hMin: 2.4, hMax: 8.5, width: 0.9, curl: 0.85, colors: ['#50785c', '#68916a', '#82a574'] });
   ctx.restore();
 }
 
@@ -629,18 +613,17 @@ function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
 function drawBedFront(ctx: Ctx, b: Bed, s: number) {
   ctx.save();
   fillers(ctx, b, s, 'ground');
-  grassRow(ctx, b, s, { salt: 23, step: 2.9, hMin: 2.5, hMax: 7.5, width: 0.95, curl: 0.7, colors: ['#69b55f', '#7cc46c', '#8fd07a'] });
+  grassRow(ctx, b, s, { salt: 23, step: 8.4, hMin: 1.9, hMax: 4.8, width: 0.85, curl: 0.9, colors: ['#789652', '#98ad6e', '#adba7c'] });
   fillers(ctx, b, s, 'bloom');
   ctx.restore();
 }
 
-type Filler = 'daisy' | 'buttercup' | 'kin' | 'clover' | 'pebble' | 'mushroom' | null;
+type Filler = 'daisy' | 'buttercup' | 'clover' | 'pebble' | 'mushroom' | null;
 
 function fillerKind(r: number): Filler {
   if (r < 0.26) return null;
   if (r < 0.42) return 'daisy';
   if (r < 0.53) return 'buttercup';
-  if (r < 0.66) return 'kin';
   if (r < 0.79) return 'clover';
   if (r < 0.9) return 'pebble';
   if (r < 0.94) return 'mushroom';
@@ -648,7 +631,7 @@ function fillerKind(r: number): Filler {
 }
 
 function fillers(ctx: Ctx, b: Bed, s: number, layer: 'ground' | 'bloom') {
-  const step = 5.6 * s;
+  const step = 8.5 * s;
   const k0 = Math.ceil((b.x0 - b.origin) / step) - 1;
   const k1 = Math.floor((b.x1 - b.origin) / step) + 1;
   for (let k = k0; k <= k1; k++) {
@@ -734,7 +717,7 @@ function fillers(ctx: Ctx, b: Bed, s: number, layer: 'ground' | 'bloom') {
         break;
       }
       default: {
-        // 小雏菊、毛茛和与主花同色的小野花：一根细茎顶一朵小五瓣花
+        // 草窝边上的小雏菊和毛茛。
         const h = (3.5 + 4 * hash(id + 6.6)) * s * show;
         const lean = swayAt(b, x, s) * h + (hash(id + 7.7) - 0.5) * 2 * s;
         const hx = x + lean, hy = by - h;
@@ -746,8 +729,7 @@ function fillers(ctx: Ctx, b: Bed, s: number, layer: 'ground' | 'bloom') {
         ctx.stroke();
         const rot = hash(id + 9.9) * TAU;
         if (kind === 'daisy') blossom(ctx, hx, hy, 2.1 * s * show, '#ffffff', '#ffcf3a', rot, false, 'rgba(110,110,90,0.32)');
-        else if (kind === 'buttercup') blossom(ctx, hx, hy, 1.6 * s * show, '#ffd94a', '#f2a516', rot, false, 'rgba(170,110,10,0.3)');
-        else blossom(ctx, hx, hy, 1.8 * s * show, b.petal, b.center, rot, false, 'rgba(80,70,90,0.22)');
+        else blossom(ctx, hx, hy, 1.6 * s * show, '#f5d97c', '#d5a343', rot, false, 'rgba(170,110,10,0.3)');
         break;
       }
     }

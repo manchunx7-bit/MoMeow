@@ -28,14 +28,14 @@ export class Bubble {
     return this.visible;
   }
 
-  say(text: string, opts: { priority?: boolean; duration?: number } = {}) {
+  say(text: string, opts: { priority?: boolean; duration?: number; replySound?: boolean } = {}) {
     if (this.muted && !opts.priority) return;
     if (this.visible && !opts.priority && this.shown < this.full.length) return;
     this.full = text;
     this.shown = 0;
     // 用等长空格跳过动作旁白，保留原句的打字位置。
     const spoken = text.replace(/[（(][^）)]*(?:[）)]|$)/g, part => ' '.repeat(part.length));
-    this.replyAt = /^\s*z{2,}[\s.…。]*$/i.test(spoken) ? -1 : spoken.search(/[\p{L}\p{N}]/u);
+    this.replyAt = opts.replySound === false || /^\s*z{2,}[\s.…。]*$/i.test(spoken) ? -1 : spoken.search(/[\p{L}\p{N}]/u);
     this.hideAt = this.now + (opts.duration ?? 1.6 + text.length * 0.12);
     this.textEl.textContent = '';
     this.size = null;

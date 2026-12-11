@@ -31,7 +31,7 @@ export function torsoProfile(nape: Vec2, withers: Vec2, hip: number, shoulder: n
   ];
 }
 
-function onProfile(curves: Cubic[], u: number): Vec2 {
+export function onProfile(curves: Cubic[], u: number): Vec2 {
   const t = u - Math.floor(u), v = 1 - t;
   const i = (Math.floor(u) + 8) % 8;
   const start = curves[(i + 7) % 8], end = curves[i];
@@ -40,20 +40,32 @@ function onProfile(curves: Cubic[], u: number): Vec2 {
   return { x: cubic(0), y: cubic(1) };
 }
 
+// These weights describe the fixed spacing of the samples, independent of the pose or breed.
+const TORSO_RINGS = Array.from({ length: 15 }, (_, i) => {
+  const t = i / 14;
+  return {
+    blend: Math.sin(t * Math.PI / 2) ** 0.75,
+    round: t > 0.86 ? Math.sqrt(1 - ((t - 0.86) / 0.14) ** 2 * 0.3) : 1,
+  };
+});
+const BELLY_Y = Array.from({ length: 8 }, (_, i) => 2 + 1.5 * Math.sin(i * Math.PI / 8));
+
 /** Pair landmarks on the seated outline with the same anatomy on the walking outline. */
 export function torsoOutline(height: number, top: number, base: number, puff: number, curves: Cubic[] | null,
   project: (seat: Vec2, side?: Vec2) => Vec2) {
   const points: Vec2[] = [];
   const add = (x: number, y: number, u: number) => points.push(project({ x, y }, curves ? onProfile(curves, u) : undefined));
   const width = (i: number) => {
-    const t = i / 14;
-    const round = t > 0.86 ? Math.sqrt(1 - ((t - 0.86) / 0.14) ** 2 * 0.3) : 1;
-    return lerp(top, base, Math.sin(t * Math.PI / 2) ** 0.75) * round + puff * (i % 2 ? 7 : 1.5);
+    const ring = TORSO_RINGS[i];
+    return lerp(top, base, ring.blend) * ring.round + puff * (i % 2 ? 7 : 1.5);
   };
   for (let i = 0; i <= 14; i++) add(width(i), -height * (1 - i / 14), 7 - i / 14);
-  for (let i = 1; i < 8; i++) add(lerp(0.9 * base, -0.9 * base, i / 8), 2 + 1.5 * Math.sin(i * Math.PI / 8), 6 - i / 4);
+  for (let i = 1; i < 8; i++) add(lerp(0.9 * base, -0.9 * base, i / 8), BELLY_Y[i], 6 - i / 4);
   for (let i = 14; i >= 0; i--) add(-width(i), -height * (1 - i / 14), 2 + i / 7);
   // The back emerges from the seated shoulders as the hips rotate out to the side.
-  if (curves) for (let i = 1; i < 18; i++) add(lerp(-width(0), width(0), i / 18), -height, 2 - i / 6);
+  if (curves) {
+    const shoulderWidth = width(0);
+    for (let i = 1; i < 18; i++) add(lerp(-shoulderWidth, shoulderWidth, i / 18), -height, 2 - i / 6);
+  }
   return points;
 }

@@ -26,7 +26,8 @@ export function load(): Partial<SaveData> {
 export function save(data: SaveData) {
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
+    return true;
   } catch {
-    /* 存储不可用时忽略 */
+    return false;
   }
 }

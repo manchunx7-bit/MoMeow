@@ -2,7 +2,8 @@ import type { Brain } from '../core/brain';
 import { ACCESSORY_META, TREASURE_META } from '../core/companion';
 import type { World } from '../core/world';
 import type { Platform } from '../platform/types';
-import { getPet, PETS } from '../pets/registry';
+import { getCustomProfile, getPet, storeCustomProfile } from '../pets/registry';
+import { CUSTOM_PET_ID } from '../pets/custom/definition';
 import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
 import { idleChoices, type PanelReply, type PetAction, type RequestPanel } from './model';
 
@@ -53,7 +54,7 @@ export function createPanelController(
         const notices = {
           busy: `等${name}忙完这一小会儿吧。`,
           noWindow: kind === 'plant' ? '把一扇普通窗口放在前台，上沿留点空间，它要在那儿种花。' : '把种着花的那扇窗口放到前台吧。',
-          cramped: `种着花的那扇窗离屏幕顶太近（或太窄），${name}跳不上去，把窗口往下挪一点吧。`,
+          cramped: `把花圃移到屏幕里，给窗沿上方留一点空间，${name}就能过去了。`,
           full: '这扇窗的上沿已经种满啦，换一扇窗试试。',
           empty: '窗沿上还没有花，先种一棵吧。',
           noBloom: '还没有开好的花，再陪它一会儿就开了。',
@@ -123,21 +124,32 @@ export function createPanelController(
       result = await interact(command.action, visible);
       visible = await platform.isPetVisible();
       persist();
-    } else if (command.type === 'pet') {
-      if (!PETS[command.id]) throw new Error('没有这个角色');
-      if (command.id !== getPetId()) {
+    } else if (command.type === 'pet' || command.type === 'customPet') {
+      const savedCustom = command.type === 'customPet';
+      const id = savedCustom ? CUSTOM_PET_ID : command.id;
+      if (savedCustom) storeCustomProfile(command.profile);
+      const pet = getPet(id);
+      if (pet.id !== id) throw new Error('没有这个角色');
+      if (id !== getPetId()) {
         if (brain.propsActive) {
-          result = { notice: '等这轮游戏结束，再换角色吧。' };
+          result = { notice: savedCustom ? '形象已保存，游戏结束后可在「换个搭子」里选择。' : '等这轮游戏结束，再换角色吧。' };
         } else if (world.inFlight || world.dragging) {
-          result = { notice: '等它落地站稳再换班吧。' };
+          result = { notice: savedCustom ? '形象已保存，猫咪落地后可在「换个搭子」里选择。' : '等它落地站稳再换班吧。' };
         } else {
           if (!visible) {
             await platform.setPetVisible(true);
             visible = true;
           }
-          switchPet(command.id);
-          result = { desktop: 'handover', notice: `${getPet(command.id).name}来接班啦～` };
+          switchPet(id);
+          result = { desktop: 'handover', notice: `${pet.name}来接班啦～` };
         }
+      } else if (savedCustom) {
+        if (!visible) {
+          await platform.setPetVisible(true);
+          visible = true;
+        }
+        switchPet(id);
+        result = { notice: `${pet.name}的形象已更新。` };
       }
     } else if (command.type === 'equip') {
       if (!brain.equipAccessory(command.id)) throw new Error('这件小饰品还没有解锁');
@@ -155,6 +167,17 @@ export function createPanelController(
         brain.settings.size = Math.round(Math.max(SIZE_MIN, Math.min(SIZE_MAX, value)) * 100) / 100;
       } else if (key === 'idleBeforeRoam' && idleChoices.some(([seconds]) => seconds === value)) {
         brain.settings.idleBeforeRoam = value;
+      } else if (key === 'hideInScreenshots' && typeof value === 'boolean') {
+        if (!platform.setPetCaptureExcluded) {
+          result = { notice: '请在桌面版中设置截图时隐藏猫咪。' };
+        } else {
+          try {
+            await platform.setPetCaptureExcluded(value);
+            brain.settings.hideInScreenshots = value;
+          } catch (error) {
+            result = { notice: typeof error === 'string' ? error : '系统未能更改截图设置，请再试一次。' };
+          }
+        }
       } else if (
         typeof value === 'boolean' &&
         ['quiet', 'roam', 'perch', 'muteChat', 'sound', 'babble'].includes(key)
@@ -176,7 +199,10 @@ export function createPanelController(
       state: {
         activity,
         expression,
+        wardrobe: brain.state.wardrobe,
+        earFlower: brain.state.earFlower,
         petId: getPetId(),
+        customPet: getCustomProfile(),
         visible,
         mode: brain.overlayMode,
         needs: { ...brain.needs },

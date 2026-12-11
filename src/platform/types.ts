@@ -196,6 +196,8 @@ export interface Platform {
   onMenuAction(cb: (action: MenuAction) => void): void;
   isPetVisible(): Promise<boolean>;
   setPetVisible(visible: boolean): Promise<void>;
+  /** 桌面版同时设置猫咪和特效窗口的系统截图排除标记。 */
+  setPetCaptureExcluded?(enabled: boolean): Promise<void>;
   quit(): void;
   setOverlay(mode: OverlayMode): void;
   sendOverlay(state: OverlayState): void;

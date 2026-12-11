@@ -1,9 +1,11 @@
 import './panel.css';
 import { getPet } from '../pets/registry';
-import { FOCUS_BREAK } from '../core/brain';
-import { ACCESSORY_META, TREASURE_META } from '../core/companion';
+import { createCustomPet } from '../pets/custom/definition';
+import { parsePetProfile } from '../pets/custom/profile';
+import { ACCESSORY_META, FOCUS_BREAK, TREASURE_META } from '../core/companion';
 import type { AccessoryId, Activity, TreasureId } from '../pets/types';
 import { makeAvatar, paintStill } from './avatar';
+import { mountCustomEditor } from './custom-editor';
 import { icon } from './icons';
 import {
   resting,
@@ -52,7 +54,7 @@ const activityLabels: Record<Activity, string> = {
   fishing: '在窗沿上钓鱼',
 };
 
-type ActiveView = 'main' | 'pocket' | 'ticket';
+type ActiveView = 'main' | 'pocket' | 'ticket' | 'custom';
 type PocketTab = 'wardrobe' | 'treasure';
 
 function formatClock(seconds: number): string {
@@ -66,6 +68,7 @@ export function mountPanel(
   root: HTMLElement,
   request: RequestPanel,
   leave: (reason?: PanelReply['desktop']) => void | Promise<void>,
+  onEditChange?: (editing: boolean) => void,
 ) {
   root.classList.add('den');
   root.innerHTML = template();
@@ -73,6 +76,7 @@ export function mountPanel(
   const card = find('.card'),
     viewMain = find('.view-main'),
     viewPocket = find('.view-pocket'),
+    viewCustom = find('.view-custom'),
     viewTicket = find('.view-ticket'),
     status = find('#activity'),
     toast = find('.toast');
@@ -101,10 +105,12 @@ export function mountPanel(
   const actions = [...root.querySelectorAll<HTMLButtonElement>('button[data-act]')];
   const pickers = [...root.querySelectorAll<HTMLButtonElement>('button[data-pet]')];
   const setAvatar = makeAvatar(find<HTMLCanvasElement>('.avatar-pet'));
+  const customOption = find<HTMLButtonElement>('[data-pet="custom"]');
   const switcher = find<HTMLButtonElement>('.pet-switch'),
     list = root.querySelector<HTMLElement>('.pet-list');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let facesPainted = false;
+  let customFaceDirty = true;
 
   function showList(open: boolean) {
     if (!list || list.hidden === !open) return;
@@ -113,6 +119,10 @@ export function mountPanel(
     if (open && !facesPainted) {
       facesPainted = true;
       list.querySelectorAll<HTMLCanvasElement>('canvas[data-face]').forEach((c) => paintStill(c, c.dataset.face!));
+    }
+    if (open && customFaceDirty && state?.customPet) {
+      paintStill(customOption.querySelector('canvas')!, createCustomPet(state.customPet));
+      customFaceDirty = false;
     }
     if (open) list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
@@ -216,12 +226,15 @@ export function mountPanel(
   }
 
   function setView(nextView: ActiveView, tab: PocketTab = pocketTab) {
+    const wasEditing = activeView === 'custom';
     activeView = nextView;
     pocketTab = tab;
     if (nextView !== 'main') showList(false);
     if (nextView !== 'ticket') {
       clearPrintTimers();
       clearTimeout(tearTimer);
+      weeklyTicket = null;
+      reportImage.removeAttribute('src');
       ticketPaper.classList.remove('tearing');
       resetTicketTilt();
     }
@@ -229,8 +242,16 @@ export function mountPanel(
     viewMain.hidden = nextView !== 'main';
     viewPocket.hidden = nextView !== 'pocket';
     viewTicket.hidden = nextView !== 'ticket';
+    viewCustom.hidden = nextView !== 'custom';
+    if (wasEditing !== (nextView === 'custom')) {
+      onEditChange?.(nextView === 'custom');
+      if (nextView === 'custom') editor.open(state?.customPet ?? null, state?.petId === 'custom');
+      else editor.close();
+    }
 
     if (nextView === 'pocket') {
+      if (state) updatePocket(state);
+      available();
       viewPocket.classList.remove('pocket-enter');
       void viewPocket.offsetWidth;
       viewPocket.classList.add('pocket-enter');
@@ -276,10 +297,12 @@ export function mountPanel(
     pickers.forEach((button) => (button.disabled = !ready));
     if (list) switcher.disabled = !ready;
     settings.forEach((input) => (input.disabled = !ready));
-    wardrobeCards.forEach((button) => (button.disabled = !ready || button.dataset.locked === 'true'));
-    root.querySelectorAll<HTMLButtonElement>('[data-pin-treasure]').forEach((button) => {
-      button.disabled = !ready;
-    });
+    if (activeView === 'pocket') {
+      wardrobeCards.forEach((button) => (button.disabled = !ready || button.dataset.locked === 'true'));
+      root.querySelectorAll<HTMLButtonElement>('[data-pin-treasure]').forEach((button) => {
+        button.disabled = !ready;
+      });
+    }
     volume.disabled = !ready || !state?.settings.sound;
     sizer.disabled = !online || !state;
     card.classList.toggle('offline', !online);
@@ -312,7 +335,7 @@ export function mountPanel(
     return { ratio: 0, text: meta.hint };
   }
 
-  function updateCompanion(next: PanelState) {
+  function updatePocket(next: PanelState) {
     const avail = new Set(next.companion.availableAccessories);
     const activeAuto = !next.companion.equippedAccessory && !next.companion.seasonalDismissed ? next.companion.autoAccessory : null;
 
@@ -358,7 +381,8 @@ export function mountPanel(
       pinBtn.textContent = pinned ? '已摆放' : '摆在身旁';
     }
     treasureLead.textContent = `已收集 ${foundKinds}/${treasureRows.length} 件奇遇小物件`;
-
+  }
+  function updateFocus(next: PanelState) {
     const remaining = next.focusMode ? next.focusRemaining : FOCUS_BREAK;
     const pct = next.focusMode ? Math.max(0, Math.min(100, ((FOCUS_BREAK - remaining) / FOCUS_BREAK) * 100)) : 0;
     focusBar.style.setProperty('--progress', `${pct.toFixed(1)}%`);
@@ -380,7 +404,16 @@ export function mountPanel(
     state = next;
     online = true;
     find<HTMLButtonElement>('.tile.cardboardBox').hidden = false;
-    if (previous?.petId !== next.petId) {
+    const customChanged = JSON.stringify(previous?.customPet) !== JSON.stringify(next.customPet);
+    if (activeView === 'custom' && (customChanged || previous?.petId !== next.petId)) {
+      editor.sync(next.customPet, next.petId === 'custom');
+    }
+    if (customChanged) {
+      customOption.hidden = !next.customPet;
+      customOption.querySelector('strong')!.textContent = next.customPet?.name ?? '';
+      customFaceDirty = true;
+    }
+    if (previous?.petId !== next.petId || (next.petId === 'custom' && customChanged)) {
       const pet = getPet(next.petId);
       find('#pet-name').textContent = pet.name;
       find('.latin').textContent = pet.nameEn;
@@ -435,7 +468,8 @@ export function mountPanel(
       showVolume(Number(volume.value));
     }
     setAvatar(next);
-    updateCompanion(next);
+    if (activeView === 'pocket') updatePocket(next);
+    updateFocus(next);
     available();
   }
   function disconnected() {
@@ -466,8 +500,10 @@ export function mountPanel(
       const reply = await request(command);
       apply(reply.state);
       if (reply.notice) announce(reply.notice);
-      if (reply.desktop) await leave(reply.desktop);
-    } catch {
+      if (reply.desktop && command.type !== 'customPet') await leave(reply.desktop);
+      return reply;
+    } catch (error) {
+      if (command.type === 'customPet') throw error;
       if (state) apply(state);
       disconnected();
     } finally {
@@ -476,6 +512,18 @@ export function mountPanel(
       flushSize();
     }
   }
+
+  const editor = mountCustomEditor(viewCustom, async (profile, current) => {
+    const reply = await send({ type: 'customPet', profile });
+    if (!current()) return;
+    if (reply?.state.petId !== 'custom' || !reply.state.customPet ||
+      JSON.stringify(parsePetProfile(reply.state.customPet)) !== JSON.stringify(profile)) {
+      throw new Error(reply?.notice ?? '暂时联系不上桌宠，请稍后再试。');
+    }
+    setView('main');
+    if (reply.desktop) await leave(reply.desktop);
+    else switcher.focus({ preventScroll: true });
+  });
 
   ticketPaper.addEventListener('pointermove', (event) => {
     if (printerMachine.dataset.phase !== 'ready' || reducedMotion.matches) return;
@@ -492,6 +540,12 @@ export function mountPanel(
 
   root.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-custom-open]')) return setView('custom');
+    if (target.closest('[data-custom-back]')) {
+      setView('main');
+      showList(true);
+      return;
+    }
     if (target.closest('[data-ticket-open]')) {
       setView('ticket');
       return;
@@ -612,17 +666,27 @@ export function mountPanel(
     true,
   );
   available();
-  window.setInterval(() => void refresh(), 1000);
-  document.addEventListener('visibilitychange', () => void refresh());
+  let pollTimer = 0;
+  function syncPolling() {
+    clearInterval(pollTimer);
+    if (root.hidden || document.hidden) return;
+    void refresh();
+    pollTimer = window.setInterval(refresh, 1000);
+  }
+  document.addEventListener('visibilitychange', syncPolling);
   return {
     announce,
+    hide() {
+      clearInterval(pollTimer);
+      if (activeView === 'ticket') setView('main');
+    },
     open() {
       showList(false);
-      setView('main');
+      if (activeView !== 'custom') setView('main');
       card.classList.remove('enter');
       void card.offsetWidth;
       card.classList.add('enter');
-      void refresh();
+      syncPolling();
     },
   };
 }
