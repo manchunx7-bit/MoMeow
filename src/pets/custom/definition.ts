@@ -47,6 +47,7 @@ export function createCustomPet(profile: PetProfile): PetDefinition {
   const line = dark ? shade(fur, 0.55) : shade(fur, -0.68);
   const coat: Coat = {
     ...SUMI_COAT,
+    rimLight: dark ? SUMI_COAT.rimLight : undefined,
     body: { front: furRamp(fur), side: furRamp(shade(fur, -0.04)) },
     torso: [shade(fur, -0.18), fur, shade(fur, 0.22)],
     underside: ['rgba(255,255,255,0.03)', 'rgba(255,255,255,0.30)', 'rgba(255,255,255,0.08)'],

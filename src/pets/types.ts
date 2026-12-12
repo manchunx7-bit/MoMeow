@@ -71,6 +71,9 @@ export type PetTrigger =
   | 'tap' // 打字拍爪
   | 'slowBlink' // 放松时慢慢眨一下眼
   | 'earTwitch'
+  | 'resettle' // 换个支撑爪
+  | 'dream' // 睡梦中的小动作
+  | 'listen' // 散步中侧耳
   | 'tailFlick'
   | 'blep' // 吐舌头
   | 'meow' // 张嘴喵一声
@@ -81,6 +84,8 @@ export type PetTrigger =
 
 /** 额头接触。放松与手势强弱各自衰减，所以手停下来也能贴着。 */
 export interface HeadPet {
+  /** 手离开头顶后的秒数，短暂移开也可接回同一次抚摸。 */
+  away?: number;
   settle: number; // 0..1，从抬眼到完全放松
   side: number;   // -1..1，鼠标在额头的左侧或右侧
   sweep: number;  // -1..1，指腹划过皮毛的方向
@@ -171,6 +176,8 @@ export interface PetState {
   ledge: boolean;
   /** 窗沿消失后的踩空进度（0～1），普通跳跃和拖拽为 null。 */
   windowSlip: number | null;
+  /** 预计接地前剩余秒数，仅用于普通下落和扑跳。 */
+  touchdownIn?: number;
   /** 窗沿推水杯动作的分段姿态。 */
   ledgePrank: LedgePrankState | null;
   /** 窗沿钓鱼；不在钓鱼时为 null */
@@ -233,13 +240,17 @@ export interface PetRenderer {
   readonly sitting?: number;
   /** 身体仍在转向、收脚或卧下时，主循环继续按动作帧率绘制。 */
   readonly poseInMotion?: boolean;
+  /** 短暂的眨眼、抖耳、甩尾等，离座时允许降帧。 */
+  readonly gestureInMotion?: boolean;
   /** 本帧在落脚面上实际走过的水平距离。展廊可用速度模拟移动的地面。 */
   update(dt: number, state: PetState, groundDx?: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
   hitTest(x: number, y: number): HitZone | null;
-  trigger(t: PetTrigger): void;
+  trigger(t: PetTrigger, impactSpeed?: number): void;
+  /** 仅在打字互动的爪垫接触目标这一帧有效，坐标相对舞台。 */
+  readonly pawContact?: (Vec2 & { kind: 'stamp' | 'swat' }) | null;
   /** 伸爪去拍画布坐标 (x, y) 处的东西 */
-  swat(x: number, y: number): void;
+  swat(x: number, y: number, movingTarget?: Vec2): void;
   readonly anchors: PetAnchors;
 }
 
@@ -382,6 +393,7 @@ export interface CardboardTheme {
   earRim: string;
   innerEar: string;
   eyeGlow: string;
+  rightEye?: { glow: string; iris: readonly [string, string, string] };
   iris: readonly [string, string, string];
   pupil: string;
   pupilBias: number;

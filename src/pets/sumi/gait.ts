@@ -593,9 +593,9 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     }
     ctx.restore();
   }
-  if (coat.edgeShade > 0) {
+  if (coat.rimLight || coat.edgeShade > 0) {
     ctx.save();
-    ctx.strokeStyle = `rgba(70,48,36,${coat.edgeShade * 0.85})`;
+    ctx.strokeStyle = coat.rimLight ?? `rgba(70,48,36,${coat.edgeShade * 0.85})`;
     ctx.lineWidth = 1.3;
     ctx.lineJoin = 'round';
     ctx.stroke(tailPath);

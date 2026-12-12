@@ -229,6 +229,9 @@ export class Brain {
   private exprOverride: { expr: Expression; until: number } | null = null;
   private blushTarget = 0;
   private nextMicro = 2;
+  private nextResettleAt = 6;
+  private nextShakeAt = 0;
+  private nextDream = 0;
   private nextWorkGesture = rand(4, 8);
   private lastWorkGestureAt = -Infinity;
   private lastWorkGlanceAt = -Infinity;
@@ -334,12 +337,11 @@ export class Brain {
   private sessionKeys = 0;
   private backTimes: number[] = [];
   private lastStampAt = -99;
-  private stampAt = -1;
   private facepawCd = 0;
   private concernShown = false;
   private fireflyKeys = 0;
   private swatCd = 0;
-  private pendingPop: { f: import('./fx').Firefly; t: number } | null = null;
+  private pendingPop: import('./fx').Firefly | null = null;
   private typingDay = this.dayKey();
   private typingToday = 0;
   private typingRecent = '';
@@ -603,12 +605,14 @@ export class Brain {
 
   /** 接过演出镜像，或把同一只猫更新为新外观，保留正在进行的互动。 */
   adoptRenderer(renderer: PetRenderer, pet = this.pet) {
+    this.pendingPop = null;
     this.renderer = renderer;
     this.pet = pet;
   }
 
   /** 换班完成后热切换角色定义、渲染器和声音。 */
   swapPet(pet: PetDefinition, renderer: PetRenderer, voice: PetVoice, facing: 1 | -1) {
+    this.pendingPop = null;
     this.pet = pet;
     this.renderer = renderer;
     this.voice = voice;
@@ -1027,6 +1031,8 @@ export class Brain {
     this.checkPerchAway(dt);
     s.ledge = this.world.onLedge;
     s.windowSlip = this.world.windowSlip;
+    s.touchdownIn = s.activity === 'falling' ? this.world.dropTimeLeft
+      : s.activity === 'pounce' ? this.pounce.dur - s.activityTime : undefined;
     this.updateLeapPose(dt);
     s.peek = s.activity === 'peek' && (this.peekPhase === 'in' || this.peekPhase === 'watch' || this.peekPhase === 'retreat') ? this.peekSide : 0;
     if (!this.focusModeEnabled && !this.cup && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing && !this.working &&
@@ -1071,20 +1077,6 @@ export class Brain {
     if (s.activity !== 'typing') s.doze = Math.max(0, s.doze - dt * 2);
     this.swatCd -= dt;
     this.facepawCd -= dt;
-    if (this.pendingPop) {
-      this.pendingPop.t -= dt;
-      if (this.pendingPop.t <= 0) {
-        this.fx.popFirefly(this.pendingPop.f);
-        this.sfx('pop');
-        this.pendingPop = null;
-      }
-    }
-    if (this.stampAt >= 0 && s.time >= this.stampAt) {
-      this.stampAt = -1;
-      const paw = this.renderer.anchors.head;
-      this.fx.emit('pawprint', paw.x + s.facing * 26, GROUND_Y - 10);
-      this.sfx('land', { intensity: 0.12 });
-    }
 
     let purr = 0;
     let warmth = 0;
@@ -1104,6 +1096,22 @@ export class Brain {
     if (this.exprOverride && s.time > this.exprOverride.until) this.exprOverride = null;
   }
 
+  /** 与本帧画出的爪垫同步，打断动作时不再补发特效。 */
+  resolvePawContact() {
+    const contact = this.renderer.pawContact;
+    if (!contact || this.state.activity !== 'typing') return;
+    if (contact.kind === 'stamp') {
+      this.fx.emit('pawprint', contact.x, contact.y);
+      this.sfx('land', { intensity: 0.12 });
+    } else if (this.pendingPop) {
+      if (this.pendingPop.life > 0 && Math.hypot(contact.x - this.pendingPop.x, contact.y - this.pendingPop.y) < 9) {
+        this.fx.popFirefly(this.pendingPop);
+        this.sfx('pop');
+      }
+      this.pendingPop = null;
+    }
+  }
+
   // ───────────────────────────── 行为切换 ─────────────────────────────
 
   private get personality() {
@@ -1113,6 +1121,7 @@ export class Brain {
   private go(a: Activity) {
     const s = this.state;
     const prev = s.activity;
+    if (a !== 'typing') this.pendingPop = null;
     this.manualSleep = false;
     if (a !== 'walk') {
       this.workStroll = null;
@@ -1202,6 +1211,7 @@ export class Brain {
         break;
       case 'sleep':
         this.sleepStir = 0;
+        this.nextDream = rand(7, 14);
         this.blanket = null;
         this.duration = rand(60, 180);
         s.expression = 'asleep';
@@ -2063,6 +2073,11 @@ export class Brain {
     } else {
       this.walkPause = rand(0.9, 2.2);
       this.walkPauseLook = chance(0.5) ? null : { x: PET_X + rand(-220, 220), y: GROUND_Y - rand(60, 220) };
+      if (!this.afterWalk && !this.seeking && !this.working) {
+        this.walkPauseLook ??= this.input.cursorKnown && this.cursorDistance() < 900
+          ? { ...this.input.cursor } : { x: PET_X - dir * 140, y: GROUND_Y - 170 };
+        this.renderer.trigger('listen');
+      }
     }
     this.nextWalkPause = rand(3.5, 8);
   }
@@ -2085,10 +2100,18 @@ export class Brain {
         if (!this.working) this.nextMicro -= dt;
         if (!this.working && this.nextMicro <= 0) {
           this.nextMicro = rand(1.5, 4);
-          const micro = weightedPick({ earTwitch: 3, tailFlick: 3, headTilt: 1.5, blep: 0.5, shake: 0.3, meow: 0.4 } as const);
+          const settled = t > 1.2 && !watching && !this.renderer.poseInMotion;
+          const shift = settled && this.duration - t > 1.15 && s.time >= this.nextResettleAt;
+          const shake = settled && this.duration - t > 0.8 && this.needs.energy > 30 && s.time >= this.nextShakeAt;
+          const micro = weightedPick({ earTwitch: 3, tailFlick: 3, headTilt: 1.5, blep: 0.5,
+            resettle: shift ? 5 : 0, shake: shake ? 1.4 : 0, meow: 0.4 } as const);
           this.renderer.trigger(micro);
           if (micro === 'meow') this.sfx('meow');
-          else if (micro === 'shake') this.sfx('jingle');
+          else if (micro === 'resettle') this.nextResettleAt = s.time + rand(15, 32);
+          else if (micro === 'shake') {
+            this.nextShakeAt = s.time + rand(35, 70);
+            this.sfx('jingle');
+          }
         }
         if (t > this.duration) this.decide();
         break;
@@ -2193,6 +2216,11 @@ export class Brain {
         }
         break;
       case 'sleep':
+        this.nextDream -= dt;
+        if (this.nextDream <= 0 && !this.sleepStir && !this.input.pointerDown) {
+          this.nextDream = rand(13, 29);
+          this.renderer.trigger('dream');
+        }
         this.nextZ -= dt;
         if (this.nextZ <= 0 && !this.working) {
           this.nextZ = rand(2.6, 3.9);
@@ -2338,7 +2366,7 @@ export class Brain {
         s.facing = p.to >= p.from ? 1 : -1;
         if (k >= 1) {
           s.airborne = 0;
-          this.renderer.trigger('land');
+          this.renderer.trigger('land', 4 * p.height / p.dur);
           this.sfx('land', { intensity: 0.4 });
           this.fx.burst('dust', PET_X, GROUND_Y - 2, 5, 60);
           const hit = this.input.hover !== null || this.cursorDistance() < 90;
@@ -2581,7 +2609,7 @@ export class Brain {
       return;
     }
     if (this.state.activity !== 'falling') return;
-    this.renderer.trigger('land');
+    this.renderer.trigger('land', impact);
     if (this.knocked?.reason === 'gone') {
       if (!this.knocked.quiet && !this.working) this.sfx('land', { intensity: 0.3 });
       this.go('idle');
@@ -2655,6 +2683,7 @@ export class Brain {
       // 离开几帧又回来算同一次接触，不重播入场，也不把移入的那一大步当成挠动。
       const sliding = crown !== null && this.crownAway === 0 && s.activityTime > 0 && moved < 80 && dt > 0;
       this.crownAway = crown === null ? this.crownAway + dt : 0;
+      touch.away = this.crownAway;
       const holding = this.crownAway <= 0.18;
       touch.settle = damp(touch.settle, holding ? 1 : 0, holding ? 2.8 + this.personality.clinginess : 5.5, dt);
       if (crown !== null) touch.side = damp(touch.side, crown, 15, dt);
@@ -2868,7 +2897,6 @@ export class Brain {
       if (inp.enter > 0 && s.time - this.lastStampAt > 0.45) {
         this.lastStampAt = s.time;
         this.renderer.trigger('stamp');
-        this.stampAt = s.time + 0.16;
       }
       // 狂按退格：捂眼睛
       for (let i = 0; i < inp.back; i++) this.backTimes.push(s.time);
@@ -2919,15 +2947,15 @@ export class Brain {
       return;
     }
     // 伸爪拍够得着的萤火虫
-    if (this.swatCd <= 0 && s.doze < 0.3 && !this.pendingPop) {
+    if (this.swatCd <= 0 && s.time - this.lastStampAt > 0.4 && s.doze < 0.3 && !this.pendingPop) {
       const reachX = PET_X + s.facing * 14;
       const reachY = GROUND_Y - 70;
       const f = this.fx.fireflies.find((ff) => ff.popping === 0 && Math.hypot(ff.x - reachX, ff.y - reachY) < 72);
       if (f) {
         this.swatCd = rand(0.8, 1.6);
         s.facing = f.x >= PET_X ? 1 : -1;
-        this.renderer.swat(f.x, f.y);
-        this.pendingPop = { f, t: 0.13 };
+        this.renderer.swat(f.x, f.y, f);
+        this.pendingPop = f;
       }
     }
   }
@@ -3084,7 +3112,7 @@ export class Brain {
     if (k >= 1) {
       this.state.airborne = 0;
       this.hop = null;
-      this.renderer.trigger('land');
+      this.renderer.trigger('land', 4 * hp.h / hp.dur);
       this.sfx('land', { intensity: 0.2 });
     }
   }
@@ -4962,7 +4990,6 @@ export class Brain {
     // 打字时获准的短途由 updateWorkCompany 逐帧检查目标和输入。
     if (this.workStroll || (a === 'prepLeap' && this.leapPlan?.workBoarding)) return;
     if (a === 'typing' || a === 'facepaw') {
-      this.stampAt = -1;
       this.pendingPop = null;
       this.go('loaf');
       return;

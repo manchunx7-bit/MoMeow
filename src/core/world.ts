@@ -121,6 +121,22 @@ export class World {
     return this.falling;
   }
 
+  /** 拖放后预测前爪还要多久碰到支撑面，只用于摆姿势，落点仍由实际碰撞决定。 */
+  get dropTimeLeft() {
+    if (!this.falling || this.vy <= 0 || this.leaping || this.slipFromY !== null) return Infinity;
+    const timeTo = (y: number, left: number, right: number) => {
+      const dy = y - this.petScreenY;
+      if (dy < 0) return Infinity;
+      const t = (Math.sqrt(this.vy ** 2 + 2 * GRAVITY * dy) - this.vy) / GRAVITY;
+      const x = this.petScreenX + this.vx * (1 - Math.exp(-0.8 * t)) / 0.8;
+      return x >= left && x < right ? t : Infinity;
+    };
+    const w = this.fg;
+    let left = this.perchable(w) ? timeTo(w.y, w.x + 24, w.x + w.w - 24) : Infinity;
+    for (const m of this.monitors) left = Math.min(left, timeTo(m.y + m.h, m.x, m.x + m.w));
+    return left;
+  }
+
   /** 窗沿踩空的动作进度。下落距离随时间平方增长，开方得到均匀的动画节奏。 */
   get windowSlip(): number | null {
     if (this.slipFromY === null) return null;

@@ -73,9 +73,36 @@ function checkGaitHandoffs(base: PetState, check: Check) {
   }
 }
 
+function checkTailFlick(base: PetState, check: Check) {
+  const r = new SumiRenderer();
+  const state: PetState = { ...base, activity: 'idle', expression: 'neutral', facing: -1, moveSpeed: 0 };
+  const { tailPts } = (r as unknown as { g: { tailPts: Vec2[] } }).g;
+  const tip = tailPts[tailPts.length - 1];
+  const step = () => {
+    state.time += 1 / 60;
+    state.activityTime += 1 / 60;
+    r.update(1 / 60, state);
+  };
+  for (let i = 0; i < 45; i++) step();
+  r.trigger('tailFlick');
+  let speed = 0, peak = 0, change = 0, lively = 0;
+  for (let i = 0; i < 60; i++) {
+    const { x, y } = tip;
+    step();
+    const next = Math.hypot(tip.x - x, tip.y - y);
+    peak = Math.max(peak, next);
+    change = Math.max(change, Math.abs(next - speed));
+    speed = next;
+    if (r.gestureInMotion) lively++;
+  }
+  check('甩尾有抬速和收势，结束后恢复静息', peak > 2 && change < 5 && lively >= 40 && !r.gestureInMotion,
+    `尾尖相邻帧位移差最大 ${change.toFixed(2)}`);
+}
+
 /** Watch the real controller, window position and final rendered legs on the same tick. */
 export function checkWalking(brain: Brain, world: World, renderer: unknown, tick: (dt: number) => void, check: Check, pace: () => number) {
   checkStrideRhythm(check);
+  checkTailFlick(brain.state, check);
   checkGaitHandoffs(brain.state, check);
   const r = renderer as Inspection;
   const controller = brain as unknown as { go(a: 'walk' | 'idle'): void; duration: number; presetWalk: number; nextWalkPause: number; walkPause: number };
@@ -95,13 +122,15 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
     const picture = poseContinuity(r);
     let slip = 0, checkedFrames = 0, minSupport = 4;
     let paused = false, resumed = false, landings = 0;
-    let settlingFrames = 0, slowSettlingFrames = 0;
+    let settlingFrames = 0, slowSettlingFrames = 0, calmFrames = 0;
     // Use two frame cadences so sampling a phase boundary is not required for a planted foot.
     const dt = dir < 0 ? 1 / 30 : 1 / 120;
     for (let i = 0; i < 11 / dt; i++) {
       if (i === Math.round(2 / dt)) controller.walkPause = 1.5;
       if (brain.state.activity === 'idle') controller.duration = 100;
       tick(dt);
+      // 坐定后偶尔眨眼、甩尾会短暂升帧，不能只采最后一帧。
+      if (i * dt > 10 && brain.state.activity === 'idle' && r.profile === 0 && pace() <= PACE.calm) calmFrames++;
       if (brain.state.activity === 'idle' && r.profile > 0.02) {
         settlingFrames++;
         if (pace() < PACE.lively) slowSettlingFrames++;
@@ -133,7 +162,7 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
       if (r.profile < 0.99) picture.sample();
     }
     const label = dir > 0 ? '向右' : '向左';
-    check(`${label}停步后收爪坐定才降帧`, settlingFrames > 5 && slowSettlingFrames === 0 && pace() <= PACE.calm);
+    check(`${label}停步后收爪坐定才降帧`, settlingFrames > 5 && slowSettlingFrames === 0 && calmFrames > 0);
     check(`${label}起停和坐回时，承重脚留在落点`, checkedFrames > 80 && landings >= 8 && minSupport >= 2 && slip < 0.05, `最大偏移 ${slip.toFixed(3)} px · 落脚 ${landings} · 最少支撑 ${minSupport} · 帧 ${checkedFrames}`);
     // Bounds from the preferred side-view cycle, sampled at pickup, passing and push-off.
     check(`${label}四爪轮流抬起，前肘舒展、后膝有弧度`, lifted.size === 4 && peakElbow > 20 && peakElbow < 38 && peakStifle > 55 && peakStifle < 92,

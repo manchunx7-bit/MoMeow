@@ -154,6 +154,7 @@ export interface CoatMarkings {
         smudge?: boolean;
       };
   tabby?: {
+    crown?: 'petals' | 'tiger' | 'marble';
     color: string;
     softColor?: string;
     style: 'mackerel' | 'classic' | 'capOnly';
@@ -176,6 +177,8 @@ export interface CoatMarkings {
 }
 
 export interface Coat {
+  /** 深色毛在深色桌面上的冷色轮廓光。 */
+  rimLight?: string;
   build?: Partial<Build>;
   /** 胸前奶毛颜色 */
   bib?: string;
@@ -206,6 +209,7 @@ export interface Coat {
     /** 面罩以口鼻为中心，向外渐隐 */
     mask: readonly [string, string, string];
     maskRadius: number;
+    maskWidth?: number;
     /** 耳廓颜色 */
     ear: string;
     /** 设了就只染耳尖：从耳尖到这个比例处渐隐（0~1） */
@@ -220,6 +224,7 @@ export interface Coat {
   lidEdge: string;
   /** 笑眼的弧线 */
   eyeLine: string;
+  rightIris?: readonly [string, string, string];
   iris: readonly [string, string, string];
   pupil: string;
   nose: string;
@@ -262,10 +267,12 @@ export interface Coat {
 export const SUMI_COAT: Coat = {
   // 线条腿（参考 KuroCat）：前腿用渐隐的线暗示，后脚藏在身体后面（其他画法见 Build.seat）
   build: {
-    seat: 'lines', eyeSparkle: 'soft', eyeY: 1, lidRest: 0.085, pupilBias: 0.12,
-    earRound: 0.35, earRestBias: -0.04, muzzlePuff: true, freckles: true,
+    seat: 'lines', eyeSparkle: 'soft', eyeY: 1.6, lidRest: 0.11, pupilBias: 0.16,
+    headScale: 1.035, eyeSize: 1.07, eyeSpread: 0.46, cheekFluff: 0.72,
+    earRound: 0.38, earRestBias: -0.04, muzzlePuff: true, freckles: true, blushBase: 0.18,
   },
-  crownSheen: 'rgba(176,190,220,0.18)',
+  rimLight: 'rgba(168,183,237,0.36)',
+  crownSheen: 'rgba(166,178,236,0.23)',
   body: { front: [0x525369, 0x272837, 0x171722], side: [0x49485a, 0x32303e, 0x232330] },
   torso: ['#454353', '#33303e', '#292734'],
   underside: ['rgba(95,82,104,0.08)', 'rgba(110,95,119,0.38)', 'rgba(104,88,114,0.18)'],
@@ -283,7 +290,7 @@ export const SUMI_COAT: Coat = {
   lid: '#1d1c26',
   lidEdge: '#34323f',
   eyeLine: '#e5b36b',
-  iris: ['#fff2b2', '#edac46', '#9d5c2c'],
+  iris: ['#fff5b2', '#ffb637', '#994722'],
   irisAccent: 'rgba(255,237,168,0.76)',
   pupil: '#0a0a0d',
   nose: '#f1a0ac',
@@ -369,8 +376,9 @@ export const SIAMESE_BLUE: Coat = {
 export const SIAMESE_KITTEN: Coat = {
   ...SIAMESE_SEAL,
   build: {
-    headScale: 1.16, bodyH: 0.86, bodyW: 1.12, eyeSize: 1.2, eyeSpread: 0.47, eyeY: 4, pupilBias: 0.32, glossyEyes: true,
-    cheekFluff: 1.7, chestTuft: true, earTufts: true, cowlick: true, blushBase: 0.42, lidRest: 0.22, seat: 'lines', pawScale: 1.12, muzzleScale: 0.82,
+    headScale: 1.12, bodyH: 0.88, bodyW: 1.08, eyeSize: 1.14, eyeSpread: 0.455, eyeY: 2.5, pupilBias: 0.24, glossyEyes: true,
+    cheekFluff: 0.85, chestTuft: true, earTufts: true, cowlick: true, blushBase: 0.50, lidRest: 0.22, seat: 'lines', pawScale: 1.12, muzzleScale: 0.92,
+    earScale: 1.05, earWidth: 0.54, earSpread: 0.65, earRound: 0.35, headTiltBias: -0.055,
     blushHatch: true, bowTails: true,
   },
   crownSheen: 'rgba(255,254,250,0.48)',
@@ -388,20 +396,20 @@ export const SIAMESE_KITTEN: Coat = {
   toeLine: { near: 'rgba(80,50,36,0.45)', far: 'rgba(80,50,36,0.3)' },
   pawLine: 'rgba(255,240,225,0.45)',
   tail: { seated: 0x7a5646, seatedRoot: 0xe9d6bb, side: [0x6e4c3d, 0xa07c64, 0xe2cdb0] },
-  feet: { front: [0xf1e2cc, 0xd2b294, 0xa88468], side: [0xe8d5bb, 0xc4a284, 0x9a785f] },
+  feet: { front: [0xf1e2cc, 0xa5745d, 0x815242], side: [0xe8d5bb, 0xc4a284, 0x9a785f] },
   points: {
-    mask: ['rgba(138,94,70,0.58)', 'rgba(168,122,92,0.28)', 'rgba(195,152,120,0)'],
-    maskRadius: 27,
-    ear: '#7a5646',
-    earFade: 0.8,
-    stockings: 'none',
+    mask: ['rgba(117,75,63,0.78)', 'rgba(158,112,92,0.48)', 'rgba(195,152,120,0)'],
+    maskRadius: 40, maskWidth: 1.22,
+    ear: '#70473d',
+    earFade: 1,
+    stockings: 'rgba(115,71,59,0.46)',
   },
   earRim: 'rgba(255,255,255,0.18)',
   innerEar: ['#f2a6b4', 'rgba(240,160,175,0.5)'],
   lid: '#ead8bf',
   lidEdge: 'rgba(120,88,70,0.55)',
   eyeLine: '#5a3e30',
-  iris: ['#f2fcff', '#62c3f5', '#1f5fc2'],
+  iris: ['#d5ffff', '#55d3eb', '#1651a2'],
   irisAccent: 'rgba(182,238,255,0.62)',
   gloss: {
     top: 'rgba(12,32,84,0.34)',
@@ -409,9 +417,9 @@ export const SIAMESE_KITTEN: Coat = {
     rim: 'rgba(18,52,118,0.42)',
   },
   pupil: '#0d1430',
-  nose: '#e98e9e',
+  nose: '#ffc0b8',
   noseShade: '#c6677a',
-  mouthLine: 'rgba(110,70,58,0.75)',
+  mouthLine: 'rgba(65,37,42,0.90)',
   whisker: 'rgba(255,255,255,0.85)',
   bean: '#f59fb2',
   edgeShade: 0.11,
@@ -430,6 +438,7 @@ const rgbHex = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`
 export function cardboardThemeFromCoat(coat: Coat): CardboardTheme {
   const pupilBias = coat.build?.pupilBias ?? 0;
   const eyeGlow = hexToRgbTuple(coat.iris[1]);
+  const rightEye = coat.rightIris && { glow: hexToRgbTuple(coat.rightIris[1]), iris: coat.rightIris };
   const earSides = coat.earColors;
   if (coat.edgeShade === 0) {
     // 黑猫：耳、尾、手臂沿用墨丸的暗色；穿白袜的（如奶牛猫）探出来的爪子用脚掌颜色。
@@ -440,6 +449,7 @@ export function cardboardThemeFromCoat(coat: Coat): CardboardTheme {
       earRim: 'rgba(185, 175, 205, 0.28)',
       innerEar: coat.innerEar[0],
       eyeGlow,
+      rightEye,
       iris: coat.iris,
       pupil: coat.pupil,
       pupilBias,
@@ -458,6 +468,7 @@ export function cardboardThemeFromCoat(coat: Coat): CardboardTheme {
     earRim: 'rgba(92, 66, 52, 0.32)',
     innerEar: coat.innerEar[0],
     eyeGlow,
+    rightEye,
     iris: coat.iris,
     pupil: coat.pupil,
     pupilBias,

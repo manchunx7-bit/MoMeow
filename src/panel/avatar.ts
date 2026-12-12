@@ -5,8 +5,10 @@ import { coversHeadTop } from '../pets/sumi/wardrobe';
 import type { PetDefinition, PetState } from '../pets/types';
 import type { PanelState } from './model';
 
-/** Stage-space window shown inside the avatar: centred on the face, a little of the chest below. */
-const FOCUS = { x: PET_X, y: GROUND_Y - 88, half: 68 };
+/** Leave room for ear tips along the curved edge, even for short-legged breeds. */
+function portraitFocus(head: { x: number; y: number }) {
+  return { x: head.x, y: head.y - 7, half: 76 };
+}
 
 function restingPose(): PetState {
   return {
@@ -35,13 +37,13 @@ function restingPose(): PetState {
 
 /** One settled, still frame of a pet — used for the small faces in the pet list. */
 export function paintStill(canvas: HTMLCanvasElement, pet: string | PetDefinition, fullBody = false) {
-  const size = Math.round(canvas.clientWidth * Math.min(3, devicePixelRatio || 1)) || (fullBody ? 180 : 72);
+  const size = Math.round((canvas.clientWidth || (fullBody ? 180 : 72)) * Math.min(3, Math.max(2, devicePixelRatio || 1)));
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const renderer = (typeof pet === 'string' ? getPet(pet) : pet).createRenderer();
   const pose = restingPose();
   for (let n = 0; n < 40; n++) renderer.update(1 / 60, pose);
-  const focus = fullBody ? { x: PET_X, y: GROUND_Y - 78, half: 94 } : FOCUS;
+  const focus = fullBody ? { x: PET_X, y: GROUND_Y - 78, half: 94 } : portraitFocus(renderer.anchors.head);
   const k = size / (focus.half * 2);
   ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.translate(focus.half - focus.x, focus.half - focus.y);
@@ -67,7 +69,7 @@ export function makeAvatar(canvas: HTMLCanvasElement) {
     const item = pose.wardrobe?.item;
     const focus = (item === 'halo' || coversHeadTop(item))
       ? { x: renderer.anchors.head.x, y: renderer.anchors.head.y - 22, half: 76 }
-      : FOCUS;
+      : portraitFocus(renderer.anchors.head);
     const k = canvas.width / (focus.half * 2);
     ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.translate(focus.half - focus.x, focus.half - focus.y);

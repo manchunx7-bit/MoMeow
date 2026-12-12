@@ -680,6 +680,7 @@ async function main() {
       overlayStale = false;
     }
     renderer.update(dt, brain.state, groundDx);
+    brain.resolvePawContact();
     fx.update(dt);
 
     const dpr = window.devicePixelRatio || 1;
@@ -714,7 +715,8 @@ async function main() {
       local.x > -NEAR && local.x < STAGE_W + NEAR && local.y > -NEAR && local.y < STAGE_H + NEAR;
     // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || renderer.poseInMotion), userIdle);
+    const gesture = userIdle < AWAY.after && renderer.gestureInMotion;
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || renderer.poseInMotion || gesture), userIdle);
     // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
     if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
   };

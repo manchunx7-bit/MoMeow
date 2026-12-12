@@ -273,8 +273,10 @@ function drawPeekHead(ctx: Ctx, box: CardboardBoxView, theme: CardboardTheme) {
     // 发光眼睛，瞳孔随光标移动、靠近时略微放大
     const x = side * 13, y = 6;
     const glow = ctx.createRadialGradient(x, y, 1, x, y, 12.5);
-    glow.addColorStop(0, `rgba(${theme.eyeGlow}, 0.72)`);
-    glow.addColorStop(1, `rgba(${theme.eyeGlow}, 0)`);
+    const eye = side > 0 ? theme.rightEye : undefined;
+    const light = eye?.glow ?? theme.eyeGlow;
+    glow.addColorStop(0, `rgba(${light}, 0.72)`);
+    glow.addColorStop(1, `rgba(${light}, 0)`);
     ctx.save();
     ctx.beginPath();
     ctx.rect(-40, 0, 80, 12);
@@ -284,9 +286,10 @@ function drawPeekHead(ctx: Ctx, box: CardboardBoxView, theme: CardboardTheme) {
     ctx.translate(x, y);
     ctx.scale(1, pupilScaleY);
     const iris = ctx.createRadialGradient(0, -1, 0.5, 0, 0, 6.8);
-    iris.addColorStop(0, theme.iris[0]);
-    iris.addColorStop(0.55, theme.iris[1]);
-    iris.addColorStop(1, theme.iris[2]);
+    const colors = eye?.iris ?? theme.iris;
+    iris.addColorStop(0, colors[0]);
+    iris.addColorStop(0.55, colors[1]);
+    iris.addColorStop(1, colors[2]);
     oval(ctx, 0, 0, 6.5, 5, iris, -side * 0.11);
     oval(ctx, gazeX, gazeY, pupilRx, 4, theme.pupil);
     if (box.blink < 0.5) {

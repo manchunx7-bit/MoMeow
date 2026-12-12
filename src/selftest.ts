@@ -35,6 +35,7 @@ import { sprintProbe } from './selftest/sprint';
 import { checkChaseEdges } from './selftest/chase-edges';
 import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
+import { checkMotion } from './selftest/motion';
 import { checkWalkStretch } from './selftest/walk-stretch';
 import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
@@ -175,6 +176,7 @@ async function run() {
   if (scenario === 'walk-stretch') checkWalkStretch(brain, world, renderer, tick, check);
 
   if (scenario === 'basic') {
+    withSeed(1212, () => checkMotion(brain.state, check));
     await wait(1000); // 打招呼
     await step('戳一下', () => brain.poke('head'), 600);
     await step('连戳', () => [1, 2, 3, 4, 5].forEach(() => brain.poke('body')), 2500);
