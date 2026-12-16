@@ -3,6 +3,7 @@
  * 浏览器打开 http://127.0.0.1:1420/selftest.html ，看控制台输出。
  *   ?scenario=audio   真实录音、并发触发、静音恢复与呼噜强弱
  *   ?scenario=basic   戳、生气、喂食、睡觉、拎起扔出（默认）
+ *   ?scenario=agent   AI 多会话、授权、修复统计、长任务与钓鱼
  *   ?scenario=walk    起步、途中停稳、恢复、坐回，检查左右落脚与收腿轮廓
  *   ?scenario=walk-stretch  散步中伸懒腰：前爪伸展、脚底接触、收爪接步
  *   ?scenario=nuzzle  停留触发、左右颊接触、转身、移开、戳破、边缘与原地模式
@@ -31,6 +32,7 @@
  *   &end=perch / &end=peek  结束时停在某个状态，方便截图
  */
 import type { Brain } from './core/brain';
+import { AgentWatch, type AgentEvent } from './core/agent';
 import { sprintProbe } from './selftest/sprint';
 import { checkChaseEdges } from './selftest/chase-edges';
 import { checkAudio } from './selftest/audio';
@@ -388,6 +390,49 @@ async function run() {
     check('从任务栏一键触发推水杯', brain.cupPushNow());
     check('自动跳上窗沿后出现水杯', await until(() => world.onLedge && brain.state.activity === 'cupPush' && cupPhase() === 'appear', 5000));
     check('一键推杯完整收尾', await until(() => brain.state.activity === 'idle' && !brain.overlayState.cup && brain.overlayMode === 'off', 12000));
+  }
+
+  if (scenario === 'agent') {
+    const watch = new AgentWatch();
+    const send = (t: number, e: string, args: Partial<AgentEvent> = {}) =>
+      watch.handle({ t, e, c: 'codex', s: 'one', ...args });
+    send(0, 'UserPromptSubmit');
+    send(500, 'PermissionRequest', { tool: 'Bash', id: 'A' });
+    send(600, 'PostToolUse', { tool: 'Bash', id: 'B' });
+    check('同名并行命令不能清掉授权提醒', watch.waiting);
+    check('没有新通知时不催促', !watch.tick(61000).length);
+    send(62000, 'Notification', { n: 'permission_prompt' });
+    check('再次确认等待才升级', watch.tick(62010).some(r => r.kind === 'waiting' && r.level === 2));
+    send(63000, 'PostToolUse', { tool: 'Bash', id: 'A', x: 'test', ok: false });
+    check('对应工具完成后解除提醒', !watch.waiting);
+    send(65000, 'PostToolUse', { id: 'C', x: 'test', ok: true });
+    send(66000, 'PostToolUse', { id: 'D', x: 'test', ok: true });
+    for (let i = 0; i < 2; i++) send(67000, 'PostToolUse', { id: 'E', x: 'commit', ok: true });
+    send(72000, 'Stop');
+    const stats = watch.drainStats();
+    check('连续通过只修复一次，重复回调只盖章一次', stats?.fixes === 1 && stats.commits === 1 && stats.toolCalls === 5);
+    check('小票分开计算确认等待和工作时间', stats?.tasks === 1 && stats.waitSeconds === 62 && stats.workSeconds === 11);
+    check('结束后的迟到事件不重启任务', !send(73000, 'PreToolUse', { k: 'edit' }).length && !watch.busy);
+    send(80000, 'UserPromptSubmit');
+    send(81000, 'UserPromptSubmit', { s: 'two' });
+    check('多个长任务只下一竿', watch.tick(270000).filter(r => r.kind === 'longTask').length === 1);
+    check('取消另一会话不影响钓鱼', !send(271000, 'SessionEnd', { s: 'two' }).length);
+    check('新一轮开始时取消旧任务的鱼竿', send(272000, 'UserPromptSubmit').some(r => r.kind === 'cancelFishing'));
+    Object.assign(brain.settings, { quiet: false, roam: false, perch: true, sound: false });
+    fake.setHidden(false);
+    fake.win.w = 420;
+    fake.move(230, 304);
+    world.setPetX(440);
+    await wait(300);
+    brain.agentReact({ kind: 'longTask', client: 'codex' });
+    brain.agentReact({ kind: 'cancelFishing', client: 'codex' });
+    check('起跳后取消任务，落地不再钓鱼', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+    brain.agentReact({ kind: 'longTask', client: 'codex' });
+    check('新任务下竿', await until(() => brain.state.fishing?.phase === 'wait', 6500));
+    await wait(18000);
+    check('任务未结束时保持等待', brain.state.fishing?.phase === 'wait');
+    brain.agentReact({ kind: 'done', client: 'codex', seconds: 220, failed: true, fishing: true });
+    check('失败后钓起 bug', await until(() => brain.state.fishing?.phase === 'bite' && brain.state.fishing.prize === 'bug', 2500));
   }
 
   if (scenario === 'fishing') {

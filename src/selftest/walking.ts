@@ -57,6 +57,27 @@ function checkGaitHandoffs(base: PetState, check: Check) {
       }
     };
     step('idle', 0, 1);
+    step('walk', 0, 1.2);
+    const pivot = poseContinuity(r);
+    let support = 4, spread = 0, front = 0;
+    state.facing = -1;
+    for (let i = 0; i < fps; i++) {
+      state.time += 1 / fps;
+      state.activityTime += 1 / fps;
+      r.update(1 / fps, state, 0);
+      if (r.profile < 0.55) {
+        pivot.sample();
+        support = Math.min(support, r.g.legs.filter(l => l.planted).length);
+        if (r.profile < 0.10) {
+          front++;
+          for (const leg of r.g.legs) spread = Math.max(spread, Math.abs(leg.foot.x));
+        }
+      }
+    }
+    check(`${fps} fps 原地掉头时收爪换重，保持站立`,
+      front > 0 && r.bodySide === -1 && r.sitting === 0 && support >= 2 && spread < 43 && pivot.result.peakDetached < 12,
+      `支撑 ${support}，正面最大爪距 ${spread.toFixed(1)}，游离面积 ${pivot.result.peakDetached}`);
+    step('idle', 0, 2);
     step('walk', 84, 1.8);
     let reach = 0;
     step('walk', -84, 1.7, () => {

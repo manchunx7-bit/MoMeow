@@ -213,7 +213,7 @@ function drawYarn(ctx: CanvasRenderingContext2D, y: YarnOverlayState) {
   ctx.restore();
 }
 
-function drawCup(ctx: CanvasRenderingContext2D, cup: CupOverlayState) {
+export function drawCup(ctx: CanvasRenderingContext2D, cup: CupOverlayState) {
   if (cup.phase === 'shatter') {
     drawCupShards(ctx, cup);
     return;

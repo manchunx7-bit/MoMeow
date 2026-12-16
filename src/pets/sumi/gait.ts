@@ -22,15 +22,16 @@ export function walkingCarriage(phase: number, amount: number) {
   const stride = phase * TAU;
   const beat = stride * 2;
   // Weight rolls from one shoulder to the other, peaking just after touchdown.
-  const load = 0.5 + 0.5 * Math.cos(beat - 1.65);
+  const load = Math.cos(beat - 1.36);
   const reach = Math.cos(beat - 0.86);
   const side = Math.sin(stride - 0.5);
   return {
-    forward: amount * (1.1 + 3.0 * reach + 0.65 * side),
-    down: amount * (1.6 + 1.85 * Math.sin(beat - 0.24) + 0.55 * side),
-    pitch: amount * (-0.031 + 0.055 * Math.sin(beat + 0.26) + 0.015 * side),
+    heave: amount * (1.68 * load - 0.4),
+    forward: amount * (1.1 + 3.6 * reach + 0.65 * side),
+    down: amount * (1.6 + 2.48 * Math.cos(beat - 1.63) + 0.55 * side),
+    pitch: amount * (-0.031 + 0.06 * Math.sin(beat + 0.26) + 0.015 * side),
     turn: amount * (0.11 * side + 0.024 * reach),
-    shoulderY: amount * (3.5 * load - 1.0),
+    shoulderY: amount * (1.85 * load + 0.68),
   };
 }
 

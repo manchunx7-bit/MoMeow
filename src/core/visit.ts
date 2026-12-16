@@ -153,10 +153,11 @@ function sampleVisit(
   residentId: string,
   guestId: string,
   muted: boolean,
+  agent = false,
 ): VisitFrame {
   if (style === 'fishSnatch') return sampleFishSnatch(tRaw, dir, residentId, guestId, muted);
   if (style === 'playPoke') return samplePlayPoke(tRaw, dir, residentId, guestId, muted);
-  return sampleCozyLoaf(tRaw, dir, residentId, guestId, muted);
+  return sampleCozyLoaf(tRaw, dir, residentId, guestId, muted, agent);
 }
 
 /** 串门剧本一：大橘路过顺走小鱼干，在岗猫原地炸毛 */
@@ -453,6 +454,8 @@ function sampleCozyLoaf(
   _residentId: string,
   guestId: string,
   muted: boolean,
+  /** AI 陪写代码：AI 开了子代理，帮手过来一起盯，台词换成这一套 */
+  agent = false,
 ): VisitFrame {
   const t = clamp(tRaw, 0, visitDuration('cozyLoaf'));
   const guestName = getPet(guestId).name;
@@ -486,7 +489,7 @@ function sampleCozyLoaf(
 
   if (t >= 4.4 && t < 7.0) {
     rBubble = {
-      text: muted ? '💤♥' : '一起摸鱼好暖和～',
+      text: muted ? '💤♥' : agent ? '来得正好，一起盯着它～' : '一起摸鱼好暖和～',
       tone: 'sweet',
       shake: 0,
       alpha: bubbleAlpha(t, 4.4, 7.0),
@@ -543,14 +546,14 @@ function sampleCozyLoaf(
 
   if (t >= 1.25 && t < 2.95) {
     gBubble = {
-      text: muted ? '🐾♥' : `${guestName}路过来贴贴～`,
+      text: muted ? '🐾♥' : agent ? `听说 AI 开分身了？${guestName}来帮忙盯！` : `${guestName}路过来贴贴～`,
       tone: 'sweet',
       shake: 0,
       alpha: bubbleAlpha(t, 1.25, 2.95),
     };
   } else if (t >= 8.05 && t < 9.75) {
     gBubble = {
-      text: muted ? '👋' : '我先回工位啦，待会见～',
+      text: muted ? '👋' : agent ? '分身交给你看啦，我回去咯～' : '我先回工位啦，待会见～',
       tone: 'sweet',
       shake: 0,
       alpha: bubbleAlpha(t, 8.05, 9.75),
@@ -648,6 +651,7 @@ export class CatVisit {
     world: World,
     readonly muted: boolean,
     style?: VisitStyle,
+    readonly agent = false,
   ) {
     this.style = style ?? pickVisitStyle();
     this.guestId = pickGuestForStyle(residentId, this.style);
@@ -688,6 +692,7 @@ export class CatVisit {
       dir: this.dir,
       time: this.time,
       muted: this.muted,
+      agent: this.agent,
     };
   }
 }
@@ -698,6 +703,7 @@ interface ActiveVisitCast {
   residentId: string;
   guestId: string;
   dir: 1 | -1;
+  agent: boolean;
   resident: PetRenderer;
   guest: PetRenderer;
   simTime: number;
@@ -726,7 +732,7 @@ export class VisitPlayer {
     }
     const resident = getPet(state.residentId).createRenderer();
     const guest = getPet(state.guestId).createRenderer();
-    const init = sampleVisit(0, state.dir, state.style, state.residentId, state.guestId, state.muted);
+    const init = sampleVisit(0, state.dir, state.style, state.residentId, state.guestId, state.muted, state.agent);
     const guestStepDx = init.guest.state.moveSpeed / 60;
     for (let i = 0; i < 45; i++) {
       resident.update(1 / 60, { ...init.resident.state, time: (i - 45) / 60 }, 0);
@@ -740,6 +746,7 @@ export class VisitPlayer {
       residentId: state.residentId,
       guestId: state.guestId,
       dir: state.dir,
+      agent: state.agent ?? false,
       resident,
       guest,
       simTime: 0,
@@ -765,18 +772,19 @@ export class VisitPlayer {
           dir: cast.dir,
           time: target,
           muted,
+          agent: cast.agent,
         }),
         target,
         muted,
       );
     }
-    let frame = sampleVisit(cast.simTime, cast.dir, cast.style, cast.residentId, cast.guestId, muted);
+    let frame = sampleVisit(cast.simTime, cast.dir, cast.style, cast.residentId, cast.guestId, muted, cast.agent);
     const animCues = ANIM_CUES_BY_STYLE[cast.style];
     while (cast.simTime < target - 1e-5) {
       const prevTime = cast.simTime;
       const stepDt = Math.min(1 / 60, target - cast.simTime);
       cast.simTime += stepDt;
-      frame = sampleVisit(cast.simTime, cast.dir, cast.style, cast.residentId, cast.guestId, muted);
+      frame = sampleVisit(cast.simTime, cast.dir, cast.style, cast.residentId, cast.guestId, muted, cast.agent);
 
       for (const item of animCues) {
         if (prevTime < item.at && cast.simTime >= item.at) {

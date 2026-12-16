@@ -6,6 +6,7 @@ import { CompanionBook } from './core/companion';
 import { Fx } from './core/fx';
 import { ShiftHandover, type HandoverStyle } from './core/handover';
 import { CatVisit, type VisitStyle } from './core/visit';
+import type { AgentReaction } from './core/agent';
 import { DuoMirror, type DuoActor } from './core/duo-mirror';
 import { AWAY, frameRate, maxStep, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
@@ -393,11 +394,12 @@ async function main() {
     } else platform.sendOverlay(brain.overlayState);
     overlayStale = false;
   };
-  const triggerVisit = (style?: VisitStyle): boolean => {
-    if (handover || activeVisit || !brain.canStartVisit()) return false;
+  /** helper：AI 开了子代理，叫个帮手来一起盯（台词不同，不受"自由活动"限制） */
+  const triggerVisit = (style?: VisitStyle, helper = false): boolean => {
+    if (handover || activeVisit || !(helper ? brain.canStartHelperVisit() : brain.canStartVisit())) return false;
     brain.prepareForVisit();
     duoHold = 0;
-    activeVisit = new CatVisit(pet.id, world, brain.settings.muteChat, style);
+    activeVisit = new CatVisit(pet.id, world, brain.settings.muteChat, style, helper);
     visitGuestVoice = getPet(activeVisit.guestId).createVoice(audio);
     visitMirror.clear();
     duo = startDuo(`visit:${activeVisit.id}`, visitMirror.sync(activeVisit.overlay).frame.resident);
@@ -487,6 +489,49 @@ async function main() {
   window.addEventListener('beforeunload', persist);
   if (platform.kind === 'tauri') {
     const { listen } = await import('@tauri-apps/api/event');
+    const { startAgentReceiver } = await import('./agent-receiver');
+    // 换班、串门和拖拽演出期间主猫的大脑暂停：要紧的反应先攒着（同类只留最新），演完再补上。
+    const agentQueue = new Map<string, AgentReaction>();
+    const QUEUEABLE = new Set<AgentReaction['kind']>(['waiting', 'done', 'longTask', 'fail', 'recover', 'commit']);
+    let lastHelperAt = -Infinity;
+    const agentFree = () => !handover && !activeVisit && !world.dragging && brain.state.activity !== 'falling';
+    startAgentReceiver({
+      react(reaction) {
+        if (reaction.kind === 'resume') {
+          agentQueue.delete(reaction.key);
+          return;
+        }
+        if (reaction.kind === 'cancelFishing' || (reaction.kind === 'done' && reaction.fishing)) {
+          agentQueue.delete('longTask');
+          brain.agentReact(reaction);
+          return;
+        }
+        if (reaction.kind === 'helperIn') {
+          // 一轮任务里可能反复开子代理：帮手 3 分钟内只来一次。
+          if (agentFree() && performance.now() - lastHelperAt > 180_000 && triggerVisit('cozyLoaf', true)) {
+            lastHelperAt = performance.now();
+          }
+          return;
+        }
+        if (reaction.kind === 'helperOut') return;
+        if (!agentFree()) {
+          if (QUEUEABLE.has(reaction.kind)) {
+            const key = reaction.kind === 'waiting' ? reaction.key : reaction.kind;
+            agentQueue.delete(key);
+            agentQueue.set(key, reaction);
+          }
+          return;
+        }
+        brain.agentReact(reaction);
+      },
+      stats: (delta) => brain.recordAgentStats(delta),
+      poll() {
+        if (!agentQueue.size || !agentFree()) return;
+        const pending = [...agentQueue.values()];
+        agentQueue.clear();
+        for (const reaction of pending) brain.agentReact(reaction);
+      },
+    });
     const { startChatPetReceiver } = await import('./pets/custom/chat-receiver');
     startChatPetReceiver((profile) => {
       if (handover || activeVisit || press || world.dragging || world.inFlight || !brain.canApplyChatPet) {
@@ -716,7 +761,7 @@ async function main() {
     // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
     const gesture = userIdle < AWAY.after && renderer.gestureInMotion;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || renderer.poseInMotion || gesture), userIdle);
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || fx.hasSeal || renderer.poseInMotion || gesture), userIdle);
     // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
     if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
   };

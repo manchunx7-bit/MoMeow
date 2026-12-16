@@ -115,7 +115,9 @@ export type FishingPrize = 'fish' | 'bug' | 'none' | TreasureId;
 export type AccessoryId =
   | 'christmasHat' | 'roundGlasses' | 'heartGlasses' | 'crown' | 'beret' | 'flowerCrown' | 'witchHat'
   | 'knitBeanie' | 'reindeerAntlers' | 'halo' | 'topHat' | 'partyHat' | 'monocle' | 'headphones' | 'rubberDuck'
-  | 'strawHat' | 'sunglasses' | 'starCharm' | 'sleepCap' | 'festivalBow';
+  | 'strawHat' | 'sunglasses' | 'starCharm' | 'sleepCap' | 'festivalBow'
+  | 'hardHat'
+  | 'workBadge';
 export interface WardrobeState {
   item: AccessoryId | 'focusGlasses' | null;
 }
@@ -333,7 +335,19 @@ export type LineKey =
   | 'heistGuard' // 把假光标拖到角落，得意地守着
   | 'heistCaught' // 偷光标被抓包，呸地吐出来
   | 'gardenPlant' // 种下一棵小嫩芽
-  | 'gardenPick'; // 摘一朵花别在耳边
+  | 'gardenPick' // 摘一朵花别在耳边
+  | 'agentStart' // AI 陪写代码：你刚把任务交给 AI
+  | 'agentWaiting' // AI 停下来等你批准
+  | 'agentDone' // AI 干完了一段较长的活
+  | 'agentFish' // AI 干得久：坐下钓鱼等它
+  | 'agentNag' // 等批准太久：要推杯子了
+  | 'agentFail' // AI 跑的命令连着失败
+  | 'agentFixed' // 连续失败后终于跑通
+  | 'agentCommit' // 给 AI 的提交盖章
+  | 'agentPush' // AI 推送了代码
+  | 'agentInstall' // AI 在装依赖或编译
+  | 'agentCompact' // AI 在压缩上下文
+  | 'agentDoneFail'; // AI 收工了，但最后一条命令是失败的
 
 export type Lines = Record<LineKey, readonly string[]>;
 

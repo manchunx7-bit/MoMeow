@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 device_query = "4"
 tauri-plugin-updater = "2"
 tauri-plugin-autostart = "2"
@@ -36,10 +36,12 @@ strip = true
 windows-version = "0.1"
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_UI_Accessibility",
   "Win32_UI_HiDpi",
+  "Win32_Storage_FileSystem",
   "Win32_UI_Shell",
   "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",

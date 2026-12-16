@@ -45,7 +45,9 @@ export class WalkContacts {
       const f = this.feet[i], to = mark(goals[i].place);
       const distance = Math.abs(to.x - f.x);
       const alreadyLifted = Math.max(0, to.y - f.y);
-      const duration = catchUp || pivoting ? clamp(0.16 + distance * 0.0008, 0.16, 0.23) : clamp(0.17 + distance * 0.0016, 0.17, 0.31);
+      // 原地掉头时先收拢一对对角爪，另一对才来得及在正面之前离地。
+      const duration = pivoting && Math.abs(dx) < 3 * dt ? clamp(0.114 + distance * 0.00065, 0.12, 0.16)
+        : catchUp || pivoting ? clamp(0.16 + distance * 0.0008, 0.16, 0.23) : clamp(0.17 + distance * 0.0016, 0.17, 0.31);
       f.flight = { kind: 'place', t: 0, duration,
         lift: Math.max(0, clamp(distance * 0.21, 2.5, 13) - alreadyLifted), from: { x: f.x, y: f.y, angle: f.angle }, to };
     };

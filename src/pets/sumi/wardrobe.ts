@@ -42,7 +42,7 @@ export interface WardrobeGeo {
 
 const HATS: ReadonlySet<WardrobeItem> = new Set<WardrobeItem>([
   'strawHat', 'sleepCap', 'christmasHat', 'crown', 'beret', 'witchHat', 'flowerCrown',
-  'knitBeanie', 'topHat', 'partyHat', 'rubberDuck', 'reindeerAntlers', 'headphones',
+  'knitBeanie', 'topHat', 'partyHat', 'rubberDuck', 'reindeerAntlers', 'headphones', 'hardHat',
 ]);
 
 /** 会盖住头顶小道具（大橘的小橘子）的配饰 */
@@ -60,6 +60,7 @@ export function drawWardrobe(ctx: CanvasRenderingContext2D, item: WardrobeItem |
     case 'focusGlasses': return drawRoundGlasses(ctx, geo, '#b4883f', 1.7, 'rgba(255,244,214,0.18)');
     case 'heartGlasses': return drawHeartGlasses(ctx, geo);
     case 'starCharm': return; // 挂在项圈上，由渲染器在颈部绘制
+    case 'workBadge': return; // 同上：工牌挂在项圈下
     case 'festivalBow': return drawFestivalBow(ctx, geo);
     case 'monocle': return drawMonocle(ctx, geo);
     case 'halo': return drawHalo(ctx, geo);
@@ -83,6 +84,7 @@ export function drawWardrobe(ctx: CanvasRenderingContext2D, item: WardrobeItem |
     case 'topHat': drawTopHat(ctx); break;
     case 'partyHat': drawPartyHat(ctx, wobble); break;
     case 'rubberDuck': drawRubberDuck(ctx, geo); break;
+    case 'hardHat': drawHardHat(ctx); break;
   }
   ctx.restore();
 }
@@ -912,6 +914,137 @@ export function drawStarCharm(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.arc(-1.6, cy - 1.6, 0.9, 0, TAU);
   ctx.fill();
   ctx.restore();
+}
+
+/** 摸喵工牌：两股挂绳从项圈收到挂扣，卡片随铃铛一起轻轻摆。坐标与 drawStarCharm 相同（身体坐标系）。 */
+export function drawWorkBadge(ctx: CanvasRenderingContext2D, left: Pt, right: Pt, x: number, y: number, swing: number) {
+  ctx.save();
+  // 挂绳
+  ctx.strokeStyle = '#2f6fd6';
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(left.x, left.y);
+  ctx.quadraticCurveTo(lerpNum(left.x, x, 0.6), y + 2, x, y + 3);
+  ctx.quadraticCurveTo(lerpNum(right.x, x, 0.6), y + 2, right.x, right.y);
+  ctx.stroke();
+  ctx.translate(x, y + 3);
+  ctx.rotate(swing * 0.6);
+  // 桌宠实际只有一百来像素高：卡片放大一些才认得出是工牌。
+  ctx.scale(1.35, 1.35);
+  // 金属挂扣
+  ctx.fillStyle = '#c9ced8';
+  ctx.beginPath();
+  ctx.roundRect(-1.6, 0, 3.2, 3, 0.8);
+  ctx.fill();
+  // 卡片
+  const w = 11, h = 13.5, top = 2.6;
+  ctx.fillStyle = 'rgba(30,18,24,0.18)';
+  ctx.beginPath();
+  ctx.roundRect(-w / 2 + 0.6, top + 0.8, w, h, 1.6);
+  ctx.fill();
+  ctx.fillStyle = '#fffdf7';
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, top, w, h, 1.6);
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(-w / 2, top, w, 3.4);
+  ctx.restore();
+  // 证件照：一只小猫头
+  const fy = top + 7.4;
+  ctx.fillStyle = '#3b3340';
+  ctx.beginPath();
+  ctx.arc(-1.9, fy, 2.2, 0, TAU);
+  ctx.moveTo(-3.9, fy - 1.1);
+  ctx.lineTo(-3.6, fy - 3.6);
+  ctx.lineTo(-2.3, fy - 2);
+  ctx.moveTo(0.1, fy - 1.1);
+  ctx.lineTo(-0.2, fy - 3.6);
+  ctx.lineTo(-1.5, fy - 2);
+  ctx.fill();
+  // 名字和编号
+  ctx.fillStyle = 'rgba(59,51,64,0.55)';
+  ctx.fillRect(1.2, fy - 1.6, 3.4, 1);
+  ctx.fillRect(1.2, fy + 0.4, 2.4, 1);
+  ctx.fillStyle = '#2f6fd6';
+  ctx.fillRect(-w / 2 + 1.6, top + h - 2.6, w - 3.2, 1);
+  ctx.strokeStyle = 'rgba(120,100,80,0.35)';
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, top, w, h, 1.6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+const lerpNum = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** 小安全帽：亮黄色硬壳、中脊、宽帽檐，正面贴一枚爪印贴纸。帽子坐标系同 drawBeret。 */
+function drawHardHat(ctx: CanvasRenderingContext2D) {
+  ctx.translate(0, 2);
+  contactShadow(ctx, 0, 3, 30, 6);
+  // 帽檐（前宽后窄）
+  const brim = ctx.createLinearGradient(0, -3, 0, 4);
+  brim.addColorStop(0, '#ffcd38');
+  brim.addColorStop(1, '#d48a0c');
+  ctx.fillStyle = brim;
+  ctx.beginPath();
+  ctx.ellipse(0, 0.5, 31, 4.6, 0, 0, TAU);
+  ctx.fill();
+  // 硬壳
+  const shell = new Path2D();
+  shell.moveTo(-25, 0);
+  shell.bezierCurveTo(-26.5, -17, -15, -25, 0, -25);
+  shell.bezierCurveTo(15, -25, 26.5, -17, 25, 0);
+  shell.quadraticCurveTo(0, 3, -25, 0);
+  shell.closePath();
+  const g = ctx.createRadialGradient(-8, -19, 2, 0, -8, 32);
+  g.addColorStop(0, '#fff6b8');
+  g.addColorStop(0.45, '#ffd02e');
+  g.addColorStop(1, '#e39a0e');
+  ctx.fillStyle = g;
+  ctx.fill(shell);
+  ctx.save();
+  ctx.clip(shell);
+  // 中脊和两条侧筋
+  ctx.fillStyle = 'rgba(255,240,170,0.75)';
+  ctx.beginPath();
+  ctx.roundRect(-3.2, -26, 6.4, 27, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(176,105,0,0.35)';
+  ctx.lineWidth = 1.2;
+  for (const x of [-11, 11]) {
+    ctx.beginPath();
+    ctx.moveTo(x, -21);
+    ctx.quadraticCurveTo(x * 1.25, -9, x * 1.35, 1);
+    ctx.stroke();
+  }
+  // 帽口阴影
+  ctx.fillStyle = 'rgba(140,80,0,0.25)';
+  ctx.fillRect(-26, -3, 52, 4);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(150,90,0,0.55)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke(shell);
+  // 爪印贴纸
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(-14.5, -10, 4.6, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#c84b3e';
+  ctx.beginPath();
+  ctx.ellipse(-14.5, -9, 1.9, 1.5, 0, 0, TAU);
+  for (const [dx, dy] of [[-2.1, -1.4], [-0.8, -2.6], [0.8, -2.6], [2.1, -1.4]]) {
+    ctx.moveTo(-14.5 + dx + 0.7, -10 + dy);
+    ctx.arc(-14.5 + dx, -10 + dy, 0.7, 0, TAU);
+  }
+  ctx.fill();
+  // 高光
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath();
+  ctx.ellipse(-6, -19, 5, 2, -0.35, 0, TAU);
+  ctx.fill();
 }
 
 /* ─────────────── 新增配饰 ─────────────── */

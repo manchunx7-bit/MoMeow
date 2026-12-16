@@ -9,6 +9,7 @@ import type { BooleanSetting, PetAction } from './model';
 import { isTauri } from '../platform';
 import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
 import { customEditorTemplate } from './custom-editor';
+import { agentBuddyTemplate } from './agent-buddy';
 
 export const gauges: { key: keyof Needs; label: string; icon: Icon }[] = [
   { key: 'energy', label: '精力', icon: 'bolt' },
@@ -37,6 +38,8 @@ const ACCESSORY_ICONS: Record<AccessoryId, Icon> = {
   starCharm: 'starCharm',
   sleepCap: 'sleepCap',
   festivalBow: 'bow',
+  hardHat: 'hardHat',
+  workBadge: 'badge',
 };
 
 const TREASURE_ICONS: Record<TreasureId, Icon> = {
@@ -169,6 +172,8 @@ export function template() {
       ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
       ${supportsCaptureExclusion ? toggle('hideInScreenshots', '截图时隐藏猫咪', 'eyeOff', '猫咪仍在桌面上，支持此设置的截图工具会略过它和它的特效') : ''}
       ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿和串门')}
+      ${isTauri() ? `<button class="row row-link" type="button" data-agent-open title="让猫陪你用 Claude Code、Codex、WorkBuddy 写代码">
+        <span class="row-icon">${icon('code')}</span><span class="row-name">AI 陪写代码</span><span class="row-hint">Claude Code 等</span>${icon('chevron', 'ico row-chevron')}</button>` : ''}
       ${toggle(
         'sound',
         '声音',
@@ -185,6 +190,8 @@ export function template() {
   </div>
 
   ${customEditorTemplate}
+
+  ${agentBuddyTemplate}
 
   <div class="view-ticket" hidden>
     <header class="ticket-head">

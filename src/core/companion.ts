@@ -1,4 +1,5 @@
 import type { AccessoryId, FishingPrize, TreasureId, WardrobeState } from '../pets/types';
+import type { AgentStats } from './agent';
 
 export const FOCUS_BREAK = 25 * 60;
 
@@ -42,7 +43,7 @@ export interface AccessoryMeta {
   seasonal?: 'night' | 'holiday';
   /** 默认就在衣橱里，随时可以戴 */
   starter?: true;
-  goal?: { kind: 'fish' | 'facepaw' | 'star'; target: number };
+  goal?: { kind: 'fish' | 'facepaw' | 'star' | 'aiTasks' | 'aiCommits'; target: number };
 }
 
 export const ACCESSORY_META: Record<AccessoryId, AccessoryMeta> = {
@@ -136,6 +137,16 @@ export const ACCESSORY_META: Record<AccessoryId, AccessoryMeta> = {
     hint: '钓到发光星星解锁',
     goal: { kind: 'star', target: 1 },
   },
+  hardHat: {
+    label: '小安全帽',
+    hint: '陪 AI 干完 10 个活解锁',
+    goal: { kind: 'aiTasks', target: 10 },
+  },
+  workBadge: {
+    label: '摸喵工牌',
+    hint: '给 AI 的提交盖章 3 次解锁',
+    goal: { kind: 'aiCommits', target: 3 },
+  },
   sleepCap: {
     label: '小睡帽',
     hint: '凌晨 1–6 点自动戴上',
@@ -164,11 +175,21 @@ export interface WeekStats {
   latestCompanionAt: number | null;
   focusRounds: number;
   visits: number;
+  /** AI 陪写代码：本周干完的活、干活与等你批准的秒数、最长一单、工具调用、修好的失败、提交 */
+  aiTasks: number;
+  aiWorkSeconds: number;
+  aiWaitSeconds: number;
+  aiLongestSeconds: number;
+  aiToolCalls: number;
+  aiFixes: number;
+  aiCommits: number;
 }
 
 export interface CompanionTotals {
   fishTrips: number;
   facepawCount: number;
+  aiTasks: number;
+  aiCommits: number;
 }
 
 export interface CompanionSave {
@@ -224,6 +245,13 @@ function blankWeek(): WeekStats {
     latestCompanionAt: null,
     focusRounds: 0,
     visits: 0,
+    aiTasks: 0,
+    aiWorkSeconds: 0,
+    aiWaitSeconds: 0,
+    aiLongestSeconds: 0,
+    aiToolCalls: 0,
+    aiFixes: 0,
+    aiCommits: 0,
   };
 }
 
@@ -245,6 +273,13 @@ function normalizedWeek(value?: Partial<WeekStats>): WeekStats {
       : blank.latestCompanionAt,
     focusRounds: Math.max(0, Math.round(number(value?.focusRounds, blank.focusRounds))),
     visits: Math.max(0, Math.round(number(value?.visits, blank.visits))),
+    aiTasks: Math.max(0, Math.round(number(value?.aiTasks, 0))),
+    aiWorkSeconds: Math.max(0, Math.round(number(value?.aiWorkSeconds, 0))),
+    aiWaitSeconds: Math.max(0, Math.round(number(value?.aiWaitSeconds, 0))),
+    aiLongestSeconds: Math.max(0, Math.round(number(value?.aiLongestSeconds, 0))),
+    aiToolCalls: Math.max(0, Math.round(number(value?.aiToolCalls, 0))),
+    aiFixes: Math.max(0, Math.round(number(value?.aiFixes, 0))),
+    aiCommits: Math.max(0, Math.round(number(value?.aiCommits, 0))),
   };
 }
 
@@ -294,6 +329,8 @@ export class CompanionBook {
           Number.isFinite(saved?.totals?.facepawCount) ? saved!.totals!.facepawCount! : saved?.week?.facepawCount ?? 0,
         ),
       ),
+      aiTasks: Math.max(0, Math.round(Number.isFinite(saved?.totals?.aiTasks) ? saved!.totals!.aiTasks! : 0)),
+      aiCommits: Math.max(0, Math.round(Number.isFinite(saved?.totals?.aiCommits) ? saved!.totals!.aiCommits! : 0)),
     };
     const treasureCounts = Object.fromEntries(
       TREASURES.map((id) => [
@@ -410,6 +447,22 @@ export class CompanionBook {
     this.data.week.visits += 1;
   }
 
+  /** AI 陪写代码的打工统计。返回这次新解锁的配饰，由大脑负责宣布。 */
+  recordAgent(delta: AgentStats): AccessoryId[] {
+    const w = this.data.week;
+    const n = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+    w.aiTasks += n(delta.tasks);
+    w.aiWorkSeconds += n(delta.workSeconds);
+    w.aiWaitSeconds += n(delta.waitSeconds);
+    w.aiLongestSeconds = Math.max(w.aiLongestSeconds, n(delta.longestSeconds));
+    w.aiToolCalls += n(delta.toolCalls);
+    w.aiFixes += n(delta.fixes);
+    w.aiCommits += n(delta.commits);
+    this.data.totals.aiTasks += n(delta.tasks);
+    this.data.totals.aiCommits += n(delta.commits);
+    return this.ensureUnlocks();
+  }
+
   recordTreasure(prize: FishingPrize) {
     if (!validTreasure(prize)) return;
     const firstFind = this.data.treasureCounts[prize] === 0;
@@ -456,14 +509,21 @@ export class CompanionBook {
     return { item: null };
   }
 
-  private ensureUnlocks() {
+  private ensureUnlocks(): AccessoryId[] {
+    const fresh: AccessoryId[] = [];
     const unlock = (id: AccessoryId, condition: boolean) => {
-      if (condition && !this.data.unlockedAccessories.includes(id)) this.data.unlockedAccessories.push(id);
+      if (condition && !this.data.unlockedAccessories.includes(id)) {
+        this.data.unlockedAccessories.push(id);
+        fresh.push(id);
+      }
     };
     for (const id of ACCESSORIES) unlock(id, !!ACCESSORY_META[id].starter);
     unlock('strawHat', this.data.totals.fishTrips >= 10);
     unlock('sunglasses', this.data.totals.facepawCount >= 20);
     unlock('starCharm', this.data.treasureCounts.glowStar > 0);
+    unlock('hardHat', this.data.totals.aiTasks >= 10);
+    unlock('workBadge', this.data.totals.aiCommits >= 3);
+    return fresh;
   }
 }
 

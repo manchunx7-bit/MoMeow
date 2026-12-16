@@ -11,6 +11,31 @@ export interface WeeklyTicket {
   dataUrl: string;
   text: string;
   badgeTitle: string;
+  /** 印章中心在小票高度上的位置（0–1）。有"AI 打工"栏时小票变长，出纸盖章动画按它对齐。 */
+  stampTop: number;
+}
+
+/** 小票上的时长：不到一分钟按秒，不到一小时按分钟 */
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} 秒`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} 分钟`;
+  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+
+/** 本周 AI 打工明细。没让 AI 干过活就不出这一栏。 */
+function aiRows(companion: CompanionPanelState): [string, string][] {
+  const w = companion.week;
+  if (!w.aiTasks && !w.aiToolCalls) return [];
+  return [
+    ['AI 干完的活', `${w.aiTasks} 个`],
+    ['AI 打工时长', formatDuration(w.aiWorkSeconds)],
+    ['让它等你批准', formatDuration(w.aiWaitSeconds)],
+    ['最长的一单', formatDuration(w.aiLongestSeconds)],
+    ['修好的报错', `${w.aiFixes} 次`],
+    ['盖章的提交', `${w.aiCommits} 次`],
+  ];
 }
 
 const FOCUS = { x: PET_X, y: GROUND_Y - 88, half: 68 };
@@ -149,6 +174,8 @@ function drawPortrait(ctx: CanvasRenderingContext2D, petId: string, cx: number, 
 export function pickWeeklyBadge(companion: CompanionPanelState): string {
   const { week } = companion;
   if (week.facepawCount >= 10) return '退格艺术家';
+  if (week.aiTasks >= 20) return 'AI 包工头';
+  if (week.aiWaitSeconds >= 1800) return '甩手掌柜';
   if (week.latestCompanionAt) {
     const hour = new Date(week.latestCompanionAt).getHours();
     if (hour >= 1 && hour < 6) return '深夜守望者';
@@ -157,12 +184,22 @@ export function pickWeeklyBadge(companion: CompanionPanelState): string {
   if (week.cupsPushed >= 3) return '桌面拆迁办';
   if (week.fishTrips >= 5 || week.bugsCaught >= 2) return '窗沿钓鱼佬';
   if (week.keysPeak >= 6) return '键盘侠客';
+  if (week.aiTasks >= 5) return '资深监工';
   return '松弛摸鱼大师';
 }
 
 function pickWeeklyNote(petId: string, petName: string, companion: CompanionPanelState, variant: number): string {
   const { week } = companion;
   const pool: string[] = [];
+
+  if (week.aiTasks >= 3) {
+    pool.push(week.aiWaitSeconds >= 300
+      ? `${petName}点评：这周陪 AI 干了 ${week.aiTasks} 个活，它光等你批准就等了 ${formatDuration(week.aiWaitSeconds)}，下次早点回来～`
+      : `${petName}点评：这周盯着 AI 干了 ${week.aiTasks} 个活，${week.aiFixes ? `修好 ${week.aiFixes} 次报错，` : ''}监工也是很累的。`);
+  }
+  if (week.aiCommits >= 3) {
+    pool.push(`${petName}点评：这周给 ${week.aiCommits} 次提交盖了章，每一章都是本喵亲手按的。`);
+  }
 
   if (week.facepawCount >= 10) {
     pool.push(`${petName}点评：这周退格键按到我都捂脸 ${week.facepawCount} 次了，别急，重写一遍会更好～`);
@@ -351,8 +388,11 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
   const theme = themeOf(petId);
   const badgeTitle = pickWeeklyBadge(companion);
   const note = pickWeeklyNote(petId, pet.name, companion, variant);
+  const ai = aiRows(companion);
+  // "AI 打工"栏：标题 52 + 每行 44；之下的渔获、小纸条、条形码整体下移。
+  const aiH = ai.length ? 52 + ai.length * 44 : 0;
   const W = 676;
-  const H = 1004;
+  const H = 1004 + aiH;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -439,7 +479,7 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
     ['最晚陪伴', formatCompanionTime(companion.week.latestCompanionAt)],
   ];
   let rowY = 254;
-  for (const [label, value] of items) {
+  const drawRow = (label: string, value: string) => {
     ctx.font = '500 20px "Microsoft YaHei UI", "PingFang SC", sans-serif';
     ctx.fillStyle = '#47393f';
     ctx.textAlign = 'left';
@@ -463,9 +503,21 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
       }
     }
     rowY += 44;
-  }
+  };
+  for (const [label, value] of items) drawRow(label, value);
 
   drawDashedRule(ctx, x0, x1, rowY - 12);
+
+  // 5. 本周 AI 打工
+  if (ai.length) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#7e6c67';
+    ctx.font = '700 15px "Microsoft YaHei UI", "PingFang SC", sans-serif';
+    ctx.fillText('本周 AI 打工', x0, rowY + 20);
+    rowY += 52;
+    for (const [label, value] of ai) drawRow(label, value);
+    drawDashedRule(ctx, x0, x1, rowY - 12);
+  }
 
   // 6. 奇遇渔获标签区
   const treasureY = rowY + 20;
@@ -511,7 +563,7 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
   }
 
   // 6. 固定 memoTop = 708，保证出纸盖章动效落点与最终画布印章像素完全重合
-  const memoTop = 708;
+  const memoTop = 708 + aiH;
   const memoH = 112;
   roundRectPath(ctx, x0, memoTop, x1 - x0, memoH, 14);
   ctx.fillStyle = '#f6ede0';
@@ -533,7 +585,7 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
   });
 
   // 7. 条形码与页脚（在印章未盖下前先输出 cleanUrl）
-  const barY = 854;
+  const barY = 854 + aiH;
   drawDashedRule(ctx, x0, x1, barY - 18);
   drawBarcode(ctx, `${companion.weekKey}:${petId}:${companion.week.fishTrips}:${variant}`, x0 + 60, barY, x1 - x0 - 120, 44);
 
@@ -557,11 +609,12 @@ export function makeWeeklyTicket(petId: string, companion: CompanionPanelState, 
     `周期：${rangeText}  NO.${serial}`,
     '------------------------------',
     ...items.map(([l, v]) => `${l}：${v}`),
+    ...(ai.length ? ['· 本周 AI 打工 ·', ...ai.map(([l, v]) => `${l}：${v}`)] : []),
     found.length ? `奇遇渔获：${found.map(([id, m]) => `${m.label}×${companion.treasureCounts[id]}`).join(' / ')}` : '奇遇渔获：暂未发现',
     note,
   ].join('\n');
 
-  return { cleanUrl, dataUrl, text, badgeTitle };
+  return { cleanUrl, dataUrl, text, badgeTitle, stampTop: (memoTop + 58) / H };
 }
 
 export async function copyWeeklyTicket(ticket: WeeklyTicket): Promise<'image' | 'text' | 'failed'> {

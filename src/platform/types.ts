@@ -154,6 +154,8 @@ export interface VisitOverlayState {
   dir: 1 | -1;
   time: number;
   muted: boolean;
+  /** AI 陪写代码叫来的帮手（台词不同） */
+  agent?: boolean;
 }
 
 /** 特效层要画的东西（屏幕逻辑坐标） */

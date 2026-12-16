@@ -17,6 +17,7 @@ mod legacy;
 mod macos;
 #[cfg(windows)]
 mod perch_events;
+mod agent_hooks;
 mod chat_pet;
 mod pet_vision;
 mod updater;
@@ -1252,6 +1253,11 @@ fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// AI 客户端调用的钩子入口：`MoMeow --momeow-hook <client>`，不启动界面。
+pub fn hook_main(client: Option<&str>) {
+    agent_hooks::hook_main(client)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1276,6 +1282,10 @@ pub fn run() {
             chat_pet::chat_pet_clients,
             chat_pet::read_chat_pet,
             chat_pet::ack_chat_pet,
+            agent_hooks::agent_hooks_status,
+            agent_hooks::agent_hooks_enable,
+            agent_hooks::agent_hooks_disable,
+            agent_hooks::read_agent_events,
             pet_vision::pet_vision_request,
             updater::update_info,
             updater::update_check,

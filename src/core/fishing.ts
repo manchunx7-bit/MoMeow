@@ -72,6 +72,8 @@ export class FishingTrip {
   private nibbles: number[] = [];
   private poked = false;
   private cancelled = false;
+  /** AI 陪写代码：任务没干完之前不咬钩 */
+  private held = false;
   private walkVel = 0;
   private walkFacing: 1 | -1;
   moveSpeed = 0;
@@ -138,10 +140,31 @@ export class FishingTrip {
   poke(): boolean {
     if (this.phase !== 'wait') return false;
     this.poked = true;
+    this.held = false;
     this.prize = 'none';
     // 直接进入咬钩的后半段：浮漂已经被拽下去，猫 0.2 秒后反应过来。
     this.enter('bite');
     this.time = FISHING_SECONDS.bite - 0.2;
+    return true;
+  }
+
+  /** AI 陪写代码：先别咬钩，等外面的任务干完再说。 */
+  hold() {
+    if (this.cancelled || !['walk', 'ready', 'windup', 'cast', 'wait'].includes(this.phase)) return false;
+    this.held = true;
+    return true;
+  }
+
+  get holding() {
+    return this.held && !this.cancelled;
+  }
+
+  /** 外面的任务干完了：钓上来的东西由它定，片刻后咬钩。 */
+  release(prize: FishingPrize): boolean {
+    if (!this.holding) return false;
+    this.held = false;
+    this.prize = prize;
+    this.wait = this.phase === 'wait' ? Math.min(this.wait, this.time + rand(0.6, 1.3)) : Math.min(this.wait, 1.2);
     return true;
   }
 
@@ -290,6 +313,13 @@ export class FishingTrip {
         return undefined;
       case 'wait':
         if (this.nibbles.some((n) => crossed(n))) return 'nibble';
+        if (this.time >= this.wait && this.held) {
+          // AI 还没干完：浮漂隔一阵轻轻点一下，接着等。
+          this.wait = this.time + rand(9, 16);
+          this.nibbles = this.nibbles.filter((n) => n > this.time);
+          this.nibbles.push(this.time + rand(2.5, 7));
+          return undefined;
+        }
         if (this.time >= this.wait) {
           this.enter('bite');
           return 'bite';

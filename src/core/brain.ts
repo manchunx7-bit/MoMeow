@@ -20,12 +20,13 @@ import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
 import { LedgeCup } from './cup';
-import { CompanionBook, FOCUS_BREAK } from './companion';
+import { ACCESSORY_META, CompanionBook, FOCUS_BREAK } from './companion';
 import { FishingTrip } from './fishing';
 import { YarnBall } from './yarn';
 import { BLOOM, Garden, GROW, PET_FLOWER, type FlowerSpecies, type GardenSave } from './garden';
 import { BOX_TIME, MAX_BOX_SWATS, cardboardBoxHitTest as hitTestCardboardBox, sniffDip, toCardboardBoxView, type CardboardBoxState, type CardboardBoxView } from './cardboard';
 import type { KnockReason, World } from './world';
+import type { AgentReaction, AgentStats } from './agent';
 
 export interface FrameInput {
   /** 光标在画布坐标系中的位置（可以在窗口外） */
@@ -149,6 +150,13 @@ interface FishToss {
   ledge: { hwnd: number; offsetX: number } | null;
   missLine: boolean;
 }
+
+/** AI 改代码时猫"踩"出来的字符 */
+const AGENT_GLYPHS: readonly [string, 'char' | 'symbol' | 'enter'][] = [
+  ['{', 'symbol'], ['}', 'symbol'], [';', 'symbol'], ['(', 'symbol'], [')', 'symbol'], ['=', 'symbol'],
+  ['<', 'symbol'], ['/', 'symbol'], ['>', 'symbol'], ['f', 'char'], ['n', 'char'], ['x', 'char'],
+  ['i', 'char'], ['o', 'char'], ['↵', 'enter'],
+];
 
 /** 不允许被"自主决策"打断的行为 */
 const LOCKED: ReadonlySet<Activity> = new Set(['dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap', 'threatClose', 'cupPush', 'cardboardBox', 'fishing']);
@@ -373,6 +381,13 @@ export class Brain {
   private cardboardBox: CardboardBoxState | null = null;
   private nextCardboardBoxAt = rand(24, 42);
   private focusModeEnabled = false;
+  /** AI 陪写代码：钓鱼等 AI 干完（从何时开始等）、假装打字剩余秒数、捂脸冷却 */
+  private agentFishHold = false;
+  private agentFishSince = 0;
+  private agentTypeT = 0;
+  private agentTypeNext = 0;
+  private agentFailCd = 0;
+  private agentFacepaw = false;
 
   // —— 桌面环境 ——
   private leapPlan: LeapPlan | null = null;
@@ -397,7 +412,7 @@ export class Brain {
     private renderer: PetRenderer,
     private world: World,
     private fx: Fx,
-    private bubble: Bubble,
+    private bubble: Pick<Bubble, 'say' | 'hide'>,
     private voice: PetVoice,
     public settings: Settings,
     private readonly companion: CompanionBook = new CompanionBook(),
@@ -452,6 +467,7 @@ export class Brain {
     }
     if (this.playing || this.state.activity === 'dragged' || this.state.activity === 'falling') return false;
     this.focusModeEnabled = true;
+    this.agentFishHold = false;
     this.focusT = 0;
     this.commanded = true;
     this.state.wardrobe = this.companion.wardrobe(new Date(), true);
@@ -555,6 +571,7 @@ export class Brain {
     this.laserPounce = false;
     this.lastLaserStrike = null;
     this.afterWalk = null;
+    this.agentFishHold = false;
     this.presetWalk = null;
     this.leapPlan = null;
     this.seeking = false;
@@ -805,6 +822,221 @@ export class Brain {
     return true;
   }
 
+  /**
+   * AI 陪写代码：开工时跳上它的窗口盯着、改代码时跟着踩键盘、等批准时越催越凶、
+   * 干得久就坐下钓鱼（收竿时成败决定钓上小鱼干还是 bug）、失败捂脸、修好欢呼、提交盖章。
+   * 只有"等你批准"会打断正在进行的事；陪学模式和正在玩的时候不凑热闹。
+   */
+  agentReact(r: AgentReaction) {
+    const s = this.state;
+    const a = s.activity;
+    const busy = LOCKED.has(a) || this.playing;
+    const calm = !this.focusModeEnabled && !busy;
+    const chatty = !this.settings.muteChat;
+    const head = this.renderer.anchors.headTop;
+    if (this.agentFishHold && (r.kind === 'cancelFishing' || (r.kind === 'done' && r.fishing))) {
+      this.agentFishHold = false;
+      if (this.afterWalk === 'fishing') this.afterWalk = null;
+      if (this.leapPlan?.fishing) this.leapPlan.fishing = false;
+      if (this.fishingTrip?.holding) {
+        if (r.kind === 'cancelFishing') this.fishingTrip.cancel();
+        else if (this.fishingTrip.release(r.failed ? 'bug' : 'fish') && !r.failed) this.feedGarden(0.3);
+        return;
+      }
+    }
+    if (r.kind === 'cancelFishing') return;
+    if (a === 'sleep' && r.kind !== 'waiting' && r.kind !== 'done') return;
+    switch (r.kind) {
+      case 'start': {
+        if (!calm || a === 'sleep') return;
+        const fg = this.world.fg;
+        // 提交任务时记下的窗口仍在前台，才跳上去；你已经切走了就原地看着。
+        const same = !fg || r.hwnd === undefined || fg.hwnd === r.hwnd;
+        if (same) this.perchNow();
+        if (chatty && chance(0.6)) this.say('agentStart', true);
+        return;
+      }
+      case 'waiting': {
+        if (this.focusModeEnabled || (a === 'sleep' && r.level !== 1)) return;
+        if (r.level === 3) {
+          // 两分钟没人理：跳上窗沿，盯着你推杯子。
+          if (!this.focusModeEnabled && a !== 'sleep' && !this.fishingTrip && this.cupPushNow()) {
+            if (chatty) this.say('agentNag', true);
+            return;
+          }
+          this.flashExpr('angry', 2.2);
+          this.fx.emit('anger', head.x + 14, head.y + 6);
+          this.sfx('annoyed');
+          if (chatty) this.say('agentNag', true);
+          return;
+        }
+        if (a === 'sleep' || a === 'loaf') this.wakeUp();
+        if (!busy) this.renderer.trigger('meow');
+        this.sfx(r.level === 1 ? 'question' : 'meow');
+        this.fx.emit('exclaim', head.x, head.y - 4);
+        if (chatty) this.say('agentWaiting', true);
+        return;
+      }
+      case 'resume':
+        return;
+      case 'longTask': {
+        if (this.focusModeEnabled || (busy && !this.fishingTrip)) return;
+        this.agentFishHold = true;
+        this.agentFishSince = s.time;
+        if (this.fishingTrip) {
+          this.agentFishHold = this.fishingTrip.hold();
+          return;
+        }
+        if (this.fishingNow()) {
+          if (chatty) this.say('agentFish', true);
+        } else {
+          this.agentFishHold = false;
+        }
+        return;
+      }
+      case 'done': {
+        if (this.focusModeEnabled || busy || a === 'sleep') return;
+        if (r.failed) {
+          this.fx.emit('sweat', head.x + 12, head.y + 8);
+          this.flashExpr('sad', 1.8);
+          this.sfx('question');
+          if (chatty) this.say('agentDoneFail', true);
+          return;
+        }
+        this.sfx('happy');
+        this.fx.burst('sparkle', head.x, head.y + 20, 6, 50);
+        if (chatty) this.say('agentDone', true);
+        if (a === 'idle' || a === 'loaf' || a === 'typing') this.go('stretch');
+        // AI 干完的活，变成窗沿花圃的一点养分。
+        this.feedGarden(0.3);
+        return;
+      }
+      case 'editing': {
+        if (!calm || !(a === 'idle' || a === 'loaf' || a === 'groom')) return;
+        // AI 在改代码：猫跟着踩几下键盘，按键字符往上飘。
+        this.commanded = true;
+        this.go('typing');
+        this.lastKeyAt = s.time;
+        this.agentTypeT = rand(3.5, 5.5);
+        this.agentTypeNext = 0;
+        return;
+      }
+      case 'install': {
+        if (!calm || !(a === 'idle' || a === 'groom')) return;
+        this.go('loaf');
+        if (chatty && chance(0.5)) this.say('agentInstall', true);
+        return;
+      }
+      case 'fail': {
+        if (this.focusModeEnabled) return;
+        const hard = r.test || r.streak >= 2;
+        if (!hard || s.time < this.agentFailCd || busy || !['idle', 'loaf', 'typing', 'groom'].includes(a)) {
+          this.fx.emit('sweat', head.x + 12, head.y + 8);
+          return;
+        }
+        this.agentFailCd = s.time + 30;
+        this.agentFacepaw = true;
+        this.go('facepaw');
+        this.commanded = true;
+        if (chatty) this.say('agentFail', true);
+        return;
+      }
+      case 'recover': {
+        if (this.focusModeEnabled) return;
+        if (!busy) this.renderer.trigger('hop');
+        this.renderer.trigger('meow');
+        this.sfx('happy');
+        this.fx.burst('heart', head.x, head.y + 10, 4, 40);
+        this.fx.burst('sparkle', head.x, head.y + 18, 8, 56);
+        this.flashExpr('happy', 2.4);
+        if (chatty) this.say('agentFixed', true);
+        return;
+      }
+      case 'commit': {
+        if (this.focusModeEnabled) return;
+        // 啪：朱红"摸喵认证"章盖在猫面朝的一侧。
+        const x = clamp(PET_X + s.facing * 78, 66, 234);
+        this.fx.emit('seal', x, head.y + 26, { rot: -0.22 + s.facing * 0.06 });
+        this.fx.burst('pawprint', x, head.y + 26, 3, 30);
+        if (!busy) this.renderer.trigger('nod');
+        this.sfx('tap', { intensity: 1 });
+        this.sfx('jingle');
+        if (chatty) this.say(r.push ? 'agentPush' : 'agentCommit', true);
+        return;
+      }
+      case 'compact': {
+        if (!calm || a === 'sleep') return;
+        this.fx.emit('question', head.x, head.y - 6);
+        if (chatty && chance(0.7)) this.say('agentCompact', true);
+        return;
+      }
+      case 'helperIn':
+      case 'helperOut':
+        // 叫帮手串门由主窗口负责（需要特效层演出）。
+        return;
+    }
+  }
+
+  /** AI 陪写代码的打工统计：并入本周记录，新解锁的配饰当场宣布。 */
+  recordAgentStats(delta: AgentStats) {
+    const fresh = this.companion.recordAgent(delta);
+    if (this.focusModeEnabled || this.state.activity === 'sleep') return;
+    for (const id of fresh) {
+      const head = this.renderer.anchors.headTop;
+      this.sfx('jingle');
+      this.fx.burst('sparkle', head.x, head.y + 18, 10, 64);
+      this.flashExpr('happy', 2.4);
+      if (!this.settings.muteChat) this.bubble.say(`衣橱解锁了「${ACCESSORY_META[id].label}」！快去试戴～`, { priority: true, duration: 5 });
+    }
+  }
+
+  /** AI 开了子代理：叫帮手来串门。不看"自由活动"和"专注时安静"，这是你主动开启的功能。 */
+  canStartHelperVisit(): boolean {
+    const s = this.state;
+    return (
+      !this.focusModeEnabled &&
+      !this.playing &&
+      !this.propsActive &&
+      (this.world.onGround || this.world.onLedge) &&
+      this.world.peekOut <= 0 &&
+      !this.cardboardBox &&
+      !this.fishingTrip &&
+      !this.cup &&
+      (s.activity === 'idle' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'typing')
+    );
+  }
+
+  /** AI 在改代码时的假装打字；钓鱼等 AI 等太久（多半是没收到结束事件）就自己收竿。 */
+  private updateAgent(dt: number) {
+    const s = this.state;
+    if (this.agentFishHold) {
+      const approaching = (s.activity === 'walk' && this.afterWalk === 'fishing') || this.leapPlan?.fishing;
+      if (!approaching && !this.fishingTrip?.holding) this.agentFishHold = false;
+      else if (s.time - this.agentFishSince > 20 * 60) this.agentReact({ kind: 'cancelFishing', client: '' });
+    }
+    if (this.agentTypeT <= 0) return;
+    if (s.activity !== 'typing') {
+      this.agentTypeT = 0;
+      return;
+    }
+    this.agentTypeT -= dt;
+    this.lastKeyAt = s.time;
+    this.agentTypeNext -= dt;
+    if (this.agentTypeNext <= 0) {
+      this.agentTypeNext = rand(0.13, 0.26);
+      this.renderer.trigger('tap');
+      if (chance(0.3)) this.renderer.trigger('nod');
+      this.sfx('tap', { intensity: 0.25 });
+      const [ch, kind] = pick(AGENT_GLYPHS);
+      if (kind === 'enter') this.renderer.trigger('stamp');
+      if (this.world.peekOut <= 0) this.fx.emitKeyGlyph(ch, PET_X + rand(-14, 14), GROUND_Y - 16, kind);
+    }
+    if (this.agentTypeT <= 0) {
+      this.commanded = false;
+      this.go('idle');
+    }
+  }
+
   /** 立刻执行一次“窗口右上角举爪威胁”动作，供菜单调试和自检使用。 */
   threatCloseNow(): boolean {
     if (this.focusModeEnabled) return false;
@@ -916,6 +1148,7 @@ export class Brain {
     const trip = FishingTrip.start(this.world, prize);
     if (trip) {
       this.fishingTrip = trip;
+      if (this.agentFishHold) trip.hold();
       this.companion.recordFishingTrip();
       this.nextFishing = this.state.time + rand(80, 150);
       this.nextCupPrank = Math.max(this.nextCupPrank, this.state.time + rand(30, 50));
@@ -1018,6 +1251,7 @@ export class Brain {
     this.detectPetting(dt);
     const typingResumed = input.keys > 0 && s.time - this.lastKeyAt >= 2;
     this.detectTyping(dt);
+    this.updateAgent(dt);
     this.companion.recordKeys(this.typingRate);
     this.updateWorkCompany(dt, typingResumed);
     this.detectStartle();
@@ -1130,7 +1364,8 @@ export class Brain {
     }
     if (a !== 'prepLeap' && a !== 'leap') this.leapPlan = null;
     if (a === 'petted' || a === 'dragged' || a === 'eat' || a === 'chase') this.lastAttentionAt = s.time;
-    if (a === 'facepaw') this.companion.recordFacepaw();
+    if (a !== 'facepaw') this.agentFacepaw = false;
+    else if (!this.agentFacepaw) this.companion.recordFacepaw();
     if (a !== 'threatClose') s.closeThreatTip = undefined;
     if (a !== 'legLick') s.legLick = null;
     if (a !== 'heist') this.heist = null;
@@ -1343,7 +1578,7 @@ export class Brain {
       case 'facepaw':
         this.duration = 1.8;
         s.expression = 'sad';
-        this.say('facepaw');
+        if (!this.agentFacepaw) this.say('facepaw');
         this.sfx('annoyed');
         break;
       case 'cupPush':
@@ -2307,7 +2542,7 @@ export class Brain {
         this.updateTyping(dt);
         break;
       case 'facepaw':
-        if (t > this.duration) this.go('typing');
+        if (t > this.duration) this.go(this.agentFacepaw ? 'idle' : 'typing');
         break;
       case 'chase':
         if (this.approachRaisedScreen(dt)) break;

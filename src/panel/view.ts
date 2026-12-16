@@ -6,6 +6,7 @@ import { ACCESSORY_META, FOCUS_BREAK, TREASURE_META } from '../core/companion';
 import type { AccessoryId, Activity, TreasureId } from '../pets/types';
 import { makeAvatar, paintStill } from './avatar';
 import { mountCustomEditor } from './custom-editor';
+import { mountAgentBuddy } from './agent-buddy';
 import { icon } from './icons';
 import {
   resting,
@@ -54,7 +55,7 @@ const activityLabels: Record<Activity, string> = {
   fishing: '在窗沿上钓鱼',
 };
 
-type ActiveView = 'main' | 'pocket' | 'ticket' | 'custom';
+type ActiveView = 'main' | 'pocket' | 'ticket' | 'custom' | 'agent';
 type PocketTab = 'wardrobe' | 'treasure';
 
 function formatClock(seconds: number): string {
@@ -77,6 +78,7 @@ export function mountPanel(
     viewMain = find('.view-main'),
     viewPocket = find('.view-pocket'),
     viewCustom = find('.view-custom'),
+    viewAgent = find('.view-agent'),
     viewTicket = find('.view-ticket'),
     status = find('#activity'),
     toast = find('.toast');
@@ -111,6 +113,7 @@ export function mountPanel(
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let facesPainted = false;
   let customFaceDirty = true;
+  const agentBuddy = mountAgentBuddy(viewAgent, () => state?.petId ?? 'sumi');
 
   function showList(open: boolean) {
     if (!list || list.hidden === !open) return;
@@ -169,6 +172,7 @@ export function mountPanel(
     if (nextVariant) ticketVariant += 1;
 
     weeklyTicket = makeWeeklyTicket(state.petId, state.companion, ticketVariant);
+    printerMachine.style.setProperty('--stamp-top', `${(weeklyTicket.stampTop * 100).toFixed(2)}%`);
     printerTray.scrollTop = 0;
 
     if (reducedMotion.matches) {
@@ -243,6 +247,9 @@ export function mountPanel(
     viewPocket.hidden = nextView !== 'pocket';
     viewTicket.hidden = nextView !== 'ticket';
     viewCustom.hidden = nextView !== 'custom';
+    viewAgent.hidden = nextView !== 'agent';
+    if (nextView === 'agent') agentBuddy.open();
+    else agentBuddy.close();
     if (wasEditing !== (nextView === 'custom')) {
       onEditChange?.(nextView === 'custom');
       if (nextView === 'custom') editor.open(state?.customPet ?? null, state?.petId === 'custom');
@@ -320,16 +327,16 @@ export function mountPanel(
     const meta = ACCESSORY_META[id];
     if (meta.goal) {
       const { kind, target } = meta.goal;
-      const cur =
-        kind === 'fish'
-          ? next.companion.totals.fishTrips
-          : kind === 'facepaw'
-            ? next.companion.totals.facepawCount
-            : next.companion.treasureCounts.glowStar > 0
-              ? 1
-              : 0;
+      const totals = next.companion.totals;
+      const progress: Record<typeof kind, [number, string]> = {
+        fish: [totals.fishTrips, '钓鱼'],
+        facepaw: [totals.facepawCount, '捂脸'],
+        star: [next.companion.treasureCounts.glowStar > 0 ? 1 : 0, '发光星星'],
+        aiTasks: [totals.aiTasks ?? 0, '陪 AI 干活'],
+        aiCommits: [totals.aiCommits ?? 0, '提交盖章'],
+      };
+      const [cur, prefix] = progress[kind];
       const clamped = Math.min(target, cur);
-      const prefix = kind === 'fish' ? '钓鱼' : kind === 'facepaw' ? '捂脸' : '发光星星';
       return { ratio: clamped / target, text: `${prefix} ${clamped}/${target}` };
     }
     return { ratio: 0, text: meta.hint };
@@ -541,6 +548,8 @@ export function mountPanel(
   root.addEventListener('click', (event) => {
     const target = event.target as HTMLElement;
     if (target.closest('[data-custom-open]')) return setView('custom');
+    if (target.closest('[data-agent-open]')) return setView('agent');
+    if (target.closest('[data-agent-back]')) return setView('main');
     if (target.closest('[data-custom-back]')) {
       setView('main');
       showList(true);
@@ -678,7 +687,7 @@ export function mountPanel(
     announce,
     hide() {
       clearInterval(pollTimer);
-      if (activeView === 'ticket') setView('main');
+      if (activeView === 'ticket' || activeView === 'agent') setView('main');
     },
     open() {
       showList(false);

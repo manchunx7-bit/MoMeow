@@ -12,7 +12,9 @@ export type ParticleKind =
   | 'question'
   | 'dust'
   | 'crumb'
-  | 'pawprint';
+  | 'pawprint'
+  /** 朱红"摸喵认证"印章：AI 提交代码时啪地盖下 */
+  | 'seal';
 
 interface Particle {
   kind: ParticleKind;
@@ -61,6 +63,7 @@ const PARTICLE_DEFAULTS: Record<ParticleKind, Partial<Particle>> = {
   dust: { vy: -8, life: 0.55, size: 6, color: 'rgba(200,200,210,0.7)', wobble: 0 },
   crumb: { vy: -60, gravity: 320, life: 0.7, size: 2.5, color: '#e8a24a', wobble: 0 },
   pawprint: { vy: -10, life: 1.1, size: 8, color: '#f6c94e', wobble: 0 },
+  seal: { vy: 0, life: 2.4, size: 30, color: '#c84b3e', wobble: 0 },
 };
 
 /** 打字时飘出来的"按键萤火虫" */
@@ -125,7 +128,8 @@ export class Fx {
       kind,
       x,
       y,
-      vx: (over.vx ?? d.vx ?? 0) + rand(-8, 8),
+      // 印章是"盖"在原地的，不随机漂移。
+      vx: (over.vx ?? d.vx ?? 0) + (kind === 'seal' ? 0 : rand(-8, 8)),
       vy: (over.vy ?? d.vy ?? 0) * rand(0.85, 1.15),
       gravity: over.gravity ?? d.gravity ?? 0,
       life,
@@ -186,6 +190,11 @@ export class Fx {
 
   get hasKeyGlyphs(): boolean {
     return this.keyGlyphs.length > 0;
+  }
+
+  /** 有印章正在盖下或淡出：需要满帧，否则压下来那一下会卡顿 */
+  get hasSeal(): boolean {
+    return this.particles.some((p) => p.kind === 'seal');
   }
 
   emitKeyGlyph(text: string, originX: number, originY: number, kind: KeyGlyphKind = 'char') {
@@ -276,10 +285,12 @@ export class Fx {
     }
     for (const p of this.particles) {
       const t = 1 - p.life / p.maxLife; // 0→1
-      const fadeIn = Math.min(1, t * 6);
+      const fadeIn = p.kind === 'seal' ? 1 : Math.min(1, t * 6);
       const fadeOut = Math.min(1, p.life / (p.maxLife * 0.35));
       const alpha = fadeIn * fadeOut;
-      const pop = p.kind === 'exclaim' || p.kind === 'anger' ? 1 + Math.max(0, 0.4 - t) * 1.5 : 0.6 + fadeIn * 0.4;
+      const pop = p.kind === 'seal'
+        ? 1 + Math.max(0, 0.12 - t) * 9 // 从高处重重压下来
+        : p.kind === 'exclaim' || p.kind === 'anger' ? 1 + Math.max(0, 0.4 - t) * 1.5 : 0.6 + fadeIn * 0.4;
       const x = p.x + Math.sin(time * 4 + p.seed) * p.wobble * t;
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -448,6 +459,32 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, time: number) 
       ctx.lineTo(-s * 0.04, s * 0.52);
       ctx.lineTo(s * 0.28, s * 0.16);
       ctx.stroke();
+      break;
+    }
+    case 'seal': {
+      // 与小票上的"摸喵认证"章同款：双圈、猫爪、四个字，按 s / 44 缩放。
+      const k = s / 44;
+      ctx.globalAlpha *= 0.88;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 3 * k;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44 * k, 0, TAU);
+      ctx.stroke();
+      ctx.lineWidth = 1.2 * k;
+      ctx.beginPath();
+      ctx.arc(0, 0, 38 * k, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, 3 * k, 10.5 * k, 8 * k, 0, 0, TAU);
+      ctx.fill();
+      for (const [tx, ty] of [[-11.5, -7], [-4.3, -12.5], [4.3, -12.5], [11.5, -7]]) {
+        ctx.beginPath();
+        ctx.ellipse(tx * k, ty * k, 3.5 * k, 4.6 * k, tx * 0.03, 0, TAU);
+        ctx.fill();
+      }
+      ctx.font = `700 ${(10.5 * k).toFixed(1)}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('摸喵认证', 0, 25 * k);
       break;
     }
   }

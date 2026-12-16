@@ -1465,7 +1465,7 @@ html.native-panel .den {
   display: none;
   position: absolute;
   left: 86.98%;
-  top: 76.30%;
+  top: var(--stamp-top, 76.30%);
   width: 13.02%;
   aspect-ratio: 1;
   pointer-events: none;
@@ -1498,7 +1498,7 @@ html.native-panel .den {
 .ticket-sparkles {
   position: absolute;
   left: 86.98%;
-  top: 76.30%;
+  top: var(--stamp-top, 76.30%);
   width: 0;
   height: 0;
   pointer-events: none;
