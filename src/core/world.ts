@@ -1,5 +1,5 @@
 import type { DesktopWindows, Platform, Rect, WinInfo } from '../platform';
-import { clamp } from './math';
+import { clamp, lerp } from './math';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './stage';
 
 const GRAVITY = 2600;
@@ -12,7 +12,7 @@ const PERCH_REPLY_TIMEOUT = 0.6;
 export type Surface = { kind: 'ground'; mon: number } | { kind: 'ledge'; hwnd: number };
 
 /** 从窗口上掉下来的原因 */
-export type KnockReason = 'shake' | 'gone' | 'edge';
+export type KnockReason = 'shake' | 'gone' | 'edge' | 'launch';
 
 /** 走到头时前方是什么 */
 export type EdgeKind = 'screen' | 'stepUp' | 'ledgeEnd';
@@ -62,10 +62,29 @@ export class World {
   private ledgeT = 0;
   private lastFlipT = -9;
   private lastVxSign = 0;
+  private simTime = 0;
+  private ledgeSimT = 0;
+  private lastLedgeMoveSimT = -9;
+  private lastFlipSimT = -9;
+  private surfVel = 0;
+  private surfLean = 0;
+  private hang: {
+    side: 1 | -1;
+    time: number;
+    duration: number;
+    calm: boolean;
+    rescueMoveX: number;
+    rescueMoveY: number;
+    climbing: boolean;
+    climbT: number;
+  } | null = null;
+  private righting: { elapsed: number; duration: number; dir: 1 | -1 } | null = null;
 
   onLand: ((impact: number, surface: Surface) => void) | null = null;
   onKnocked: ((reason: KnockReason) => void) | null = null;
   onMonitorChange: ((from: number, to: number) => void) | null = null;
+  onHangStart: ((side: 1 | -1) => void) | null = null;
+  onHangRescued: ((side: 1 | -1) => void) | null = null;
 
   constructor(
     private platform: Pick<Platform, 'onDesktopWindows' | 'setPerchTarget' | 'getWindowPos' | 'getMonitors' | 'setWindowPos'>,
@@ -119,6 +138,50 @@ export class World {
 
   get inFlight() {
     return this.falling;
+  }
+
+  get hanging() {
+    return this.hang !== null;
+  }
+
+  get ledgeSurf(): { lean: number; slip: number } | null {
+    if (!this.onLedge || this.hang !== null) return null;
+    const slip = clamp((Math.abs(this.surfVel) - 25) / 480, 0, 1);
+    if (Math.abs(this.surfLean) < 0.04 && slip < 0.03) return null;
+    return { lean: clamp(this.surfLean, -1, 1), slip };
+  }
+
+  get ledgeHang(): { side: 1 | -1; time: number; urgency: number; calm: boolean; climb: number } | null {
+    if (!this.hang) return null;
+    return {
+      side: this.hang.side,
+      time: this.hang.time,
+      urgency: clamp(this.hang.time / this.hang.duration, 0, 1),
+      calm: this.hang.calm,
+      climb: this.hang.climbing ? clamp(this.hang.climbT, 0, 1) : 0,
+    };
+  }
+
+  get airRighting(): { progress: number; dir: 1 | -1; phase: 'invert' | 'twist' | 'brace' } | null {
+    if (!this.falling || !this.righting) return null;
+    const progress = clamp(this.righting.elapsed / this.righting.duration, 0, 1);
+    const phase = progress < 0.3 ? 'invert' : progress < 0.78 ? 'twist' : 'brace';
+    return { progress, dir: this.righting.dir, phase };
+  }
+
+  setHangCalm(calm: boolean) {
+    if (!this.hang) return;
+    this.hang.calm = calm;
+    this.hang.duration = calm ? 2.8 : 2.4;
+  }
+
+  rescueHang(): boolean {
+    if (!this.hang || this.hang.climbing) return false;
+    this.hang.climbing = true;
+    this.hang.climbT = 0;
+    this.surfVel = 0;
+    this.surfLean = 0;
+    return true;
   }
 
   /** 拖放后预测前爪还要多久碰到支撑面，只用于摆姿势，落点仍由实际碰撞决定。 */
@@ -410,11 +473,46 @@ export class World {
     this.ledge = null;
     this.surface = { kind: 'ground', mon: this.mon };
     this.slipFromY = null;
+    this.surfVel = 0;
+    this.surfLean = 0;
+    this.hang = null;
+    this.righting = null;
     this.watchWindow(null);
   }
 
-  private knock(reason: KnockReason) {
-    const v = this.ledgeVel;
+  private startRighting(dir: 1 | -1) {
+    const dy = Math.max(40, this.area.y + this.area.h - this.petScreenY);
+    const tFlight = (-this.vy + Math.sqrt(Math.max(0, this.vy * this.vy + 2 * GRAVITY * dy))) / GRAVITY;
+    if (tFlight >= 0.32) {
+      this.righting = { elapsed: 0, duration: clamp(tFlight * 0.74, 0.34, 0.76), dir };
+    }
+  }
+
+  private enterHang(side: 1 | -1) {
+    if (!this.ledge) return;
+    const edgeX = side < 0 ? this.ledge.x + 8 : this.ledge.x + this.ledge.w - 8;
+    this.x = edgeX - PET_X;
+    this.y = this.ledge.y - GROUND_Y;
+    this.flush();
+    this.surfVel = 0;
+    this.surfLean = 0;
+    this.hang = {
+      side,
+      time: 0,
+      duration: 2.4,
+      calm: false,
+      rescueMoveX: 0,
+      rescueMoveY: 0,
+      climbing: false,
+      climbT: 0,
+    };
+    this.onHangStart?.(side);
+  }
+
+  private knock(reason: KnockReason, extra?: { vx?: number; vy?: number; dir?: 1 | -1 }) {
+    const v = { ...this.ledgeVel };
+    const sv = this.surfVel;
+    const hangSide = this.hang?.side;
     const alreadyAirborne = this.falling;
     if (reason === 'gone' && this.fg?.hwnd === this.watchedHwnd) this.fg = null;
     this.leaveSurface();
@@ -425,9 +523,23 @@ export class World {
     this.falling = true;
     this.leaping = false;
     this.leapTarget = null;
-    if (reason === 'shake') {
+    if (reason === 'launch') {
+      this.vx = clamp(v.x * 0.45 + sv * 0.35, -700, 700);
+      this.vy = clamp(v.y * 0.72, -1350, -780);
+      this.startRighting((Math.abs(this.vx) > 40 ? Math.sign(this.vx) : 1) as 1 | -1);
+    } else if (reason === 'shake') {
       this.vx = clamp(v.x * 0.5, -1500, 1500);
       this.vy = Math.min(v.y * 0.5, -380);
+      this.startRighting((Math.abs(this.vx) > 40 ? Math.sign(this.vx) : 1) as 1 | -1);
+    } else if (reason === 'edge') {
+      if (extra || hangSide) {
+        this.vx = extra?.vx ?? (hangSide ?? 1) * 115;
+        this.vy = extra?.vy ?? -130;
+        this.startRighting(extra?.dir ?? hangSide ?? 1);
+      } else if (!alreadyAirborne) {
+        this.vx = 0;
+        this.vy = 0;
+      }
     } else if (!alreadyAirborne) {
       this.vx = 0;
       this.vy = 0;
@@ -460,8 +572,9 @@ export class World {
     if (!this.onLedge || !this.ledge) return;
     // 以原始窗沿的位置差带着猫走，保留它自己横向迈出的步子。
     const now = this.now();
-    const dt = Math.max(1 / 240, now - this.ledgeT);
+    const dt = Math.max(1 / 120, now - this.ledgeT, this.simTime - this.ledgeSimT);
     this.ledgeT = now;
+    this.ledgeSimT = this.simTime;
     const dx = p.x - this.ledge.x;
     const dy = p.y - this.ledge.y;
     const px = this.petScreenX + dx;
@@ -472,9 +585,39 @@ export class World {
       this.knock('gone');
       return;
     }
+    const prevVx = this.ledgeVel.x;
     const k = 1 - Math.exp(-dt / 0.06);
     this.ledgeVel.x += (dx / dt - this.ledgeVel.x) * k;
     this.ledgeVel.y += (dy / dt - this.ledgeVel.y) * k;
+    if (dx !== 0 || dy !== 0) this.lastLedgeMoveSimT = this.simTime;
+
+    if (this.hang) {
+      this.ledge = p;
+      this.mon = mon;
+      this.perchIsForeground = w.fg?.hwnd === p.hwnd;
+      const targetEdgeX = this.hang.side < 0 ? p.x + 8 : p.x + p.w - 8;
+      if (!this.hang.climbing) {
+        this.x = targetEdgeX - PET_X;
+        this.y = p.y - GROUND_Y;
+        this.flush();
+        if (this.ledgeVel.x * this.hang.side < -950 || Math.hypot(this.ledgeVel.x, this.ledgeVel.y) > 2600) {
+          const side = this.hang.side;
+          this.knock('edge', { vx: side * 140, vy: -140, dir: side });
+          return;
+        }
+        if (dx * this.hang.side > 0) this.hang.rescueMoveX += dx * this.hang.side;
+        if (dy < 0) this.hang.rescueMoveY += -dy;
+        if (this.hang.rescueMoveX >= 42 || this.hang.rescueMoveY >= 48) {
+          this.rescueHang();
+        }
+      } else {
+        this.x += dx;
+        this.y = p.y - GROUND_Y;
+        this.flush();
+      }
+      return;
+    }
+
     this.x += dx;
     this.y = p.y - GROUND_Y;
     this.mon = mon;
@@ -483,27 +626,51 @@ export class World {
     if (dx || dy) this.flush();
     this.perchIsForeground = w.fg?.hwnd === p.hwnd;
 
+    // 纵向上抛：窗口蹦床，触发空中翻正反射
+    if (this.ledgeVel.y < -1100 && Math.abs(this.ledgeVel.y) > Math.abs(this.ledgeVel.x) * 1.15) {
+      this.knock('launch');
+      return;
+    }
+
     // 猛甩：速度过快，或者快速来回反向
     const speed = Math.hypot(this.ledgeVel.x, this.ledgeVel.y);
     const sign = Math.sign(this.ledgeVel.x);
     if (Math.abs(this.ledgeVel.x) > 900 && sign !== 0 && sign !== this.lastVxSign) {
-      if (now - this.lastFlipT < 0.35) {
+      if (now - this.lastFlipT < 0.35 || this.simTime - this.lastFlipSimT < 0.35) {
         this.knock('shake');
         return;
       }
       this.lastFlipT = now;
+      this.lastFlipSimT = this.simTime;
       this.lastVxSign = sign;
     }
     if (speed > 2600) {
       this.knock('shake');
       return;
     }
-    if (this.petScreenX < p.x + 8 || this.petScreenX > p.x + p.w - 8) this.knock('edge');
+
+    // 冲浪惯性（保留静摩擦死区，慢速拖动不漂移）
+    const accX = (this.ledgeVel.x - prevVx) / dt;
+    if (dx === 0 && Math.abs(prevVx) > 320) {
+      this.surfVel = clamp(this.surfVel + prevVx * 0.85, -950, 950);
+    } else if (Math.abs(this.ledgeVel.x) > 320 && Math.abs(accX) > 2400) {
+      this.surfVel = clamp(this.surfVel - clamp(accX * dt * 0.18, -180, 180), -950, 950);
+    }
+
+    if (this.petScreenX < p.x + 8 || this.petScreenX > p.x + p.w - 8) {
+      if (Math.abs(this.surfVel) > 60 || Math.abs(this.ledgeVel.x) > 260) {
+        const side: 1 | -1 = this.petScreenX < p.x + p.w / 2 ? -1 : 1;
+        this.enterHang(side);
+      } else {
+        this.knock('edge');
+      }
+    }
   }
 
   // ───────────────────────────── 每帧 ─────────────────────────────
 
   update(dt: number) {
+    this.simTime += dt;
     if (this.watchedHwnd !== null) {
       const now = this.now();
       if (this.watchProbeAt !== null) {
@@ -526,15 +693,65 @@ export class World {
       this.y = this.groundY;
       this.dragVel.x *= Math.exp(-6 * dt);
       this.dragVel.y *= Math.exp(-6 * dt);
-      if (this.surface.kind === 'ledge') {
-        const decay = Math.exp(-4 * dt);
-        this.ledgeVel.x *= decay;
-        this.ledgeVel.y *= decay;
+      if (this.surface.kind === 'ledge' && this.ledge) {
+        if (this.hang) {
+          if (this.hang.climbing) {
+            this.hang.climbT = Math.min(1, this.hang.climbT + dt / 0.42);
+            const edgeX = this.hang.side < 0 ? this.ledge.x + 8 : this.ledge.x + this.ledge.w - 8;
+            const safeX = clamp(edgeX - this.hang.side * 32, this.ledge.x + 34, this.ledge.x + this.ledge.w - 34);
+            this.x = lerp(edgeX, safeX, this.hang.climbT) - PET_X;
+            this.flush();
+            if (this.hang.climbT >= 1) {
+              const side = this.hang.side;
+              this.hang = null;
+              this.ledgeVel = { x: 0, y: 0 };
+              this.onHangRescued?.(side);
+            }
+          } else {
+            this.hang.time += dt;
+            const decay = Math.exp(-4 * dt);
+            this.ledgeVel.x *= decay;
+            this.ledgeVel.y *= decay;
+            if (this.hang.time >= this.hang.duration) {
+              const side = this.hang.side;
+              this.knock('edge', { vx: side * 115, vy: -130, dir: side });
+            }
+          }
+        } else {
+          // 骤停惯性滑出
+          if (Math.abs(this.ledgeVel.x) > 320 && this.simTime - this.lastLedgeMoveSimT > 0.045) {
+            this.surfVel = clamp(this.surfVel + this.ledgeVel.x * 0.85, -950, 950);
+            this.ledgeVel.x *= 0.2;
+          }
+          if (Math.abs(this.surfVel) > 4) {
+            const nextX = this.petScreenX + this.surfVel * dt;
+            const leftLim = this.ledge.x + 20;
+            const rightLim = this.ledge.x + this.ledge.w - 20;
+            if (nextX <= leftLim && this.surfVel < -90) {
+              this.enterHang(-1);
+            } else if (nextX >= rightLim && this.surfVel > 90) {
+              this.enterHang(1);
+            } else {
+              this.x = clamp(nextX, leftLim, rightLim) - PET_X;
+              this.flush();
+            }
+            this.surfVel *= Math.exp(-3.8 * dt);
+            if (Math.abs(this.surfVel) < 4) this.surfVel = 0;
+          }
+          const activeSurf = Math.abs(this.ledgeVel.x) > 220 || Math.abs(this.surfVel) > 22;
+          const targetLean = activeSurf ? clamp(-this.ledgeVel.x / 950 - this.surfVel / 650, -1, 1) : 0;
+          this.surfLean += (targetLean - this.surfLean) * (1 - Math.exp(-12 * dt));
+          if (Math.abs(this.surfLean) < 0.01 && targetLean === 0) this.surfLean = 0;
+          const decay = Math.exp(-4 * dt);
+          this.ledgeVel.x *= decay;
+          this.ledgeVel.y *= decay;
+        }
       }
     }
   }
 
   private integrate(dt: number) {
+    if (this.righting) this.righting.elapsed += dt;
     const prevFeet = this.petScreenY;
     const prevVy = this.vy;
     const acceleration = this.slipFromY === null ? GRAVITY : SLIP_GRAVITY;
@@ -591,12 +808,18 @@ export class World {
       this.leaping = false;
       this.leapTarget = null;
       this.slipFromY = null;
+      this.righting = null;
+      this.surfVel = 0;
+      this.surfLean = 0;
+      this.hang = null;
       if (hit.win) {
         this.ledge = hit.win;
         this.surface = { kind: 'ledge', hwnd: hit.win.hwnd };
         this.ledgeVel = { x: 0, y: 0 };
         this.ledgeT = this.now();
+        this.ledgeSimT = this.simTime;
         this.lastFlipT = -Infinity;
+        this.lastFlipSimT = -9;
         this.lastVxSign = 0;
         this.perchIsForeground = this.fg?.hwnd === hit.win.hwnd;
         this.mon = this.monitorIndexAt(hit.x, hit.y);
@@ -646,6 +869,11 @@ export class World {
     this.vy *= r;
     this.dragVel = { x: this.dragVel.x * r, y: this.dragVel.y * r };
     this.ledgeVel = { x: this.ledgeVel.x * r, y: this.ledgeVel.y * r };
+    this.surfVel *= r;
+    if (this.hang) {
+      this.hang.rescueMoveX *= r;
+      this.hang.rescueMoveY *= r;
+    }
     this.grab = { x: this.grab.x * r + PET_X * (1 - r), y: this.grab.y * r + GROUND_Y * (1 - r) };
     this.flush();
     void this.refreshMonitors();

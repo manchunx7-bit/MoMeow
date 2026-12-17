@@ -75,6 +75,9 @@ export function createPanelController(
       case 'legLick':
         if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
         return brain.legLickNow() ? { desktop: 'legLick' } : { notice: `等${name}忙完这一小会儿吧。` };
+      case 'bellyUp':
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
+        return brain.bellyUpNow() ? { desktop: 'bellyUp' } : { notice: `等${name}忙完这一小会儿吧。` };
       case 'yarn':
         if (brain.propsActive)
           return { notice: brain.laserOn ? '先结束追光，再拿出毛线球吧。' : `等${name}忙完手上这一出，再给它毛线球。` };

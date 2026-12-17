@@ -8,6 +8,7 @@
  *   ?scenario=walk-stretch  散步中伸懒腰：前爪伸展、脚底接触、收爪接步
  *   ?scenario=nuzzle  停留触发、左右颊接触、转身、移开、戳破、边缘与原地模式
  *   ?scenario=perch   跳上窗口 → 跟随移动 → 被甩下来 → 窗口最小化掉下来
+ *   ?scenario=ledge-thrill  窗沿惊魂：冲浪配平 → 急停挂边急救 → 连救3次淡定信任彩蛋 → 滑落空中翻正 → 窗口蹦床上抛翻正
  *   ?scenario=close-threat  跳到窗口右上角举爪威胁关闭键，鼠标靠近后收爪舔毛
  *   ?scenario=cupPush  窗沿出现水杯、三次推杯、坠落碎裂和探头收尾
  *   ?scenario=cup-resize / garden-clipped / fishing-resize  道具够不到时收爪、收竿，跳过屏外花株
@@ -25,6 +26,7 @@
  *   ?scenario=yarn-edges  左右屏边的毛线球：停在墙边、撞墙滚回，以及猫把球拨回空处
  *   ?scenario=blanket 盖小毛毯：伸手不吵醒、拉一半滑回去、从身下拉到下巴盖好、呼噜、按键醒来收走
  *   ?scenario=legLick 举腿舔毛：举腿舔、自己放下；光标凑近僵住盯人、一直看着就嘴硬放下；光标走开继续舔
+ *   ?scenario=belly-trap 肚皮陷阱：翻肚皮诱惑 → 挠肚皮抱光标替身兔子蹬 → 舔毛装无辜 → 反钓鱼执法（睁眼偷瞄/蹭近/摸头识破）
  *   ?scenario=heist   偷光标（隐藏）：潜行张望、叼走假光标拖去角落、一晃鼠标就吐出来舔毛；太高不偷；得手前被发现就作罢；没人管就放下
  *   ?scenario=heist-edges / roam-edges   缩窗或移窗打断偷光标，散步中途失去目标与可见窗沿
  *   ?scenario=garden  窗沿小花圃：种花演出、混搭花园、开花、静止不重画、光标拂花、拖窗摇摆、摘花别耳边、浇水、陪学开花、存档、蝴蝶、蒲公英
@@ -43,7 +45,7 @@ import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
 import { projectOverlay } from './platform/overlay';
 import { lerp, withSeed } from './core/math';
-import { GROUND_Y } from './core/stage';
+import { GROUND_Y, PET_X } from './core/stage';
 import type { World } from './core/world';
 import type { PetDefinition, PetRenderer } from './pets/types';
 import type { WinInfo } from './platform';
@@ -247,6 +249,120 @@ async function run() {
       await until(() => world.onLedge && brain.state.activity === 'idle', 8000);
       await wait(1500);
     }
+  }
+
+  if (scenario === 'ledge-thrill') {
+    brain.settings.quiet = false;
+    brain.settings.roam = brain.settings.perch = true;
+    const suppressRandomPranks = () => Object.assign(brain, { nextCupPrank: 1e9, nextFishing: 1e9, nextHeistAt: 1e9, nextYarnAt: 1e9, nextGardenAt: 1e9 });
+    suppressRandomPranks();
+    fake.setHidden(false);
+    fake.win.w = 560;
+    fake.move(260, 420);
+    world.setPetX(fake.win.x + fake.win.w + 120);
+    await wait(250);
+    brain.perchNow();
+    check('跳上窗沿准备惊魂测试', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+    suppressRandomPranks();
+
+    // 1. 慢速拖动不打滑
+    const slowOffset = world.petScreenX - fake.win.x;
+    for (let i = 0; i < 16; i++) {
+      fake.move(fake.win.x + 4, fake.win.y);
+      await wait(33);
+    }
+    const slowDrift = Math.abs(world.petScreenX - fake.win.x - slowOffset);
+    check('慢速拖窗保持稳站不打滑', world.onLedge && slowDrift < 2 && world.ledgeSurf === null, `偏移 ${slowDrift.toFixed(1)}px`);
+
+    // 2. 快速拖窗触发冲浪配平
+    let surfSeen = false;
+    let peakLean = 0;
+    for (let i = 0; i < 10; i++) {
+      fake.move(fake.win.x + 26, fake.win.y);
+      await wait(33);
+      if (brain.state.ledgeSurf) {
+        surfSeen = true;
+        peakLean = Math.max(peakLean, Math.abs(brain.state.ledgeSurf.lean));
+      }
+    }
+    check('快速拖窗触发冲浪配平', surfSeen && peakLean > 0.15, `peakLean=${peakLean.toFixed(2)}`);
+    await wait(500);
+
+    // Helper: 从右边缘附近急停甩出挂边
+    const triggerRightHang = async () => {
+      suppressRandomPranks();
+      fake.move(260, 420);
+      await wait(120);
+      world.setPetX(fake.win.x + fake.win.w - 38);
+      for (let i = 0; i < 7; i++) {
+        fake.move(fake.win.x + 28, fake.win.y);
+        await wait(33);
+      }
+      await wait(180);
+    };
+
+    // 3. 急停挂边 + 拖回救猫
+    await triggerRightHang();
+    check('急停滑出窗角进入挂边急救', brain.state.activity === 'ledgeHang' && !!world.ledgeHang && !world.ledgeHang.calm);
+    for (let i = 0; i < 5; i++) {
+      fake.move(fake.win.x + 14, fake.win.y);
+      await wait(33);
+    }
+    check('把窗口拖回接住后安全爬上窗沿', await until(() => world.onLedge && brain.state.activity === 'idle', 2500));
+
+    // 4. 再救两次，第 4 次挂边触发"淡定信任"彩蛋
+    await triggerRightHang();
+    await wait(80);
+    for (let i = 0; i < 5; i++) { fake.move(fake.win.x + 14, fake.win.y); await wait(33); }
+    await until(() => world.onLedge && brain.state.activity === 'idle', 2500);
+
+    await triggerRightHang();
+    await wait(80);
+    for (let i = 0; i < 5; i++) { fake.move(fake.win.x + 14, fake.win.y); await wait(33); }
+    await until(() => world.onLedge && brain.state.activity === 'idle', 2500);
+
+    await triggerRightHang();
+    check('连续救起 3 次后再次挂边触发淡定信任彩蛋',
+      brain.state.activity === 'ledgeHang' && world.ledgeHang?.calm === true && brain.state.expression === 'smug',
+      `calm=${world.ledgeHang?.calm}, expr=${brain.state.expression}`);
+
+    // 5. 这次不救，等超时滑落后触发空中翻正并稳稳落地
+    let sawAirRighting = false;
+    const fellFromHang = await until(() => {
+      if (world.airRighting) sawAirRighting = true;
+      return brain.state.activity === 'falling';
+    }, 4000);
+    const landedClean = await until(() => {
+      if (world.airRighting) sawAirRighting = true;
+      return world.onGround && !world.onLedge && brain.state.activity !== 'falling';
+    }, 4000);
+    check('不救超时滑落并触发空中翻正安全落地',
+      fellFromHang && sawAirRighting && landedClean && brain.state.activity !== 'startled',
+      `activity=${brain.state.activity}`);
+
+    // 6. 窗口蹦床纵向上抛 → 空中翻正分段（invert / twist / brace）→ 稳稳落地
+    (brain as unknown as { perchCooldown: number }).perchCooldown = 0;
+    suppressRandomPranks();
+    fake.move(260, 560);
+    await wait(200);
+    brain.perchNow();
+    check('重新跳上窗沿准备上抛测试', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
+    suppressRandomPranks();
+    for (let i = 0; i < 3; i++) {
+      fake.move(fake.win.x, fake.win.y - 60);
+      await wait(33);
+    }
+    const launched = brain.state.activity === 'falling' && world.inFlight;
+    // 把窗口拉到旁侧，让猫沿完整抛物线落回任务栏并经过 brace 阶段
+    fake.move(world.petScreenX > 650 ? 20 : 800, 620);
+    const phases = new Set<string>();
+    const landedLaunch = await until(() => {
+      if (world.airRighting) phases.add(world.airRighting.phase);
+      return world.onGround && brain.state.activity !== 'falling';
+    }, 4000);
+    check('窗口上抛触发空中翻正分段并四爪落地',
+      launched && phases.has('invert') && phases.has('twist') && phases.has('brace') && landedLaunch && brain.state.activity !== 'startled',
+      `phases=[${[...phases].join(',')}], activity=${brain.state.activity}`);
   }
 
   if (scenario === 'peek') {
@@ -1285,6 +1401,74 @@ async function run() {
     const resumed = leg()?.lickTime ?? 0;
     await wait(600);
     check('光标走开：继续舔', (leg()?.freeze ?? 1) < 0.2 && (leg()?.lickTime ?? 0) > resumed);
+  }
+
+  if (scenario === 'belly-trap') {
+    brain.settings.quiet = true;
+    const bt = () => brain.state.bellyTrap;
+    const r = renderer as PetRenderer;
+    world.setPetX(world.area.x + world.area.w / 2);
+    await pointer(world.area.x + 30, ground() - 450);
+    await wait(900);
+
+    // 1. 首次翻肚皮诱惑
+    check('翻过来露出肚皮', brain.bellyUpNow() && brain.state.activity === 'bellyUp' && bt()?.baiting === false);
+    await wait(900);
+    check('翻身完成且命中共区正确',
+      (bt()?.roll ?? 0) >= 0.99 &&
+      r.hitTest(PET_X, GROUND_Y - 34) === 'belly' &&
+      r.hitTest(r.anchors.head.x, r.anchors.head.y) === 'head',
+      `roll=${bt()?.roll.toFixed(2)}, bellyHit=${r.hitTest(PET_X, GROUND_Y - 34)}, headHit=${r.hitTest(r.anchors.head.x, r.anchors.head.y)}`);
+
+    // 2. 挠肚皮 → 抱住光标替身连环兔子蹬 → 舔毛装无辜 → 收回
+    let sawRub = false;
+    let sawKick = false;
+    let sawFakeCursor = false;
+    let sawLick = false;
+    for (let i = 0; i < 45; i++) {
+      const phase = bt()?.phase;
+      if (phase === 'rub') sawRub = true;
+      if (phase === 'kick') {
+        sawKick = true;
+        if (bt()?.fakeCursor) sawFakeCursor = true;
+        break;
+      }
+      await pointer(world.petScreenX + (i % 2 ? 6 : -6), ground() - 34);
+      await wait(60);
+    }
+    check('挠肚皮触发抱光标替身兔子蹬',
+      sawRub && sawKick && sawFakeCursor && brain.state.expression === 'hunt',
+      `rub=${sawRub}, kick=${sawKick}, fake=${sawFakeCursor}, expr=${brain.state.expression}`);
+
+    const reachedLick = await until(() => {
+      if (bt()?.phase === 'lick') sawLick = true;
+      return sawLick;
+    }, 3000);
+    const returnedIdle = await until(() => brain.state.activity === 'idle', 4000);
+    check('兔子蹬后舔毛装无辜并收起肚皮', reachedLick && returnedIdle && !bt());
+
+    // 3. 第二次开启反钓鱼执法：睁一只眼偷瞄 + 不理它往光标挪近 + 摸头识破
+    await pointer(world.petScreenX + 130, ground() - 42);
+    await wait(300);
+    check('第二次进入反钓鱼执法并睁眼偷瞄',
+      brain.bellyUpNow() && bt()?.baiting === true);
+    await wait(700);
+    check('偷瞄那侧眼睛睁开', bt()?.peekEye !== 0, `peekEye=${bt()?.peekEye}`);
+
+    const beforeScootX = world.petScreenX;
+    await wait(2600);
+    const afterScootX = world.petScreenX;
+    check('不摸肚皮时会往光标方向挪近引诱', afterScootX > beforeScootX + 15, `${beforeScootX.toFixed(0)} -> ${afterScootX.toFixed(0)}`);
+
+    // 识破诡计：去摸它的头
+    for (let i = 0; i < 8; i++) {
+      await pointer(world.x + r.anchors.head.x, world.y + r.anchors.head.y);
+      await wait(60);
+      if (bt()?.phase === 'busted') break;
+    }
+    check('偏去摸头触发识破尴尬', bt()?.phase === 'busted', `phase=${bt()?.phase}`);
+    await pointer(world.area.x + 30, ground() - 450);
+    check('识破后讪讪收起肚皮回到待机', await until(() => brain.state.activity === 'idle', 3000));
   }
 
   if (scenario === 'blanket') {

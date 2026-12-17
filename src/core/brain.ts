@@ -159,7 +159,10 @@ const AGENT_GLYPHS: readonly [string, 'char' | 'symbol' | 'enter'][] = [
 ];
 
 /** 不允许被"自主决策"打断的行为 */
-const LOCKED: ReadonlySet<Activity> = new Set(['dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap', 'threatClose', 'cupPush', 'cardboardBox', 'fishing']);
+const LOCKED: ReadonlySet<Activity> = new Set([
+  'dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap',
+  'threatClose', 'cupPush', 'cardboardBox', 'fishing', 'ledgeHang', 'bellyUp',
+]);
 
 /** 探头时宠物中心越出屏幕边缘的距离：完全躲起来 / 探出半个脑袋 */
 const PEEK_HIDE = 120;
@@ -331,6 +334,9 @@ export class Brain {
   // 固定初值：构造时不额外消耗随机数。
   private nextGardenAt = 320;
   private legLick = { lickT: 0, caughtT: 0, awayT: 0, ending: -1, caught: false, said: false };
+  private loafTurns = 0;
+  private bellyTrapsLanded = 0;
+  private bellyMeta = { rubT: 0, awayT: 0, phaseT: 0, ignoreT: 0, headT: 0, scoots: 0, nextBeat: 0, lickCount: 0, busted: false };
   private laserPounce = false;
   private lastLaserStrike: Vec2 | null = null;
   /** 接住了鱼：等落地后再吃，奖励翻倍 */
@@ -405,6 +411,12 @@ export class Brain {
   private perchCooldown = 10;
   /** 站着的窗口不再是前台窗口的时长 */
   private awayT = 0;
+  /** 窗沿挂边连续获救次数（>=3 次触发淡定信任彩蛋） */
+  private rescueStreak = 0;
+  private surfDustT = 0;
+  private surfSkidCd = 0;
+  private hangSweatT = 0;
+  private lastRightingProgress = 0;
   private input: FrameInput = { cursor: { x: -999, y: -999 }, cursorKnown: false, caret: null, cursorSpeed: 0, cursorIdle: 99, userIdle: 0, keys: 0, enter: 0, back: 0, space: 0, text: '', pointerDown: false, hover: null };
 
   constructor(
@@ -419,6 +431,8 @@ export class Brain {
   ) {
     world.onLand = (impact, surface) => this.onLand(impact, surface.kind === 'ledge');
     world.onKnocked = (reason) => this.onKnocked(reason);
+    world.onHangStart = (side) => this.onHangStart(side);
+    world.onHangRescued = (side) => this.onHangRescued(side);
     world.onMonitorChange = () => {
       if (this.state.activity !== 'dragged' && chance(0.6)) this.say('newScreen');
     };
@@ -608,6 +622,10 @@ export class Brain {
       ledgePrank: null,
       fishing: null,
       handoverSwat: null,
+      ledgeSurf: null,
+      ledgeHang: null,
+      airRighting: null,
+      bellyTrap: null,
       closeThreatTip: undefined,
       boxSniff: undefined,
       walkStretch: undefined,
@@ -672,6 +690,18 @@ export class Brain {
       this.go('idle');
       this.renderer.trigger('shake');
       this.sfx('jingle');
+      return;
+    }
+    if (s.activity === 'bellyUp' && s.bellyTrap) {
+      const B = s.bellyTrap;
+      if (B.roll >= 0.7 && (B.phase === 'invite' || B.phase === 'rub')) {
+        if (zone === 'belly') this.triggerBellyKick();
+        else if (zone === 'head') this.triggerBellyBusted();
+      }
+      return;
+    }
+    if (s.activity === 'ledgeHang') {
+      this.world.rescueHang();
       return;
     }
     if (LOCKED.has(s.activity)) return;
@@ -1265,6 +1295,28 @@ export class Brain {
     this.checkPerchAway(dt);
     s.ledge = this.world.onLedge;
     s.windowSlip = this.world.windowSlip;
+    s.ledgeSurf = this.world.ledgeSurf;
+    s.ledgeHang = this.world.ledgeHang;
+    s.airRighting = this.world.airRighting;
+    if (s.airRighting) this.lastRightingProgress = Math.max(this.lastRightingProgress, s.airRighting.progress);
+    else if (s.activity !== 'falling') this.lastRightingProgress = 0;
+    this.surfSkidCd = Math.max(0, this.surfSkidCd - dt);
+    if (s.ledgeSurf && (Math.abs(s.ledgeSurf.lean) > 0.32 || s.ledgeSurf.slip > 0.25)) {
+      if (s.activity === 'sleep' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'legLick' || s.activity === 'bellyUp') {
+        this.go('idle');
+      }
+      if (s.ledgeSurf.slip > 0.3) {
+        this.surfDustT -= dt;
+        if (this.surfDustT <= 0) {
+          this.surfDustT = 0.12;
+          this.fx.burst('dust', PET_X, GROUND_Y - 2, 2, 42);
+        }
+        if (this.surfSkidCd <= 0 && !this.working) {
+          this.surfSkidCd = 0.75;
+          this.sfx('skid');
+        }
+      }
+    }
     s.touchdownIn = s.activity === 'falling' ? this.world.dropTimeLeft
       : s.activity === 'pounce' ? this.pounce.dur - s.activityTime : undefined;
     this.updateLeapPose(dt);
@@ -1381,6 +1433,12 @@ export class Brain {
         !((a === 'prepLeap' || a === 'leap') && this.leapPlan?.closeThreat)) this.closeThreat = null;
     if (a !== 'cupPush') { this.cup = null; s.ledgePrank = null; }
     if (a !== 'fishing') { this.fishingTrip = null; s.fishing = null; }
+    if (a !== 'ledgeHang') s.ledgeHang = null;
+    if (a !== 'bellyUp') s.bellyTrap = null;
+    if (a !== 'falling') {
+      s.airRighting = null;
+      this.lastRightingProgress = 0;
+    }
     if (prev === 'cardboardBox') {
       this.cardboardBox = null;
       s.boxSniff = undefined;
@@ -1552,6 +1610,32 @@ export class Brain {
         this.duration = 999;
         s.expression = 'surprised';
         break;
+      case 'ledgeHang':
+        this.duration = 999;
+        break;
+      case 'bellyUp': {
+        this.duration = 11;
+        const side: 1 | -1 = this.input.cursorKnown
+          ? (this.cursorScreen.x >= this.world.petScreenX ? 1 : -1)
+          : s.facing;
+        const baiting = this.bellyTrapsLanded > 0;
+        s.bellyTrap = {
+          side,
+          roll: 0,
+          phase: 'invite',
+          rub: 0,
+          baiting,
+          peekEye: baiting ? side : 0,
+          kickT: 0,
+          fakeCursor: null,
+        };
+        Object.assign(this.bellyMeta, {
+          rubT: 0, awayT: 0, phaseT: 0, ignoreT: 0, headT: 0, scoots: 0, nextBeat: 0, lickCount: 0, busted: false,
+        });
+        s.expression = 'blissful';
+        s.purring = true;
+        break;
+      }
       case 'eat':
         this.duration = 999;
         s.expression = 'happy';
@@ -1705,6 +1789,9 @@ export class Brain {
     } else if (next === 'groom' && this.world.onGround && ++this.groomTurns % 3 === 0) {
       // 不额外消耗随机数：每第三次舔毛换成举腿舔
       this.go('legLick');
+    } else if (next === 'loaf' && this.world.onGround && !this.focusModeEnabled && !this.working && this.needs.affection >= 55 && ++this.loafTurns % 3 === 0) {
+      // 不额外消耗随机数：高亲密时每第三次揣手趴卧翻过来露肚皮
+      this.go('bellyUp');
     } else if (next !== 'peekEdge' && next !== 'explore') {
       this.go(next);
     } else {
@@ -2468,6 +2555,9 @@ export class Brain {
       case 'legLick':
         this.updateLegLick(dt);
         break;
+      case 'bellyUp':
+        this.updateBellyUp(dt);
+        break;
       case 'heist':
         this.updateHeist(dt);
         break;
@@ -2656,6 +2746,24 @@ export class Brain {
       case 'falling':
         if (this.world.onGround) this.onLand(0, this.world.onLedge);
         break;
+      case 'ledgeHang': {
+        if (!this.world.hanging) {
+          this.go('idle');
+          break;
+        }
+        const lh = this.world.ledgeHang!;
+        if (lh.climb > 0) s.expression = 'happy';
+        else if (lh.calm) s.expression = 'smug';
+        else {
+          s.expression = 'surprised';
+          this.hangSweatT -= dt;
+          if (lh.urgency > 0.3 && this.hangSweatT <= 0) {
+            this.hangSweatT = 0.65;
+            this.fx.emit('sweat', head.x - lh.side * 24, head.y + 18);
+          }
+        }
+        break;
+      }
       case 'prepLeap': {
         const plan = this.leapPlan;
         if (!plan) {
@@ -2745,17 +2853,61 @@ export class Brain {
     if (this.exprOverride) s.expression = this.exprOverride.expr;
   }
 
+  private onHangStart(side: 1 | -1) {
+    if (this.state.activity === 'dragged') return;
+    const calm = this.rescueStreak >= 3;
+    this.world.setHangCalm(calm);
+    this.go('ledgeHang');
+    this.state.facing = side;
+    this.hangSweatT = 0.45;
+    if (calm) {
+      this.state.expression = 'smug';
+      this.sfx('mrrp');
+    } else {
+      this.state.expression = 'surprised';
+      this.sfx('skid');
+      if (!this.working) this.sfx('yowl');
+      this.fx.emit('exclaim', this.renderer.anchors.headTop.x + side * 20, this.renderer.anchors.headTop.y);
+    }
+  }
+
+  private onHangRescued(side: 1 | -1) {
+    this.rescueStreak += 1;
+    this.needs.affection = clamp(this.needs.affection + 8, 0, 100);
+    this.needs.fun = clamp(this.needs.fun + 10, 0, 100);
+    this.go('idle');
+    this.state.facing = this.input.cursorKnown
+      ? (this.cursorScreen.x >= this.world.petScreenX ? 1 : -1)
+      : (-side as 1 | -1);
+    this.renderer.trigger('slowBlink');
+    this.flashExpr('happy', 1.6);
+    this.sfx('mrrp');
+    const head = this.renderer.anchors.headTop;
+    this.fx.burst('heart', head.x, head.y + 8, this.rescueStreak >= 3 ? 4 : 2, 32);
+  }
+
   private onKnocked(reason: KnockReason) {
     if (this.state.activity === 'dragged') return;
+    if (reason === 'edge') this.rescueStreak = 0;
     const head = this.renderer.anchors.headTop;
     this.go('falling');
     this.perchCooldown = Math.max(this.perchCooldown, 40);
-    this.knocked = { reason, quiet: this.working && reason !== 'shake' };
+    this.knocked = { reason, quiet: reason === 'launch' ? false : this.working && reason !== 'shake' };
     if (this.knocked.quiet) return;
-    if (reason === 'shake') {
+    if (reason === 'launch') {
+      this.sfx('jump');
+      if (!this.working) {
+        this.sfx('yowl');
+        this.say('knockedOff', true);
+      }
+      this.fx.emit('exclaim', head.x + 28, head.y);
+    } else if (reason === 'shake') {
       this.say('knockedOff', true);
       this.sfx('yowl');
       this.fx.emit('exclaim', head.x + 28, head.y);
+    } else if (reason === 'edge') {
+      this.sfx('yowl');
+      this.fx.emit('exclaim', head.x + 24, head.y);
     } else if (reason === 'gone') {
       this.say('windowGone', true);
       this.sfx('question');
@@ -2844,7 +2996,8 @@ export class Brain {
       return;
     }
     if (this.state.activity !== 'falling') return;
-    this.renderer.trigger('land', impact);
+    const righted = this.lastRightingProgress >= 0.65 || this.knocked?.reason === 'launch';
+    this.renderer.trigger('land', righted ? Math.min(impact, 1150) : impact);
     if (this.knocked?.reason === 'gone') {
       if (!this.knocked.quiet && !this.working) this.sfx('land', { intensity: 0.3 });
       this.go('idle');
@@ -2852,6 +3005,15 @@ export class Brain {
       return;
     }
     if (this.knocked?.quiet) { this.go('idle'); return; }
+    if (righted) {
+      this.sfx('land', { intensity: clamp(impact / 2200, 0.3, 0.85) });
+      this.fx.burst('dust', PET_X, GROUND_Y - 2, 7, 75);
+      this.say('dropped', true);
+      this.go('idle');
+      this.flashExpr('smug', 1.8);
+      this.renderer.trigger('shake');
+      return;
+    }
     this.sfx('land', { intensity: clamp(impact / 2200, 0.25, 1) });
     this.fx.burst('dust', PET_X, GROUND_Y - 2, impact > 1200 ? 9 : 5, impact > 1200 ? 90 : 60);
     this.say('dropped', true);
@@ -4348,6 +4510,208 @@ export class Brain {
     return true;
   }
 
+  /** 立刻翻过来露肚皮（菜单 / 自检用） */
+  bellyUpNow(): boolean {
+    const a = this.state.activity;
+    if (this.focusModeEnabled || this.playing || LOCKED.has(a) || a === 'sleep' || !(this.world.onGround || this.world.onLedge)) return false;
+    this.go('bellyUp');
+    return true;
+  }
+
+  private bellySnapThreshold(baiting: boolean): number {
+    const ts = this.personality.tsundere;
+    // 墨丸(0.7)->0.85s，花卷(0.62)->1.1s，虎仔(0.32)->2.04s，泡芙(0.08)->2.8s
+    const base = lerp(2.8, 0.85, clamp((ts - 0.08) / 0.62, 0, 1));
+    return baiting ? base * 0.82 : base;
+  }
+
+  private triggerBellyKick() {
+    const s = this.state;
+    const B = s.bellyTrap;
+    if (!B) return;
+    B.phase = 'kick';
+    B.rub = 1;
+    B.peekEye = 0;
+    B.kickT = 0;
+    this.bellyTrapsLanded += 1;
+    this.bellyMeta.phaseT = 0;
+    this.bellyMeta.nextBeat = 0.08;
+    const cx = this.input.cursorKnown ? clamp(this.input.cursor.x, PET_X - 42, PET_X + 42) : PET_X;
+    const cy = this.input.cursorKnown ? clamp(this.input.cursor.y, GROUND_Y - 76, GROUND_Y - 12) : GROUND_Y - 38;
+    B.fakeCursor = { x: cx, y: cy, rot: -0.25 * B.side, alpha: 1 };
+    s.expression = 'hunt';
+    s.purring = false;
+    this.sfx('preyChirp');
+    this.sfx('swat');
+    this.fx.emit('exclaim', this.renderer.anchors.headTop.x + 24 * B.side, this.renderer.anchors.headTop.y + 4);
+  }
+
+  private triggerBellyBusted() {
+    const s = this.state;
+    const B = s.bellyTrap;
+    if (!B) return;
+    B.phase = 'busted';
+    B.peekEye = 0;
+    B.rub = 0;
+    this.bellyMeta.phaseT = 0;
+    this.bellyMeta.busted = true;
+    s.expression = 'curious';
+    s.purring = false;
+    this.needs.affection = clamp(this.needs.affection + 5, 0, 100);
+    this.sfx('question');
+    this.fx.emit('question', this.renderer.anchors.headTop.x + 24 * B.side, this.renderer.anchors.headTop.y + 4);
+  }
+
+  private updateBellyUp(dt: number) {
+    const s = this.state;
+    const B = s.bellyTrap;
+    const M = this.bellyMeta;
+    if (!B) {
+      this.go('idle');
+      return;
+    }
+    if (B.phase === 'out') {
+      B.roll = Math.max(0, B.roll - dt / 0.48);
+      s.purring = false;
+      if (B.roll <= 0) {
+        const busted = M.busted;
+        this.nextNuzzle = Math.max(this.nextNuzzle, s.time + 2.5);
+        this.go('idle');
+        this.flashExpr(busted ? 'smug' : 'happy', 1.6);
+        if (!busted) this.renderer.trigger('shake');
+      }
+      return;
+    }
+    if (B.phase === 'invite') {
+      B.roll = Math.min(1, B.roll + dt / 0.55);
+      s.expression = 'blissful';
+      s.purring = !B.baiting;
+      B.peekEye = B.baiting && B.roll > 0.65
+        ? (this.input.cursorKnown ? (this.cursorScreen.x >= this.world.petScreenX ? 1 : -1) : B.side)
+        : 0;
+      if (B.roll >= 0.8) {
+        if (this.input.cursorKnown && this.input.hover === 'belly') {
+          B.phase = 'rub';
+          M.awayT = 0;
+          M.headT = 0;
+          M.ignoreT = 0;
+          return;
+        }
+        if (this.input.cursorKnown && this.input.hover === 'head') {
+          M.headT += dt;
+          if (M.headT >= 0.28) {
+            this.triggerBellyBusted();
+            return;
+          }
+        } else {
+          M.headT = Math.max(0, M.headT - dt * 2);
+        }
+        if (
+          B.baiting &&
+          this.input.cursorKnown &&
+          this.cursorDistance() < 420 &&
+          this.input.hover !== 'belly' &&
+          this.input.hover !== 'head' &&
+          M.scoots < 2
+        ) {
+          M.ignoreT += dt;
+          if (M.ignoreT >= 2.2) {
+            M.ignoreT = 0;
+            M.scoots += 1;
+            const dir = (this.cursorScreen.x >= this.world.petScreenX ? 1 : -1) as 1 | -1;
+            this.world.moveX(dir * 28);
+            B.side = dir;
+            B.roll = 0.62;
+            this.sfx('mrrp');
+            this.fx.emit('heart', this.renderer.anchors.headTop.x + dir * 16, this.renderer.anchors.headTop.y + 8);
+          }
+        }
+      }
+      if (s.activityTime > this.duration) B.phase = 'out';
+      return;
+    }
+    if (B.phase === 'rub') {
+      B.roll = 1;
+      s.expression = 'blissful';
+      s.purring = true;
+      B.peekEye = B.baiting
+        ? (this.input.cursorKnown ? (this.cursorScreen.x >= this.world.petScreenX ? 1 : -1) : B.side)
+        : 0;
+      const snapAt = this.bellySnapThreshold(B.baiting);
+      if (this.input.cursorKnown && this.input.hover === 'belly') {
+        M.awayT = 0;
+        const rate = this.input.cursorSpeed > 20 ? 1.25 : 0.75;
+        M.rubT += dt * rate;
+        B.rub = clamp(M.rubT / snapAt, 0, 1);
+        this.nextHeart -= dt;
+        if (this.nextHeart <= 0 && B.rub < 0.55) {
+          this.nextHeart = 0.55;
+          const head = this.renderer.anchors.headTop;
+          this.fx.emit('heart', head.x + rand(-12, 12), head.y + 6);
+        }
+        if (B.rub >= 1) this.triggerBellyKick();
+      } else {
+        M.awayT += dt;
+        if (M.awayT > 0.35) {
+          B.phase = 'invite';
+          M.rubT = Math.max(0, M.rubT - dt * 0.6);
+          B.rub = clamp(M.rubT / snapAt, 0, 1);
+        }
+      }
+      return;
+    }
+    if (B.phase === 'kick') {
+      M.phaseT += dt;
+      B.kickT += dt;
+      if (B.fakeCursor) {
+        const k = 1 - Math.exp(-18 * dt);
+        B.fakeCursor.x = lerp(B.fakeCursor.x, PET_X + B.side * 4, k);
+        B.fakeCursor.y = lerp(B.fakeCursor.y, GROUND_Y - 36, k);
+        B.fakeCursor.rot = -0.25 * B.side + Math.sin(B.kickT * 26) * 0.35;
+      }
+      if (M.phaseT >= M.nextBeat) {
+        M.nextBeat += 0.22;
+        this.sfx('tap', { intensity: 0.45 });
+        this.fx.burst('dust', PET_X, GROUND_Y - 12, 2, 42);
+      }
+      if (M.phaseT >= 1.35) {
+        B.phase = 'lick';
+        M.phaseT = 0;
+        M.lickCount = 0;
+        B.kickT = 0;
+        s.expression = 'blissful';
+      }
+      return;
+    }
+    if (B.phase === 'lick') {
+      M.phaseT += dt;
+      B.kickT += dt;
+      if (B.fakeCursor) {
+        B.fakeCursor.alpha = Math.max(0, 1 - M.phaseT / 0.38);
+        if (B.fakeCursor.alpha <= 0) B.fakeCursor = null;
+      }
+      if (M.phaseT >= 0.22 && M.lickCount === 0) {
+        M.lickCount = 1;
+        this.sfx('lick');
+      }
+      if (M.phaseT >= 0.66 && M.lickCount === 1) {
+        M.lickCount = 2;
+        this.sfx('lick');
+      }
+      if (M.phaseT >= 1.05) {
+        this.needs.fun = clamp(this.needs.fun + 14, 0, 100);
+        this.needs.affection = clamp(this.needs.affection + 6, 0, 100);
+        B.fakeCursor = null;
+        B.phase = 'out';
+      }
+      return;
+    }
+    // 'busted'
+    M.phaseT += dt;
+    s.expression = M.phaseT < 0.6 ? 'curious' : 'smug';
+    if (M.phaseT >= 1.05) B.phase = 'out';
+  }
+
   /**
    * 坐下 → 把一条后腿举过头顶 → 埋头舔大腿内侧。光标凑近时整只猫僵住：
    * 舌头忘了收，抬眼直勾勾看着你；你一直不走，它就嘴硬一句、讪讪放下腿。
@@ -4985,6 +5349,14 @@ export class Brain {
     }
     if (a === 'sleep') {
       s.lookAt = null;
+      return;
+    }
+    if (a === 'ledgeHang') {
+      s.lookAt = this.input.cursorKnown ? this.world.toLocal(this.cursorScreen.x, this.cursorScreen.y) : null;
+      return;
+    }
+    if (a === 'bellyUp') {
+      s.lookAt = this.input.cursorKnown ? this.world.toLocal(this.cursorScreen.x, this.cursorScreen.y) : null;
       return;
     }
     if (a === 'threatClose') {

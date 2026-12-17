@@ -43,7 +43,7 @@ export function frameRate(state: PetState, busy: boolean, userIdle = 0): number 
 }
 
 function baseRate(state: PetState): number {
-  if (state.airborne > 0 || state.moveSpeed !== 0) return PACE.lively;
+  if (state.airborne > 0 || state.moveSpeed !== 0 || state.ledgeSurf || state.ledgeHang || state.airRighting || state.bellyTrap) return PACE.lively;
   if (state.activity === 'sleep') return PACE.asleep;
   // 钓鱼时只有等鱼这一段是浮漂慢慢起伏，其余抛竿、扬竿、飞鱼都要满帧。
   if (state.activity === 'fishing') return state.fishing?.phase === 'wait' && state.fishing.dip < 0.05 ? PACE.calm : PACE.lively;

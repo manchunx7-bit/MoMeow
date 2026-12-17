@@ -46,7 +46,9 @@ export type Activity =
   | 'chase' // 追激光红点 / 追飞过来的小鱼干：冲刺、急刹、转圈
   | 'facepaw' // 双爪捂脸（你狂按退格时）
   | 'threatClose' // 蹲在窗口右上角，举爪威胁关闭键
-  | 'fishing'; // 坐在窗沿上，把鱼线垂到窗面上钓鱼
+  | 'fishing' // 坐在窗沿上，把鱼线垂到窗面上钓鱼
+  | 'ledgeHang' // 滑出窗沿边缘，双爪扒边悬空蹬腿等人救（连续救 3 次后会淡定盯光标）
+  | 'bellyUp'; // 翻过来露肚皮诱惑你摸；挠肚皮触发抱住光标替身连环兔子蹬，第二次起还会睁一只眼反钓鱼执法
 
 /** 表情（渲染器把它映射到眼睛、嘴巴、耳朵、胡须等） */
 export type Expression =
@@ -218,9 +220,26 @@ export interface PetState {
   spin: boolean;
   /** 0~1 打着字的时候坐着打瞌睡（头一点一点往下掉） */
   doze: number;
+  /** 窗沿冲浪：lean (-1..1) 反向配平倾角，slip (0..1) 脚底相对打滑强度 */
+  ledgeSurf?: { lean: number; slip: number } | null;
+  /** 窗沿挂边：side (-1 左边 / 1 右边)，time 悬挂秒数，urgency (0..1) 快抓不住的程度，calm 连续获救 3 次后的信任淡定态，climb (0..1) 爬回窗沿进度 */
+  ledgeHang?: { side: 1 | -1; time: number; urgency: number; calm: boolean; climb: number } | null;
+  /** 空中翻正反射：progress (0..1)，dir 翻转方向，phase 分段（仰翻 / 扭身翻正 / 四爪准备落地） */
+  airRighting?: { progress: number; dir: 1 | -1; phase: 'invert' | 'twist' | 'brace' } | null;
+  /** 肚皮陷阱：翻肚皮诱惑、挠肚皮进度、抱光标替身兔子蹬、舔毛装无辜与反钓鱼识破 */
+  bellyTrap?: {
+    side: 1 | -1;
+    roll: number;
+    phase: 'invite' | 'rub' | 'kick' | 'lick' | 'busted' | 'out';
+    rub: number;
+    baiting: boolean;
+    peekEye: -1 | 0 | 1;
+    kickT: number;
+    fakeCursor: { x: number; y: number; rot: number; alpha: number } | null;
+  } | null;
 }
 
-export type HitZone = 'head' | 'body' | 'tail';
+export type HitZone = 'head' | 'body' | 'tail' | 'belly';
 
 export interface PetAnchors {
   /** 头顶（气泡、Zzz 的起点） */

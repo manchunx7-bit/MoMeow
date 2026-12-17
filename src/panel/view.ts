@@ -53,6 +53,8 @@ const activityLabels: Record<Activity, string> = {
   facepaw: '用小爪捂着脸',
   threatClose: '举爪威胁关闭键',
   fishing: '在窗沿上钓鱼',
+  ledgeHang: '双爪扒在窗沿边缘',
+  bellyUp: '翻过来露出肚皮',
 };
 
 type ActiveView = 'main' | 'pocket' | 'ticket' | 'custom' | 'agent';

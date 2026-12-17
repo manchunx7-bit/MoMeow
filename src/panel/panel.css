@@ -689,10 +689,20 @@ html.native-panel .den {
   background: var(--glass);
   box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
 }
-/* 两组各五个互动，五格一排；小花圃四格一排 */
-.daily,
-.prank {
+/* 日常五个互动五格一排；摸鱼整活六个互动两行三列；小花圃四格一排 */
+.daily {
   grid-template-columns: 15px repeat(5, minmax(0, 1fr));
+}
+.prank {
+  grid-template-columns: 15px repeat(3, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+}
+.prank .group-tag {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.prank .tile {
+  padding: 5px 0 4px;
 }
 .garden {
   grid-template-columns: 15px repeat(4, minmax(0, 1fr));
@@ -814,6 +824,10 @@ html.native-panel .den {
 .tile.legLick {
   --tc: var(--t-leg);
   --tb: var(--t-leg-bg);
+}
+.tile.bellyUp {
+  --tc: var(--t-threat);
+  --tb: var(--t-threat-bg);
 }
 .tile.yarn {
   --tc: var(--t-yarn);
