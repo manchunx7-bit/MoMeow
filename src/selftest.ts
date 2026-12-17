@@ -180,6 +180,12 @@ async function run() {
   if (scenario === 'basic') {
     withSeed(1212, () => checkMotion(brain.state, check));
     await wait(1000); // 打招呼
+    const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement;
+    const hasPet = () => canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+      .data.some((value, i) => i % 4 === 3 && value > 100);
+    const painted = hasPet();
+    window.dispatchEvent(new Event('resize'));
+    check('两次出帧之间收到窗口尺寸通知仍保留猫咪', painted && hasPet());
     await step('戳一下', () => brain.poke('head'), 600);
     await step('连戳', () => [1, 2, 3, 4, 5].forEach(() => brain.poke('body')), 2500);
     await step('喂鱼', () => brain.feed(), 4000);

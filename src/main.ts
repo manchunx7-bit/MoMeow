@@ -41,16 +41,22 @@ async function main() {
   // —— 画布（高 DPI） ——
   const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement;
   const ctx = canvas.getContext('2d')!;
-  const resize = () => {
+  canvas.style.width = `${STAGE_W}px`;
+  canvas.style.height = `${STAGE_H}px`;
+  // 即使尺寸不变，写入 width/height 也会擦掉上一帧。只在绘制时同步跨屏 DPI。
+  const beginStage = (dx = 0) => {
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(STAGE_W * dpr);
-    canvas.height = Math.round(STAGE_H * dpr);
-    canvas.style.width = `${STAGE_W}px`;
-    canvas.style.height = `${STAGE_H}px`;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const width = Math.round(STAGE_W * dpr);
+    const height = Math.round(STAGE_H * dpr);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, width, height);
+    ctx.scale(dpr, dpr);
+    ctx.translate(PET_X, GROUND_Y);
+    ctx.scale(zoom.zoom, zoom.zoom);
+    ctx.translate(-PET_X + dx, -GROUND_Y);
   };
-  resize();
-  window.addEventListener('resize', resize);
 
   // —— 组装 ——
   const world = new World(platform);
@@ -294,20 +300,14 @@ async function main() {
   let stageBlank = false;
   const blankStage = () => {
     if (stageBlank) return;
-    const dpr = window.devicePixelRatio || 1;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     stageBlank = true;
   };
   /** 在主窗口画一只猫（以脚底为中心按大小缩放）；dx 为演出里相对原位的水平偏移 */
   const drawStage = (r: PetRenderer, dx = 0) => {
-    const dpr = window.devicePixelRatio || 1;
     stageBlank = false;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-    ctx.translate(PET_X, GROUND_Y);
-    ctx.scale(zoom.zoom, zoom.zoom);
-    ctx.translate(-PET_X + dx, -GROUND_Y);
+    beginStage(dx);
     r.draw(ctx);
   };
   const adoptRenderer = (r: PetRenderer) => {
@@ -728,14 +728,8 @@ async function main() {
     brain.resolvePawContact();
     fx.update(dt);
 
-    const dpr = window.devicePixelRatio || 1;
     stageBlank = false;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-    // 以脚底为中心缩放：舞台坐标不变，画出来的猫按大小设置缩小
-    ctx.translate(PET_X, GROUND_Y);
-    ctx.scale(zoom.zoom, zoom.zoom);
-    ctx.translate(-PET_X, -GROUND_Y);
+    beginStage();
     const box = brain.cardboardBoxState;
     fx.drawProps(ctx);
     if (box) drawCardboardScene(ctx, box, () => renderer.draw(ctx), pet.cardboardTheme);
