@@ -14,6 +14,7 @@ import { load, save } from './core/store';
 import { World } from './core/world';
 import { createPanelController } from './panel/controller';
 import { attachPanel } from './panel/host';
+import type { mountPetUpdate } from './pet-update';
 import { CUSTOM_PET_ID } from './pets/custom/definition';
 import { getPet, storeCustomProfile } from './pets/registry';
 import type { HitZone, PetRenderer, PetState, PetVoice, Vec2 } from './pets/types';
@@ -487,6 +488,7 @@ async function main() {
   };
   setInterval(persist, 10_000);
   window.addEventListener('beforeunload', persist);
+  let petUpdate: ReturnType<typeof mountPetUpdate> | undefined;
   if (platform.kind === 'tauri') {
     const { listen } = await import('@tauri-apps/api/event');
     const { startAgentReceiver } = await import('./agent-receiver');
@@ -552,13 +554,7 @@ async function main() {
     });
     // 自动更新安装时进程会被直接结束，下载开始前先存档
     void listen('update-installing', persist);
-    // 发现新版本时让桌宠提一句；同一个版本只提一次，不反复打扰
-    void listen<{ latest: string | null }>('update-status', ({ payload: { latest } }) => {
-      const KEY = 'deskpals.update.noticed';
-      if (!latest || localStorage.getItem(KEY) === latest) return;
-      localStorage.setItem(KEY, latest);
-      bubble.say(`有新版本 v${latest} 啦～右键我就能更新`, { priority: true, duration: 8 });
-    });
+    petUpdate = (await import('./pet-update')).mountPetUpdate();
   }
 
   const control = createPanelController(() => petId, brain, world, platform, () => {
@@ -619,6 +615,7 @@ async function main() {
       else world.dragTo(cursorScreen.x, cursorScreen.y, dt);
     }
     world.update(dt);
+    petUpdate?.pause(!!duo || duoHold > 0 || world.dragging);
 
     // 双猫演出刚演完：特效层还停在最后一帧，主窗口画已经接过来的猫（不推进），两边逐像素一致，
     // 多保持两帧再让特效层清空——两个窗口之间既不会出现「都没有猫」的空帧，也不会叠出两只姿势不同的猫。
@@ -742,10 +739,12 @@ async function main() {
       }
     }
     fx.draw(ctx, brain.state.time);
-    bubble.update(dt, zoom.toWindow(renderer.anchors.headTop));
+    const head = zoom.toWindow(renderer.anchors.headTop);
+    const update = petUpdate?.place(head, cursorKnown ? zoom.toWindow(local) : null);
+    bubble.update(dt, update?.bubbleAnchor ?? head);
 
     // 透明区域鼠标穿透：只有光标在猫身上时窗口才接收点击
-    platform.setClickThrough(!(hover || boxHover || world.dragging || press));
+    platform.setClickThrough(!(update?.hover || hover || boxHover || world.dragging || press));
     const handHover = hover && !brain.state.nuzzle;
     const cursorStyle = world.dragging ? 'grabbing' : boxHover ? 'pointer' : handHover ? 'grab' : '';
     if (canvas.dataset.cursor !== cursorStyle) canvas.dataset.cursor = cursorStyle;

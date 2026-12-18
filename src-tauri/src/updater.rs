@@ -1,11 +1,11 @@
 //! 自动更新：读取 GitHub Releases 上的 latest.json → 比较版本 → 下载、验签 → 静默安装并重启。
 //!
-//! 检查和安装都在 Rust 端完成，前端只负责展示（托盘菜单项 + 菜单面板里的更新条），
+//! 检查和安装都在 Rust 端完成，前端只负责展示（头顶按钮和菜单更新条），
 //! 所以前端不需要任何 updater 权限。
 //!
 //! 事件：
 //!   · `update-status`     发现新版本 / 手动检查有结果时广播，载荷是 [`UpdateInfo`]
-//!   · `update-progress`   下载进度，发给菜单面板
+//!   · `update-progress`   下载进度，广播给两个窗口
 //!   · `update-installing` 即将退出安装，发给桌宠窗口让它先存档
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// 启动后多久做第一次检查（别和开机时的其他程序抢网络）
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 /// 之后每隔多久再查一次
 const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+const RETRY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -70,16 +71,33 @@ fn refresh_tray(app: &AppHandle, latest: Option<&str>) {
     }
 }
 
+fn check_error(error: Error) -> String {
+    eprintln!("检查更新失败：{error}");
+    match error {
+        Error::ReleaseNotFound | Error::Serialization(_) | Error::Semver(_) =>
+            "更新清单暂时不可用，稍后会自动重试。",
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) =>
+            "新版暂时没有适合这台电脑的安装包。",
+        Error::Reqwest(e) if e.is_timeout() => "检查更新超时，请稍后再试。",
+        Error::Reqwest(e) if e.is_connect() => "无法连接 GitHub，请检查网络后重试。",
+        _ => "暂时无法检查更新，请稍后重试。",
+    }.into()
+}
+
 async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
     let update = app
         .updater()
-        .map_err(|e| e.to_string())?
+        .map_err(check_error)?
         .check()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(check_error)?;
     let state = app.state::<UpdateState>();
     let changed = {
         let mut pending = lock(&state.pending);
+        if state.installing.load(Ordering::SeqCst) {
+            drop(pending);
+            return Ok(info(app));
+        }
         let changed = pending.as_ref().map(|u| &u.version) != update.as_ref().map(|u| &u.version);
         *pending = update;
         changed
@@ -100,12 +118,9 @@ pub fn spawn_checker(app: AppHandle) {
     thread::spawn(move || {
         thread::sleep(FIRST_CHECK);
         loop {
-            if !app.state::<UpdateState>().installing.load(Ordering::SeqCst) {
-                if let Err(error) = tauri::async_runtime::block_on(check(&app)) {
-                    eprintln!("检查更新失败：{error}");
-                }
-            }
-            thread::sleep(RECHECK);
+            let failed = !app.state::<UpdateState>().installing.load(Ordering::SeqCst)
+                && tauri::async_runtime::block_on(check(&app)).is_err();
+            thread::sleep(if failed { RETRY } else { RECHECK });
         }
     });
 }
@@ -129,9 +144,11 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     if state.installing.swap(true, Ordering::SeqCst) {
         return Err("已经在更新了".into());
     }
+    let _ = app.emit("update-status", info(&app));
     let result = install(&app).await;
     // 能走到这里说明没有成功退出去安装
     state.installing.store(false, Ordering::SeqCst);
+    let _ = app.emit("update-status", info(&app));
     result
 }
 

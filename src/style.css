@@ -101,6 +101,60 @@ body {
   }
 }
 
+.pet-update {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 130px;
+  height: 34px;
+  background: #ffda76;
+  color: #2b2433;
+  border-radius: 16px;
+  box-shadow: 0 0 0 2px #2b2433, 0 4px 8px #2b243333;
+}
+.pet-update:not([hidden]) { display: flex; }
+.pet-update::after {
+  content: '';
+  position: absolute;
+  left: 59px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border: solid #2b2433;
+  border-width: 0 2px 2px 0;
+  background: inherit;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.pet-update button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  border-radius: inherit;
+}
+.pet-update button:first-child {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.pet-update svg { width: 17px; height: 17px; }
+.pet-update button:disabled { cursor: progress; }
+.pet-update button:disabled svg { display: none; }
+.pet-update button:last-child {
+  width: 32px;
+  font-size: 18px;
+  font-weight: 500;
+  background: linear-gradient(#2b243344, #2b243344) left center / 1px 16px no-repeat;
+}
+.pet-update button:enabled:hover { background-color: #fff6; }
+.pet-update button:enabled:active { background-color: #2b24331a; }
+
 /* —— 浏览器预览模式 —— */
 body.web-preview {
   background: radial-gradient(ellipse at 80% 16%, #efe7cc 0%, transparent 46%),

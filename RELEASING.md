@@ -13,7 +13,7 @@ GitHub Actions (.github/workflows/release.yml)
         ↓
 用户端：启动 30 秒后检查一次，之后每 6 小时检查一次
   https://github.com/<仓库>/releases/latest/download/latest.json
-  有新版本 → 托盘提示出现「有新版本 vX」+ 桌宠冒气泡 + 菜单面板顶部出现更新条
+  有新版本 → 托盘提示出现「有新版本 vX」+ 桌宠头顶出现「立即更新」+ 菜单面板顶部出现更新条
   点「更新」→ 下载 → 验签 → 静默安装 → 自动重启
 ```
 
@@ -39,7 +39,7 @@ GitHub Actions (.github/workflows/release.yml)
 1. 在 `CHANGELOG.md` 顶部加一节 `## vX.Y.Z`，第一行写最想让用户看到的那句话，然后提交。
 2. `npm run release -- patch`（或 `minor` / `major` / `1.2.3`；加 `--push` 会顺便推送）。
 3. 在 Actions 的 Release 页面查看构建。需重跑某个已存在的版本时，选择 **Run workflow**，从 `main` 启动并填写原标签（例如 `v0.1.0`）。构建使用该标签的源码。
-4. 构建结束后核验 Windows x64 安装包、macOS Universal `.dmg`、更新清单 `latest.json` 和 Scoop 便携包，再将 Release 草稿发布。
+4. 两端构建成功后核验 Windows x64 安装包、macOS Universal `.dmg` 和 `.app.tar.gz`、更新签名、更新清单 `latest.json` 和 Scoop 便携包，再将 Release 草稿发布。缺少清单时保持草稿，否则旧版检查地址会返回 404。发布后复查公开的 `releases/latest/download/latest.json`。
 5. 如果只想在不发版的前提下从当前分支构建测试版 macOS `.dmg`，可在 Actions 页面手动触发 **Build macOS**（`.github/workflows/build-macos.yml`），选择 `universal` / `aarch64` / `x86_64` 后从 Artifacts 下载。
 
 ## 本地验证签名打包（可选）

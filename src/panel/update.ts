@@ -3,14 +3,14 @@ import { listen } from '@tauri-apps/api/event';
 import { icon } from './icons';
 
 /** 与 src-tauri/src/updater.rs 的 UpdateInfo 一致 */
-interface UpdateInfo {
+export interface UpdateInfo {
   current: string;
   latest: string | null;
   notes: string | null;
   installing: boolean;
   checkRequested: boolean;
 }
-interface Progress {
+export interface Progress {
   downloaded: number;
   total: number | null;
 }
@@ -71,15 +71,15 @@ export function mountUpdater(card: HTMLElement, announce: (text: string) => void
     try {
       info = await invoke<UpdateInfo>('update_check');
       if (manual && !info.latest) announce(`已经是最新版本 v${info.current}`);
-    } catch {
-      if (manual) announce('暂时连不上更新服务器，稍后再试试。');
+    } catch (error) {
+      if (manual) announce(typeof error === 'string' ? error : '检查更新失败，请稍后重试。');
     } finally {
       checking = false;
       render();
     }
   }
 
-  async function install() {
+  function startDownload() {
     if (busy || !info?.latest) return;
     busy = true;
     render();
@@ -88,6 +88,11 @@ export function mountUpdater(card: HTMLElement, announce: (text: string) => void
     title.textContent = `正在下载 v${info.latest}`;
     detail.textContent = '0%';
     meter.style.setProperty('--p', '0%');
+  }
+
+  async function install() {
+    if (busy || !info?.latest) return;
+    startDownload();
     try {
       // Windows 上成功时走不到下一行：本进程已退出，交给安装程序，装完自动重新打开。
       await invoke('update_install');
@@ -109,10 +114,13 @@ export function mountUpdater(card: HTMLElement, announce: (text: string) => void
       detail.textContent = total ? `${Math.round(ratio * 100)}%` : `${(downloaded / 1048576).toFixed(1)} MB`;
     }
   });
-  void listen<UpdateInfo>('update-status', ({ payload }) => {
-    info = payload;
+  function sync(next: UpdateInfo) {
+    info = next;
+    if (next.installing) startDownload();
+    else busy = false;
     render();
-  });
+  }
+  void listen<UpdateInfo>('update-status', ({ payload }) => sync(payload));
   go.addEventListener('click', () => void install());
   version.addEventListener('click', () => void check(true));
 
@@ -120,10 +128,7 @@ export function mountUpdater(card: HTMLElement, announce: (text: string) => void
   async function refresh() {
     try {
       const next = await invoke<UpdateInfo>('update_info');
-      if (!busy) {
-        info = next;
-        render();
-      }
+      if (!busy) sync(next);
       if (next.checkRequested) await check(true);
     } catch {
       /* 桌面端没有更新模块时保持隐藏 */
