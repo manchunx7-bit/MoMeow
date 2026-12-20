@@ -10,6 +10,7 @@ import type { AgentReaction } from './core/agent';
 import { DuoMirror, type DuoActor } from './core/duo-mirror';
 import { AWAY, frameRate, maxStep, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
+import { drawDeskPlay } from './pets/sumi/desk-props';
 import { load, save } from './core/store';
 import { World } from './core/world';
 import { createPanelController } from './panel/controller';
@@ -164,6 +165,16 @@ async function main() {
   // —— 指针交互：戳 / 拖拽 ——
   type Press = { zone: HitZone | 'box'; id: number; x: number; y: number; at: number };
   let press: Press | null = null;
+  let playPress: number | null = null;
+  const endPlayPress = () => {
+    brain.deskPlay.pulling = false;
+    const id = playPress;
+    playPress = null;
+    if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { endPlayPress(); brain.cancelDeskPlay(); }
+  });
   let armedSwat: { point: Vec2; at: number } | null = null;
   const localOf = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
@@ -175,12 +186,22 @@ async function main() {
     return box && box.fold > 0 ? null : renderer.hitTest(p.x, p.y);
   };
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !e.isPrimary || press) return;
+    if (e.button !== 0 || !e.isPrimary || press || playPress !== null) return;
     const p = localOf(e);
+    if (brain.playAt(p)) {
+      playPress = e.pointerId;
+      canvas.setPointerCapture(e.pointerId);
+      wakeLoop();
+      return;
+    }
     // 钓鱼时点浮漂：按下的一瞬间就算你扮成鱼拽了一下线。
     if (brain.fishingPoke(p.x, p.y)) return;
     const zone = brain.cardboardBoxHitTest(p.x, p.y) ? 'box' : petHit(p);
     if (!zone) return;
+    if (zone === 'gum') {
+      brain.poke(zone);
+      return;
+    }
     press = { zone, id: e.pointerId, x: e.screenX, y: e.screenY, at: performance.now() };
     canvas.setPointerCapture(e.pointerId);
   });
@@ -192,6 +213,10 @@ async function main() {
     brain.startDrag();
   });
   const release = (e?: PointerEvent) => {
+    if (playPress !== null && (!e || e.pointerId === playPress)) {
+      endPlayPress();
+      return;
+    }
     if (e && press && e.pointerId !== press.id) return;
     if (world.dragging) {
       world.endDrag();
@@ -686,7 +711,8 @@ async function main() {
     const local = world.toLocal(cursorScreen.x, cursorScreen.y);
     lastLocal = local;
     const boxHover = cursorKnown && (brain.cardboardBoxHitTest(local.x, local.y) || brain.fishingHitTest(local.x, local.y));
-    const hover = cursorKnown && !boxHover ? petHit(local) : null;
+    const gameHover = cursorKnown && brain.deskPlay.hit(local) !== null;
+    const hover = cursorKnown && !boxHover && !gameHover ? petHit(local) : null;
     const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, text: pendingText, hover, pointerDown: mouseDown || !!press };
     pendingCaret = null;
     pendingKeys = 0;
@@ -695,6 +721,7 @@ async function main() {
 
     const beforeStep = world.petScreenX;
     brain.update(dt, input);
+    if (playPress !== null && (!brain.deskPlay.game || brain.deskPlay.phase === 'result')) endPlayPress();
     const groundDx = world.petScreenX - beforeStep;
     world.flush(); // 本帧的脚和透明窗口一起移动。
 
@@ -739,14 +766,20 @@ async function main() {
       }
     }
     fx.draw(ctx, brain.state.time);
+    drawDeskPlay(ctx, brain.deskPlay, cursorKnown ? local : null);
     const head = zoom.toWindow(renderer.anchors.headTop);
     const update = petUpdate?.place(head, cursorKnown ? zoom.toWindow(local) : null);
     bubble.update(dt, update?.bubbleAnchor ?? head);
 
     // 透明区域鼠标穿透：只有光标在猫身上时窗口才接收点击
-    platform.setClickThrough(!(update?.hover || hover || boxHover || world.dragging || press));
+    const playTarget = cursorKnown ? brain.deskPlay.hit(local) : null;
+    const playHover = playTarget !== null;
+    const label = typeof playTarget === 'string' ?
+      { fish: '偷鱼木头人', cups: '纸杯戏法', music: '肉垫接歌' }[playTarget] : '';
+    if (canvas.title !== label) canvas.title = label;
+    platform.setClickThrough(!(update?.hover || hover || playHover || playPress !== null || boxHover || world.dragging || press));
     const handHover = hover && !brain.state.nuzzle;
-    const cursorStyle = world.dragging ? 'grabbing' : boxHover ? 'pointer' : handHover ? 'grab' : '';
+    const cursorStyle = world.dragging ? 'grabbing' : boxHover || playHover ? 'pointer' : handHover ? 'grab' : '';
     if (canvas.dataset.cursor !== cursorStyle) canvas.dataset.cursor = cursorStyle;
 
     const nearCursor = cursorKnown && cursorIdle < 0.6 &&
@@ -754,7 +787,7 @@ async function main() {
     // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
     const gesture = userIdle < AWAY.after && renderer.gestureInMotion;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || box || nearCursor || fx.hasKeyGlyphs || fx.hasSeal || renderer.poseInMotion || gesture), userIdle);
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || brain.deskPlay.visible || box || nearCursor || fx.hasKeyGlyphs || fx.hasSeal || renderer.poseInMotion || gesture), userIdle);
     // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
     if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
   };

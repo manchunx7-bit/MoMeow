@@ -1,6 +1,6 @@
 import type { Needs, Settings } from '../core/brain';
 import type { CompanionPanelState } from '../core/companion';
-import type { AccessoryId, Activity, Expression, PetState, TreasureId } from '../pets/types';
+import type { AccessoryId, Activity, Expression, PetState, TreasureId, TrickId } from '../pets/types';
 import type { PetProfile } from '../pets/custom/profile';
 import type { OverlayMode } from '../platform/types';
 
@@ -12,6 +12,7 @@ export const idleChoices = [
   [300, '5 分钟'],
 ] as const;
 export type PetAction =
+  | TrickId
   | 'stroke'
   | 'treat'
   | 'laser'
@@ -61,7 +62,7 @@ export interface PanelState extends Pick<PetState, 'wardrobe' | 'earFlower'> {
 export interface PanelReply {
   state: PanelState;
   notice?: string;
-  desktop?: 'treat' | 'laser' | 'yarn' | 'legLick' | 'bellyUp' | 'garden' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
+  desktop?: TrickId | 'treat' | 'laser' | 'yarn' | 'legLick' | 'bellyUp' | 'garden' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
 }
 export type RequestPanel = (command: PanelCommand) => Promise<PanelReply>;
 export interface PanelMessage {

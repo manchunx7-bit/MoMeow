@@ -3,6 +3,7 @@
  * 浏览器打开 http://127.0.0.1:1420/selftest.html ，看控制台输出。
  *   ?scenario=audio   真实录音、并发触发、静音恢复与呼噜强弱
  *   ?scenario=basic   戳、生气、喂食、睡觉、拎起扔出（默认）
+ *   ?scenario=tricks  四段小表演、戳泡泡、拖动打断、花色与接触点检查
  *   ?scenario=agent   AI 多会话、授权、修复统计、长任务与钓鱼
  *   ?scenario=walk    起步、途中停稳、恢复、坐回，检查左右落脚与收腿轮廓
  *   ?scenario=walk-stretch  散步中伸懒腰：前爪伸展、脚底接触、收爪接步
@@ -40,6 +41,8 @@ import { checkChaseEdges } from './selftest/chase-edges';
 import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
 import { checkMotion } from './selftest/motion';
+import { checkTricks } from './selftest/tricks';
+import { checkDeskPlay } from './selftest/desk-play';
 import { checkWalkStretch } from './selftest/walk-stretch';
 import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
@@ -178,6 +181,8 @@ async function run() {
 
   if (scenario === 'walk') checkWalking(brain, world, renderer, tick, check, api.pace);
   if (scenario === 'walk-stretch') checkWalkStretch(brain, world, renderer, tick, check);
+  if (scenario === 'tricks') withSeed(129, () => checkTricks(brain, renderer as PetRenderer, tick, check));
+  if (scenario === 'desk-play') withSeed(482, () => checkDeskPlay(check));
 
   if (scenario === 'basic') {
     withSeed(1212, () => checkMotion(brain.state, check));
@@ -348,18 +353,23 @@ async function run() {
     brain.perchNow();
     check('重新跳上窗沿准备上抛测试', await until(() => world.onLedge && brain.state.activity === 'idle', 8000));
     suppressRandomPranks();
-    for (let i = 0; i < 3; i++) {
+    // 按固定模拟帧移动，避免等待浏览器任务时额外的动画帧稀释上抛速度。
+    for (let i = 0; i < 4 && world.onLedge; i++) {
       fake.move(fake.win.x, fake.win.y - 60);
-      await wait(33);
+      tick(1 / 60);
+      tick(1 / 60);
     }
     const launched = brain.state.activity === 'falling' && world.inFlight;
-    // 把窗口拉到旁侧，让猫沿完整抛物线落回任务栏并经过 brace 阶段
-    fake.move(world.petScreenX > 650 ? 20 : 800, 620);
+    // 固定的侧移距离仍可能接住有横向速度的猫。暂时隐藏窗口，逐帧检查完整落地过程。
+    fake.setHidden(true);
     const phases = new Set<string>();
-    const landedLaunch = await until(() => {
+    for (let frame = 0; frame < 4 * 60; frame++) {
       if (world.airRighting) phases.add(world.airRighting.phase);
-      return world.onGround && brain.state.activity !== 'falling';
-    }, 4000);
+      if (world.onGround && brain.state.activity !== 'falling') break;
+      tick(1 / 60);
+    }
+    const landedLaunch = world.onGround && !world.onLedge && brain.state.activity !== 'falling';
+    fake.setHidden(false);
     check('窗口上抛触发空中翻正分段并四爪落地',
       launched && phases.has('invert') && phases.has('twist') && phases.has('brace') && landedLaunch && brain.state.activity !== 'startled',
       `phases=[${[...phases].join(',')}], activity=${brain.state.activity}`);

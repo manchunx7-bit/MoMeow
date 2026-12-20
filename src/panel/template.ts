@@ -142,6 +142,10 @@ export function template() {
         ${tile('threatClose', '举爪吓唬', 'pawClose', '让它把爪子悬在窗口的 × 上方')}
         ${tile('legLick', '举腿舔毛', 'legUp', '坐下举起一条后腿舔毛；光标凑过去，它会僵住盯着你')}
         ${tile('bellyUp', '肚皮陷阱', 'bellyCat', '翻过来露肚皮诱惑你摸；挠太久会抱住光标替身连环兔子蹬')}
+        ${tile('bubblegum', '泡泡糖', 'heart', '趁它吹泡泡，点一下就能戳破')}
+        ${tile('knead', '揉面团', 'paw', '左右开工，揉一团弹弹的面')}
+        ${tile('groove', '猫猫摇', 'headphones', '跟着自己的节拍摇头摆爪')}
+        ${tile('starMagic', '藏星星', 'glowStar', '合爪藏住一颗星，再送它飞上天')}
       </div>
       <div class="group garden" role="group" aria-label="小花圃">
         <span class="group-tag" aria-hidden="true">小花圃</span>

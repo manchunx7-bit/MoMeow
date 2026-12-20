@@ -72,6 +72,12 @@ export function createPanelController(
         } as const;
         return { notice: notices[result] };
       }
+      case 'bubblegum':
+      case 'knead':
+      case 'groove':
+      case 'starMagic':
+        if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
+        return brain.trickNow(action) ? { desktop: action } : { notice: `等${name}忙完这一小会儿吧。` };
       case 'legLick':
         if (brain.state.activity === 'sleep') return { notice: '它睡得正香，先叫醒它吧。' };
         return brain.legLickNow() ? { desktop: 'legLick' } : { notice: `等${name}忙完这一小会儿吧。` };

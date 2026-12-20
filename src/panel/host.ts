@@ -39,6 +39,10 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       const back = toolbar.querySelector('button')!;
       const hints = (name: string): Record<NonNullable<PanelReply['desktop']>, string> => ({
         treat: '甩动鼠标扔出小鱼干，停住也会落下。',
+        bubblegum: `趁${name}吹泡泡，点一下试试。`,
+        knead: `${name}的小面包快揉好了。`,
+        groove: `${name}听到了自己的节拍。`,
+        starMagic: `猜猜${name}的爪子里藏着什么？`,
         garden: `看${name}在窗沿上侍弄花草。`,
         legLick: `等${name}举起腿舔得正投入，把光标凑过去看看。`,
         bellyUp: `${name}翻出肚皮了——敢挠两下，或者去摸它脑袋拆穿它？`,

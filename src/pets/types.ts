@@ -18,6 +18,7 @@ export interface Vec2 {
 /** 大脑当前在做的事（通用行为集合，渲染器自行决定如何演绎） */
 export type Activity =
   | 'idle' // 坐着发呆，期间穿插小动作
+  | 'trick' // 坐稳后表演一小段解压动作
   | 'walk' // 在任务栏上散步
   | 'loaf' // 揣手手趴着
   | 'sleep' // 睡觉
@@ -145,11 +146,16 @@ export interface FishingState {
   splash: Vec2;
 }
 
+export type TrickId = 'bubblegum' | 'knead' | 'groove' | 'starMagic';
+
 export interface PetState {
   time: number;
   activity: Activity;
   /** 当前行为已持续的秒数 */
   activityTime: number;
+  /** 收脚和回正不占用表演时间。 */
+  trick?: { id: TrickId; time: number; poppedAt?: number; headroom?: number } | null;
+  deskGesture?: import('../core/desk-play').DeskGesture | null;
   expression: Expression;
   /** 朝向：1 右，-1 左 */
   facing: 1 | -1;
@@ -239,7 +245,7 @@ export interface PetState {
   } | null;
 }
 
-export type HitZone = 'head' | 'body' | 'tail' | 'belly';
+export type HitZone = 'head' | 'body' | 'tail' | 'belly' | 'gum';
 
 export interface PetAnchors {
   /** 头顶（气泡、Zzz 的起点） */

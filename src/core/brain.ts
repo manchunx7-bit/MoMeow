@@ -10,6 +10,7 @@ import type {
   PlayOptions,
   SoundKey,
   TreasureId,
+  TrickId,
   Vec2,
   FishingPrize,
 } from '../pets/types';
@@ -19,6 +20,8 @@ import { MOUTH_FISH, type Fx } from './fx';
 import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
+import { POP_AT, TRICKS } from './tricks';
+import { DeskPlay } from './desk-play';
 import { LedgeCup } from './cup';
 import { ACCESSORY_META, CompanionBook, FOCUS_BREAK } from './companion';
 import { FishingTrip } from './fishing';
@@ -161,7 +164,7 @@ const AGENT_GLYPHS: readonly [string, 'char' | 'symbol' | 'enter'][] = [
 /** 不允许被"自主决策"打断的行为 */
 const LOCKED: ReadonlySet<Activity> = new Set([
   'dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap',
-  'threatClose', 'cupPush', 'cardboardBox', 'fishing', 'ledgeHang', 'bellyUp',
+  'threatClose', 'cupPush', 'cardboardBox', 'fishing', 'ledgeHang', 'bellyUp', 'trick',
 ]);
 
 /** 探头时宠物中心越出屏幕边缘的距离：完全躲起来 / 探出半个脑袋 */
@@ -207,6 +210,7 @@ interface LeapPlan {
  * 它只决定"做什么、什么表情、看哪里"，具体怎么动由各 IP 的渲染器演绎。
  */
 export class Brain {
+  readonly deskPlay = new DeskPlay();
   readonly state: PetState = {
     time: 0,
     activity: 'idle',
@@ -336,6 +340,8 @@ export class Brain {
   private legLick = { lickT: 0, caughtT: 0, awayT: 0, ending: -1, caught: false, said: false };
   private loafTurns = 0;
   private bellyTrapsLanded = 0;
+  private nextTrickAt = 45;
+  private lastTrick: TrickId | null = null;
   private bellyMeta = { rubT: 0, awayT: 0, phaseT: 0, ignoreT: 0, headT: 0, scoots: 0, nextBeat: 0, lickCount: 0, busted: false };
   private laserPounce = false;
   private lastLaserStrike: Vec2 | null = null;
@@ -647,6 +653,8 @@ export class Brain {
 
   /** 换班完成后热切换角色定义、渲染器和声音。 */
   swapPet(pet: PetDefinition, renderer: PetRenderer, voice: PetVoice, facing: 1 | -1) {
+    this.deskPlay.stop();
+    this.state.deskGesture = null;
     this.pendingPop = null;
     this.pet = pet;
     this.renderer = renderer;
@@ -668,8 +676,16 @@ export class Brain {
 
   poke(zone: HitZone) {
     const s = this.state;
+    if (this.deskPlay.game) { this.go('idle'); return; }
     this.lastAttentionAt = s.time;
     const p = this.personality;
+    if (zone === 'gum') {
+      if (s.trick?.id === 'bubblegum' && s.trick.time < POP_AT) {
+        s.trick.poppedAt = s.trick.time;
+        this.commanded = true;
+      }
+      return;
+    }
     if (s.headPet) this.go('idle');
     if (s.activity === 'nuzzle') {
       this.go('idle');
@@ -1288,6 +1304,12 @@ export class Brain {
     this.detectNuzzle();
     if (this.laser.on) this.updateLaserSession(dt);
     this.updateActivity(dt);
+    if (!this.deskPlay.game) {
+      const { area } = this.world;
+      this.deskPlay.invite(dt, this.canOfferPlay() && input.cursorKnown &&
+        (!input.pointerDown || this.deskPlay.hit(input.cursor) !== null) && !input.keys,
+        !!input.hover, input.cursor, this.world.toLocal(area.x, 0).x, this.world.toLocal(area.x + area.w, 0).x);
+    }
     this.updateChatter(dt);
 
     // 桌面环境
@@ -1302,7 +1324,7 @@ export class Brain {
     else if (s.activity !== 'falling') this.lastRightingProgress = 0;
     this.surfSkidCd = Math.max(0, this.surfSkidCd - dt);
     if (s.ledgeSurf && (Math.abs(s.ledgeSurf.lean) > 0.32 || s.ledgeSurf.slip > 0.25)) {
-      if (s.activity === 'sleep' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'legLick' || s.activity === 'bellyUp') {
+      if (s.activity === 'sleep' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'legLick' || s.activity === 'bellyUp' || s.activity === 'trick') {
         this.go('idle');
       }
       if (s.ledgeSurf.slip > 0.3) {
@@ -1420,6 +1442,11 @@ export class Brain {
     else if (!this.agentFacepaw) this.companion.recordFacepaw();
     if (a !== 'threatClose') s.closeThreatTip = undefined;
     if (a !== 'legLick') s.legLick = null;
+    if (a !== 'trick') s.trick = null;
+    if (a !== 'trick' && this.deskPlay.game) {
+      this.deskPlay.stop();
+      s.deskGesture = null;
+    }
     if (a !== 'heist') this.heist = null;
     if (a !== 'hunt') this.butterflyWatch = false;
     if (a !== 'hunt' && a !== 'pounce') this.laserPounce = false;
@@ -1465,6 +1492,11 @@ export class Brain {
 
     const head = this.renderer.anchors.headTop;
     switch (a) {
+      case 'trick':
+        this.bubble.hide();
+        s.expression = 'neutral';
+        s.doze = 0;
+        break;
       case 'idle':
         this.commanded = false;
         this.duration = this.working ? rand(10, 18) : rand(3, 6);
@@ -1769,6 +1801,11 @@ export class Brain {
       if (this.startCloseThreat(closeTarget)) this.nextCloseThreatAt = this.state.time + CLOSE_THREAT_COOLDOWN;
       else this.go('idle');
     } else if (next === 'stay') {
+      if (this.settings.roam && !this.gardenAnimating && this.state.time >= this.nextTrickAt &&
+          this.world.onGround && n.energy > 35 && !cursorNear) {
+        const choices = (Object.keys(TRICKS) as TrickId[]).filter(id => id !== this.lastTrick);
+        if (this.trickNow(pick(choices), false)) return;
+      }
       this.go('idle');
     } else if (next === 'seek') {
       this.go('walk');
@@ -2412,6 +2449,9 @@ export class Brain {
     const head = this.renderer.anchors.headTop;
 
     switch (s.activity) {
+      case 'trick':
+        this.updateTrick(dt);
+        break;
       case 'nuzzle':
         this.updateNuzzle(dt);
         break;
@@ -4500,6 +4540,95 @@ export class Brain {
     s.leap = null;
   }
 
+  private canOfferPlay() {
+    const a = this.state.activity;
+    return (a === 'idle' || a === 'loaf' || a === 'groom' || a === 'petted') &&
+      !this.focusModeEnabled && !this.propsActive && !this.playing &&
+      this.world.onGround && !this.world.peekOut && !this.world.inFlight;
+  }
+
+  playAt(p: Vec2) {
+    const h = this.deskPlay.hit(p);
+    if (h === null) return false;
+    if (typeof h === 'number') this.deskPlay.press(h);
+    else {
+      if (!this.canOfferPlay()) return false;
+      this.go('trick');
+      this.deskPlay.start(h);
+      this.state.deskGesture = this.deskPlay.gesture();
+      this.commanded = true;
+    }
+    this.lastAttentionAt = this.state.time;
+    return true;
+  }
+
+  cancelDeskPlay() {
+    if (this.deskPlay.game) this.go('idle');
+    this.deskPlay.stop();
+    this.state.deskGesture = null;
+  }
+
+  trickNow(id: TrickId, requested = true): boolean {
+    const s = this.state;
+    if (this.focusModeEnabled || this.playing || this.propsActive ||
+        LOCKED.has(s.activity) || s.activity === 'sleep' || s.activity === 'garden' ||
+        this.world.peekOut || !(this.world.onGround || this.world.onLedge)) return false;
+    this.go('trick');
+    this.commanded = requested;
+    this.lastTrick = id;
+    this.nextTrickAt = s.time + rand(80, 140);
+    const { area, petScreenX, petScreenY } = this.world;
+    if (id === 'starMagic' || id === 'bubblegum') {
+      if (petScreenX - area.x < 114) s.facing = 1;
+      else if (area.x + area.w - petScreenX < 114) s.facing = -1;
+    }
+    s.trick = { id, time: 0, headroom: petScreenY - area.y };
+    return true;
+  }
+
+  private updateTrick(dt: number) {
+    const s = this.state, trick = s.trick;
+    const play = this.deskPlay;
+    if (play.game) {
+      if (this.input.keys || this.focusModeEnabled || this.propsActive ||
+          !play.step(dt, this.input.cursor, this.input.cursorKnown)) {
+        this.cancelDeskPlay();
+        return;
+      }
+      s.deskGesture = play.gesture();
+      s.expression = s.deskGesture.eyes;
+      if (play.phase === 'warn' && play.time === 0) this.renderer.trigger('earTwitch');
+      if (play.sound !== null) {
+        this.sfx((['tap', 'jingle', 'pop'] as const)[play.sound], { intensity: .41 });
+        play.sound = null;
+      }
+      if (play.phase === 'result' && !play.reacted && play.time > .21) {
+        play.reacted = true;
+        this.sfx(play.win ? 'sparkle' : 'question', { intensity: .45 });
+        if (play.win) this.fx.burst('heart', PET_X, GROUND_Y - 143, Math.min(3 + play.streak, 8), 32);
+        else this.renderer.trigger('blep');
+      }
+      return;
+    }
+    if (!trick || (!this.commanded && this.working)) {
+      this.go('idle');
+      return;
+    }
+    // 让侧身收脚、洗脸放爪和菜单收起都先完成。
+    if (!trick.time && (s.activityTime < 0.22 || (this.renderer.poseInMotion && s.activityTime < 1.4))) return;
+    const routine = TRICKS[trick.id];
+    const prev = trick.time;
+    trick.time = Math.max(trick.time + dt, trick.poppedAt === undefined ? 0 : POP_AT);
+    s.expression = routine.expression(trick.time);
+    this.blushTarget = s.expression === 'happy' || s.expression === 'blissful' ? 0.6 : 0;
+    if (this.commanded) {
+      for (const [at, sound, intensity] of routine.sounds) {
+        if (prev < at && trick.time >= at) this.sfx(sound, { intensity });
+      }
+    }
+    if (trick.time >= routine.seconds) this.go('idle');
+  }
+
   // ───────────────────────────── 举腿舔毛 ─────────────────────────────
 
   /** 立刻坐下举腿舔毛（菜单 / 自检用） */
@@ -5347,7 +5476,7 @@ export class Brain {
       s.lookAt = { x: this.cardboardBox.screenX - this.world.x, y: GROUND_Y - 53 };
       return;
     }
-    if (a === 'sleep') {
+    if (a === 'sleep' || a === 'trick') {
       s.lookAt = null;
       return;
     }

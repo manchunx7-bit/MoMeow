@@ -6,8 +6,9 @@ import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { OverlayView } from './overlay/view';
 import { getCustomProfile, getPet, PETS } from './pets/registry';
 import { CUSTOM_PET_ID } from './pets/custom/definition';
-import type { AccessoryId, Activity, Expression, PetState, WardrobeState } from './pets/types';
+import type { AccessoryId, Activity, Expression, PetState, TrickId, WardrobeState } from './pets/types';
 import { ACCESSORY_META } from './core/companion';
+import { TRICKS } from './core/tricks';
 
 const params = new URLSearchParams(location.search);
 if (params.has('light')) document.body.classList.add('light');
@@ -17,6 +18,10 @@ const H = Math.round((W * STAGE_H) / STAGE_W);
 
 const cases: [string, Activity, Expression, Partial<PetState>?][] = [
   ['发呆 neutral', 'idle', 'neutral'],
+  ['泡泡糖 bubblegum', 'trick', 'neutral', { trick: { id: 'bubblegum', time: 0 } }],
+  ['揉面团 knead', 'trick', 'neutral', { trick: { id: 'knead', time: 0 } }],
+  ['猫猫摇 groove', 'trick', 'neutral', { trick: { id: 'groove', time: 0 } }],
+  ['藏星星 starMagic', 'trick', 'neutral', { trick: { id: 'starMagic', time: 0 } }],
   ['好奇 curious', 'idle', 'curious', { lookAt: { x: 260, y: 60 } }],
   ['开心 happy', 'idle', 'happy'],
   ['被撸 petted', 'petted', 'blissful', { purring: true, blush: 0.8 }],
@@ -59,7 +64,7 @@ const grid = document.getElementById('grid')!;
 grid.style.gridTemplateColumns = `repeat(auto-fill, ${W}px)`;
 const dpr = window.devicePixelRatio || 1;
 // ?only=hunt,falling：只看名称里包含这些词的动作（中文或英文都行）
-const only = params.get('only')?.split(',').filter(Boolean);
+const only = params.has('tricks') ? Object.keys(TRICKS) as TrickId[] : params.get('only')?.split(',').filter(Boolean);
 const picked = only ? cases.filter(([label]) => only.some((word) => label.includes(word))) : cases;
 const animatedCases = params.has('walk') || params.has('overlay') || params.has('wardrobe') ? [] : picked;
 const items = animatedCases.map(([label, activity, expression, extra]) => {
@@ -89,6 +94,12 @@ for (const it of items) for (let i = 0; i < 90; i++) it.r.update(1 / 60, it.stat
 const render = (dt: number) => {
   for (const it of items) {
     it.state.time += dt;
+    if (it.state.trick) {
+      const tr = it.state.trick;
+      const routine = TRICKS[tr.id];
+      tr.time = Math.max(0, (it.state.time % (routine.seconds + 0.55)) - 0.55);
+      it.state.expression = routine.expression(tr.time);
+    }
     it.r.update(dt, it.state);
     const ctx = it.canvas.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

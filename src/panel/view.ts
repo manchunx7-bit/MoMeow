@@ -29,6 +29,7 @@ const activityLabels: Record<Activity, string> = {
   sleep: '正在做梦',
   groom: '正在洗脸',
   legLick: '举着腿认真舔毛',
+  trick: '正在表演拿手绝活',
   heist: '鬼鬼祟祟的，不知道在搬什么',
   garden: '在窗沿上侍弄花草',
   stretch: '正在伸懒腰',
