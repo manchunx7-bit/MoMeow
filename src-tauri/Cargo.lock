@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "desk-pals"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "device_query",
  "reqwest",
