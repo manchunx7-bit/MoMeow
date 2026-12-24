@@ -1,4 +1,5 @@
 import type { OverlayState } from '../platform/types';
+import { sceneRegion, type Region } from './region';
 import type { OverlayView } from './view';
 
 /** Desktop and preview both receive complete scenes. Only the laser flickers between updates. */
@@ -12,6 +13,8 @@ export function createOverlaySurface(canvas: HTMLCanvasElement, onPainted: (key:
   let frame = 0;
   let paintedKey: string | null | undefined;
   let pendingAck: string | null = null;
+  /** 画布当前占的那一块；null 表示铺满整个窗口 */
+  let region: Region | null = null;
 
   function request() {
     if (!frame && visible && !document.hidden) frame = requestAnimationFrame(paint);
@@ -20,7 +23,19 @@ export function createOverlaySurface(canvas: HTMLCanvasElement, onPainted: (key:
     dirty = true;
     request();
   }
+  /** 画布挪到这一块。大小和位置在同一帧里连同内容一起换，不会闪。 */
+  function place(next: Region | null) {
+    if (next === region) return;
+    region = next;
+    const css = canvas.style;
+    css.left = next ? `${next.x}px` : '';
+    css.top = next ? `${next.y}px` : '';
+    css.right = css.bottom = next ? 'auto' : '';
+    css.width = next ? `${next.w}px` : '';
+    css.height = next ? `${next.h}px` : '';
+  }
   function release() {
+    place(null);
     if (canvas.width || canvas.height) {
       canvas.width = 0;
       canvas.height = 0;
@@ -52,14 +67,18 @@ export function createOverlaySurface(canvas: HTMLCanvasElement, onPainted: (key:
         return;
       }
       const w = window.innerWidth, h = window.innerHeight, dpr = window.devicePixelRatio || 1;
-      const width = Math.round(w * dpr), height = Math.round(h * dpr);
+      place(sceneRegion(scene, w, h, dpr, region));
+      const left = region?.x ?? 0, top = region?.y ?? 0;
+      const width = Math.round((region?.w ?? w) * dpr), height = Math.round((region?.h ?? h) * dpr);
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       const ctx = canvas.getContext('2d')!;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.setTransform(dpr, 0, 0, dpr, -Math.round(left * dpr), -Math.round(top * dpr));
       view.cursor = cursor;
       view.scene = scene;
-      view.drawFrame(ctx, w, h, now / 1000);
+      view.drawFrame(ctx, now / 1000);
     }
     dirty = false;
     if (key !== paintedKey) {

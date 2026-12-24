@@ -36,6 +36,8 @@ export function projectOverlay(state: OverlayState, scale: number, origin = { x:
         seed: g.seed && P(g.seed),
         vine: g.vine && { ...g.vine, ...P(g.vine) },
         vines: g.vines?.map((v) => ({ ...v, ...P(v) })),
+        fireflies: g.fireflies?.map((f) => ({ ...f, ...P(f) })),
+        gap: g.gap && { ...P(g.gap), half: g.gap.half * scale },
         ledge: g.ledge && { ...P(g.ledge), w: g.ledge.w * scale, h: g.ledge.h * scale },
       }
     : null;

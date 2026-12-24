@@ -3,7 +3,7 @@ import { HandoverPlayer } from '../core/handover';
 import { VisitPlayer } from '../core/visit';
 import { duoSeed, TAU, withSeed } from '../core/math';
 import { YARN_COLORS } from '../core/yarn';
-import { drawGarden } from './garden-draw';
+import { GardenLayer } from './garden-layer';
 import type { CupOverlayState, GardenOverlayState, HandoverOverlayState, VisitOverlayState, YarnOverlayState } from '../platform';
 
 /** 特效层场景（本窗口的逻辑坐标） */
@@ -28,17 +28,19 @@ export class OverlayView {
   private trail: { x: number; y: number; t: number }[] = [];
   private handoverPlayer = new HandoverPlayer();
   private visitPlayer = new VisitPlayer();
+  private garden = new GardenLayer();
 
   /** 与主窗口的演出镜像用同一个种子，两边交接时保留同一姿势。 */
-  drawFrame(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
+  drawFrame(ctx: CanvasRenderingContext2D, now: number) {
     const duo = this.scene.handover ?? this.scene.visit;
-    if (duo) withSeed(duoSeed(duo.id, duo.time), () => this.draw(ctx, w, h, now));
-    else this.draw(ctx, w, h, now);
+    if (duo) withSeed(duoSeed(duo.id, duo.time), () => this.draw(ctx, now));
+    else this.draw(ctx, now);
   }
 
-  draw(ctx: CanvasRenderingContext2D, w: number, h: number, now: number) {
-    ctx.clearRect(0, 0, w, h);
-    if (this.scene.garden) drawGarden(ctx, this.scene.garden, now);
+  /** 画布由调用方清空：它可能只占窗口的一块 */
+  draw(ctx: CanvasRenderingContext2D, now: number) {
+    if (this.scene.garden) this.garden.draw(ctx, this.scene.garden, now);
+    else this.garden.clear();
     if (this.scene.yarn) drawYarn(ctx, this.scene.yarn);
     if (this.scene.heist) drawFakeCursor(ctx, this.scene.heist);
     const fish = this.scene.fish;

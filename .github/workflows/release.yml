@@ -158,3 +158,5 @@ jobs:
           arch_info=$(lipo -info "${app[0]}/Contents/MacOS/MoMeow")
           echo "$arch_info"
           [[ "$arch_info" == *"x86_64"* && "$arch_info" == *"arm64"* ]]
+          # 没有完整签名的 .app 从浏览器下载后会被 macOS 报「已损坏」，这里两个架构都要验过
+          codesign --verify --strict --all-architectures --verbose=2 "${app[0]}"

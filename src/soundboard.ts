@@ -39,6 +39,10 @@ const KEYS: [SoundKey | 'purr', string, number][] = [
   ['jingle', '铃铛', 0.8],
   ['sparkle', '叮～', 0.9],
   ['pop', '啵', 0.3],
+  ['woodfish', '敲木鱼', 0.3],
+  ['soul', '灵魂飘走', 1.1],
+  ['clatter', '桌子落地', 0.4],
+  ['hack', '咳毛球', 0.3],
 ];
 
 const live = new AudioEngine();

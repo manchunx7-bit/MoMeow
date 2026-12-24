@@ -1,5 +1,7 @@
 import type { Needs, Settings } from '../core/brain';
 import type { CompanionPanelState } from '../core/companion';
+import type { BedId } from '../core/bed';
+import type { Season, SeasonSetting } from '../core/season';
 import type { AccessoryId, Activity, Expression, PetState, TreasureId, TrickId } from '../pets/types';
 import type { PetProfile } from '../pets/custom/profile';
 import type { OverlayMode } from '../platform/types';
@@ -30,17 +32,20 @@ export type PetAction =
   | 'focus'
   | 'ticketCelebrate'
   | 'sleep'
+  | 'nest'
   | 'wake'
   | 'perch'
   | 'return'
   | 'show'
   | 'hide';
-export type BooleanSetting = Exclude<keyof Settings, 'volume' | 'idleBeforeRoam' | 'size'>;
+export type BooleanSetting = Exclude<keyof Settings, 'volume' | 'idleBeforeRoam' | 'size' | 'season' | 'bed'>;
 export type PanelCommand =
   | { type: 'read' }
   | { type: 'act'; action: PetAction }
   | { type: 'set'; key: BooleanSetting; value: boolean }
   | { type: 'set'; key: 'volume' | 'idleBeforeRoam' | 'size'; value: number }
+  | { type: 'set'; key: 'season'; value: SeasonSetting }
+  | { type: 'set'; key: 'bed'; value: BedId }
   | { type: 'pet'; id: string }
   | { type: 'customPet'; profile: PetProfile }
   | { type: 'equip'; id: AccessoryId | null }
@@ -55,6 +60,12 @@ export interface PanelState extends Pick<PetState, 'wardrobe' | 'earFlower'> {
   visible: boolean;
   needs: Needs;
   settings: Settings;
+  /** 正待在猫窝里 */
+  nested: boolean;
+  /** 窗沿花圃当下的季节 */
+  season: Season;
+  /** 按日期算是哪一季 */
+  today: Season;
   companion: CompanionPanelState;
   focusMode: boolean;
   focusRemaining: number;
@@ -70,4 +81,4 @@ export interface PanelMessage {
   command: PanelCommand;
 }
 export type PanelAnswer = { id: string; reply: PanelReply } | { id: string; error: string };
-export const resting = (activity: Activity) => activity === 'sleep' || activity === 'loaf';
+export const resting = (activity: Activity) => activity === 'sleep' || activity === 'loaf' || activity === 'nest';

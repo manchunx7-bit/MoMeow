@@ -8,7 +8,8 @@ import { getCustomProfile, getPet, PETS } from './pets/registry';
 import { CUSTOM_PET_ID } from './pets/custom/definition';
 import type { AccessoryId, Activity, Expression, PetState, TrickId, WardrobeState } from './pets/types';
 import { ACCESSORY_META } from './core/companion';
-import { TRICKS } from './core/tricks';
+import { BED_IDS, isBedId, NEST, type BedId } from './core/bed';
+import { ROPE_SPAN, TRICKS } from './core/tricks';
 
 const params = new URLSearchParams(location.search);
 if (params.has('light')) document.body.classList.add('light');
@@ -22,6 +23,13 @@ const cases: [string, Activity, Expression, Partial<PetState>?][] = [
   ['揉面团 knead', 'trick', 'neutral', { trick: { id: 'knead', time: 0 } }],
   ['猫猫摇 groove', 'trick', 'neutral', { trick: { id: 'groove', time: 0 } }],
   ['藏星星 starMagic', 'trick', 'neutral', { trick: { id: 'starMagic', time: 0 } }],
+  ['电子木鱼 woodenFish', 'trick', 'neutral', { trick: { id: 'woodenFish', time: 0 } }],
+  ['灵魂出窍 soulOut', 'trick', 'neutral', { trick: { id: 'soulOut', time: 0 } }],
+  ['掀桌 tableFlip', 'trick', 'neutral', { trick: { id: 'tableFlip', time: 0 } }],
+  ['毛球签 hairballFortune', 'trick', 'neutral', { trick: { id: 'hairballFortune', time: 0 } }],
+  ['引体向上 chinUp', 'trick', 'neutral', { ledge: true, facing: 1, trick: { id: 'chinUp', time: 0 } }],
+  ['晾猫 airDry', 'trick', 'neutral', { ledge: true, facing: 1, trick: { id: 'airDry', time: 0 } }],
+  ['走钢丝 tightrope', 'trick', 'neutral', { ledge: true, facing: 1, trick: { id: 'tightrope', time: 0, sway: 0, step: 0, heading: 1 } }],
   ['好奇 curious', 'idle', 'curious', { lookAt: { x: 260, y: 60 } }],
   ['开心 happy', 'idle', 'happy'],
   ['被撸 petted', 'petted', 'blissful', { purring: true, blush: 0.8 }],
@@ -29,6 +37,7 @@ const cases: [string, Activity, Expression, Partial<PetState>?][] = [
   ['爱心 love', 'idle', 'love', { blush: 0.6 }],
   ['困 sleepy', 'idle', 'sleepy'],
   ['睡觉 sleep', 'sleep', 'asleep'],
+  ['窝里睡 nest', 'sleep', 'asleep', { nest: { bed: 'cloud', side: 1, phase: 'asleep', time: 0 } }],
   ['揣手 loaf', 'loaf', 'smug'],
   ['散步 walk', 'walk', 'neutral', { moveSpeed: 62, facing: 1 }],
   ['狩猎 hunt', 'hunt', 'hunt', { lookAt: { x: 40, y: 200 }, facing: -1 }],
@@ -66,7 +75,7 @@ const dpr = window.devicePixelRatio || 1;
 // ?only=hunt,falling：只看名称里包含这些词的动作（中文或英文都行）
 const only = params.has('tricks') ? Object.keys(TRICKS) as TrickId[] : params.get('only')?.split(',').filter(Boolean);
 const picked = only ? cases.filter(([label]) => only.some((word) => label.includes(word))) : cases;
-const animatedCases = params.has('walk') || params.has('overlay') || params.has('wardrobe') ? [] : picked;
+const animatedCases = params.has('walk') || params.has('overlay') || params.has('wardrobe') || params.has('nest') ? [] : picked;
 const items = animatedCases.map(([label, activity, expression, extra]) => {
   const cell = document.createElement('div');
   cell.className = 'cell';
@@ -98,7 +107,12 @@ const render = (dt: number) => {
       const tr = it.state.trick;
       const routine = TRICKS[tr.id];
       tr.time = Math.max(0, (it.state.time % (routine.seconds + 0.55)) - 0.55);
-      it.state.expression = routine.expression(tr.time);
+      if (tr.id === 'tightrope') {
+        const walked = Math.min(Math.max(0, tr.time - ROPE_SPAN[0]), ROPE_SPAN[1] - ROPE_SPAN[0]);
+        tr.step = walked * 1.2;
+        tr.sway = 0.03 * walked * Math.sin(walked * 1.7) * Math.max(0, 1 - Math.max(0, tr.time - ROPE_SPAN[1]) * 5);
+      }
+      it.state.expression = routine.expression(tr.time, tr);
     }
     it.r.update(dt, it.state);
     const ctx = it.canvas.getContext('2d')!;
@@ -205,7 +219,77 @@ if (params.has('overlay')) {
     // 光标沿一条弧线快速划过：余晖拖尾
     for (let i = 0; i <= 12; i++) {
       v.cursor = { x: 80 + i * 22, y: 170 - Math.sin(i / 4) * 60 };
-      v.draw(ctx, CW, CH, i * 0.016);
+      ctx.clearRect(0, 0, CW, CH);
+      v.draw(ctx, i * 0.016);
+    }
+  }
+}
+
+// ───── 猫窝预览：?nest —— 每只猫 × 每个窝；?nest=frames[&bed=melon][&frames=12] 把进窝过程拆开看 ─────
+if (params.has('nest')) {
+  grid.innerHTML = '';
+  const only = params.get('pets')?.split(',');
+  const wanted = params.get('bed');
+  const beds = isBedId(wanted) ? [wanted] : BED_IDS;
+  const side = params.get('side') === '-1' ? -1 : 1;
+  const frames = params.get('nest') === 'frames' ? Math.max(2, Number(params.get('frames')) || 12) : 0;
+  const ids = only ?? Object.keys(PETS);
+  grid.style.gridTemplateColumns = `repeat(${frames ? Math.floor(1330 / (W + 10)) : beds.length}, ${W}px)`;
+  const base = (bed: BedId): PetState => ({
+    time: 0, activity: 'idle', activityTime: 0.8, expression: 'neutral', facing: -1, lookAt: null, moveSpeed: 0,
+    airborne: 0, dragVelocity: { x: 0, y: 0 }, purring: false, blush: 0, headPet: null, nuzzle: null, ledge: false, windowSlip: null, ledgePrank: null, fishing: null, peek: 0, skid: 0, spin: false, doze: 0, workGaze: null,
+    nest: { bed, side, phase: 'asleep', time: 0 },
+  });
+  const shoot = (draw: (ctx: CanvasRenderingContext2D) => void, label: string) => {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    const canvas = document.createElement('canvas');
+    const tall = frames ? 0.8 : 0.62;
+    const h = Math.round(W * tall);
+    canvas.width = W * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${h}px`;
+    cell.append(canvas, label);
+    grid.appendChild(cell);
+    const ctx = canvas.getContext('2d')!, k = (dpr * W) / 250;
+    ctx.setTransform(k, 0, 0, k, -25 * k, -(GROUND_Y + 9 - 250 * tall) * k);
+    draw(ctx);
+  };
+  for (const id of ids) {
+    for (const bed of frames ? beds.slice(0, 1) : beds) {
+      const r = getPet(id).createRenderer(), state = base(bed);
+      const run = (seconds: number) => {
+        for (let i = 0; i < Math.round(seconds * 60); i++) {
+          state.time += 1 / 60;
+          state.activityTime += 1 / 60;
+          if (state.nest) state.nest.time += 1 / 60;
+          r.update(1 / 60, state);
+        }
+      };
+      if (!frames) {
+        Object.assign(state, { activity: 'sleep', expression: 'asleep' });
+        run(Number(params.get('at')) || 12);
+        shoot(ctx => r.draw(ctx), `${id} · ${bed}`);
+        continue;
+      }
+      state.nest = undefined;
+      run(1);
+      const from = Number(params.get('from')) || 0, to = Number(params.get('to')) || NEST.asleep + 0.4;
+      Object.assign(state, { activity: 'nest', activityTime: 0, nest: { bed, side, phase: 'enter', time: 0 } });
+      r.trigger('hop');
+      const step = (to - from) / (frames - 1);
+      let t = 0;
+      for (let f = 0; f < frames; f++) {
+        const goal = from + f * step;
+        while (t < goal - 1e-6) {
+          run(1 / 60);
+          t += 1 / 60;
+          state.expression = t > NEST.shut ? 'asleep' : t > NEST.yawn[0] ? 'sleepy' : t > NEST.knead[0] ? 'blissful' : 'happy';
+          if (t > NEST.asleep) state.activity = 'sleep';
+        }
+        shoot(ctx => r.draw(ctx), `${id} ${t.toFixed(2)}s`);
+      }
     }
   }
 }

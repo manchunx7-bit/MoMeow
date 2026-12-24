@@ -18,6 +18,8 @@ export class Bubble {
   // 只在内容或位置变化时读写 DOM：读尺寸会强制排版，逐帧重复写同样的样式也没有意义。
   private size: { w: number; h: number } | null = null;
   private placed = '';
+  /** 气泡的缩放：猫站在缩放比例较低的屏幕上时，文字跟系统界面一样变小（见 main.ts applyZoom）。 */
+  scale = 1;
 
   constructor() {
     this.el = document.getElementById('bubble')!;
@@ -67,14 +69,15 @@ export class Bubble {
     }
     if (this.now > this.hideAt) this.hide();
     this.size ??= { w: this.el.offsetWidth, h: this.el.offsetHeight };
-    const { w, h } = this.size;
-    const x = Math.round(Math.max(4, Math.min(STAGE_W - w - 4, anchor.x - w / 2)) * 4) / 4;
-    const y = Math.round((anchor.y - h - 12) * 4) / 4;
-    const tail = Math.max(14, Math.min(w - 14, anchor.x - x));
-    const placed = `${x},${y},${tail.toFixed(1)}`;
+    const k = this.scale;
+    const { w, h } = this.size; // 未缩放的尺寸；下面按缩放后的大小摆放
+    const x = Math.round(Math.max(4, Math.min(STAGE_W - w * k - 4, anchor.x - w * k / 2)) * 4) / 4;
+    const y = Math.round((anchor.y - (h + 12) * k) * 4) / 4;
+    const tail = Math.max(14, Math.min(w - 14, (anchor.x - x) / k));
+    const placed = `${x},${y},${tail.toFixed(1)},${k}`;
     if (placed === this.placed) return;
     this.placed = placed;
-    this.el.style.transform = `translate(${x}px, ${y}px)`;
+    this.el.style.transform = k === 1 ? `translate(${x}px, ${y}px)` : `translate(${x}px, ${y}px) scale(${k})`;
     this.el.style.setProperty('--tail-x', `${tail.toFixed(1)}px`);
   }
 }

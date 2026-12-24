@@ -2,16 +2,22 @@ import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, PhysicalPosition } from '@tauri-apps/api/window';
 import { projectOverlay } from './overlay';
+import { linkToOverlay } from './overlay-link';
 import type { DesktopWindows, GlobalInput, Hotkey, MenuAction, OverlayState, Platform, Rect, WinInfo } from './types';
 
 /** Tauri 桌面版：透明置顶窗口 + Rust 端全局鼠标/键盘轮询 */
 export async function createTauriPlatform(): Promise<Platform> {
   const win = getCurrentWindow();
   const stage = document.getElementById('stage')!;
-  let scale = await win.scaleFactor();
-  await win.onScaleChanged(({ payload }) => {
-    scale = payload.scaleFactor;
-  });
+  // Windows 上猫咪窗口的比例在启动时就固定了，跨到缩放比例不同的屏幕也不变（见 src-tauri/src/dpi_windows.rs）：
+  // 坐标换算若跟着屏幕变，窗口会被送回另一块屏幕，来回闪烁。其他平台照旧跟随窗口所在的显示器。
+  const fixedScale = await invoke<number | null>('stage_scale').catch(() => null);
+  let scale = fixedScale ?? await win.scaleFactor();
+  if (fixedScale === null) {
+    await win.onScaleChanged(({ payload }) => {
+      scale = payload.scaleFactor;
+    });
+  }
 
   let lastX = NaN;
   let lastY = NaN;
@@ -21,9 +27,11 @@ export async function createTauriPlatform(): Promise<Platform> {
   let positionInFlight = false;
   // 静止场景只发送一次。特效窗口比主窗口晚就绪或重载时，补发当前快照。
   let latestOverlay: OverlayState | null = null;
-  await listen('overlay-ready', () => {
-    if (latestOverlay) void emitTo('overlay', 'overlay-state', latestOverlay);
-  });
+  const pushOverlay = () => {
+    if (latestOverlay && !overlayLink.send(latestOverlay)) void emitTo('overlay', 'overlay-state', latestOverlay);
+  };
+  const overlayLink = linkToOverlay(pushOverlay);
+  await listen('overlay-ready', pushOverlay);
 
   // Window movement is sampled at frame rate while a cat is on a ledge. Keep only the
   // newest native position so a slow OS call cannot make the transparent pet window
@@ -86,8 +94,12 @@ export async function createTauriPlatform(): Promise<Platform> {
     },
 
     async getMonitors() {
-      const list = await invoke<Rect[]>('monitors');
-      return list.map((r) => ({ x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale }));
+      const list = await invoke<(Rect & { scale: number })[]>('monitors');
+      return list.map((r) => ({
+        x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale,
+        // 比例固定后，缩放比例较低的屏幕上要把猫缩小，才和以前一样大
+        ...(fixedScale ? { petScale: r.scale / fixedScale } : {}),
+      }));
     },
 
     onDesktopWindows(cb: (w: DesktopWindows) => void) {
@@ -111,6 +123,10 @@ export async function createTauriPlatform(): Promise<Platform> {
       });
     },
 
+    setCursorRate(fps) {
+      void invoke('set_cursor_rate', { fps }).catch(() => {});
+    },
+
     onMenuAction(cb: (a: MenuAction) => void) {
       void listen<string>('menu-action', ({ payload }) => cb(payload as MenuAction));
     },
@@ -128,7 +144,7 @@ export async function createTauriPlatform(): Promise<Platform> {
     sendOverlay(state: OverlayState) {
       // 特效层可能和主窗口不在同一缩放比例的屏幕上：统一用物理像素传
       latestOverlay = projectOverlay(state, scale);
-      void emitTo('overlay', 'overlay-state', latestOverlay);
+      pushOverlay();
     },
 
     onOverlayPainted(cb) {

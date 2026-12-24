@@ -192,6 +192,11 @@ export class Fx {
     return this.keyGlyphs.length > 0;
   }
 
+  /** 有爱心、问号、灰尘或萤火虫在飘 */
+  get drifting(): boolean {
+    return this.particles.length > 0 || this.fireflies.length > 0;
+  }
+
   /** 有印章正在盖下或淡出：需要满帧，否则压下来那一下会卡顿 */
   get hasSeal(): boolean {
     return this.particles.some((p) => p.kind === 'seal');

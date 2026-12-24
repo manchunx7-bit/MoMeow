@@ -1,5 +1,6 @@
 import { formatCompanionTime, TREASURE_META, type CompanionPanelState } from '../core/companion';
 import { FLOWER_META, type FlowerSpecies } from '../core/garden';
+import { isLook, LOOK_META } from '../core/season';
 import { TAU } from '../core/math';
 import { GROUND_Y, PET_X } from '../core/stage';
 import { getPet } from '../pets/registry';
@@ -217,7 +218,9 @@ function pickWeeklyNote(petId: string, petName: string, companion: CompanionPane
     pool.push(`${petName}点评：本周一共推倒 ${week.cupsPushed} 个水杯，桌面安全感全靠我维护。`);
   }
   if (week.flowersBloomed >= 3) {
-    pool.push(`${petName}点评：这周窗沿上开了 ${week.flowersBloomed} 朵花，工作窗口都变好看了吧？`);
+    pool.push(isLook(week.bloomSpecies[0])
+      ? `${petName}点评：这周窗沿上添了 ${week.flowersBloomed} 处小景，工作窗口都变好看了吧？`
+      : `${petName}点评：这周窗沿上开了 ${week.flowersBloomed} 朵花，工作窗口都变好看了吧？`);
   }
   if (week.yarnBalls >= 3) {
     pool.push(`${petName}点评：本周拆了 ${week.yarnBalls} 个毛线球，线头满桌都是，收拾的事就交给你啦。`);
@@ -314,7 +317,8 @@ function drawPawStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
 
 /** 本周开过花：在小票上盖一枚绿色的干花印章，中间是本周开得最早的那种花 */
 function drawFlowerStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, count: number, species: string) {
-  const meta = FLOWER_META[species as FlowerSpecies];
+  const seasonal = isLook(species);
+  const meta = seasonal ? LOOK_META[species] : FLOWER_META[species as FlowerSpecies];
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(0.18);
@@ -329,6 +333,45 @@ function drawFlowerStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   ctx.stroke();
   ctx.setLineDash([]);
   // 压扁的干花：花瓣用浅一点的墨色，花心实心
+  if (species === 'snowcat') drawSnowCatInk(ctx, ink);
+  else drawPressedFlower(ctx, ink, meta);
+  ctx.fillStyle = ink;
+  ctx.font = '700 10.5px "Microsoft YaHei UI", "PingFang SC", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(seasonal ? `窗景 ${count} 处` : `花开 ${count} 朵`, 0, 25);
+  ctx.restore();
+}
+
+function drawSnowCatInk(ctx: CanvasRenderingContext2D, ink: string) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.5;
+  ctx.lineJoin = 'round';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(side * 9, -15);
+    ctx.lineTo(side * 8, -26);
+    ctx.lineTo(side * 2, -20);
+    ctx.fill();
+    ctx.stroke();
+  }
+  for (const [y, rx, ry] of [[5, 11, 9], [-11, 10, 9]] as const) {
+    ctx.beginPath();
+    ctx.ellipse(0, y, rx, ry, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.fillStyle = ink;
+  for (const [x, y, r] of [[-3.8, -11.5, 1.4], [3.8, -11.5, 1.4], [0, -8.5, 1]] as const) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPressedFlower(ctx: CanvasRenderingContext2D, ink: string, meta?: { petal: string; center: string }) {
   ctx.save();
   ctx.translate(0, -6);
   ctx.fillStyle = meta ? meta.petal : '#f3c4d4';
@@ -354,11 +397,6 @@ function drawFlowerStamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   ctx.moveTo(0, 6);
   ctx.quadraticCurveTo(2, 13, -1, 18);
   ctx.stroke();
-  ctx.restore();
-  ctx.fillStyle = ink;
-  ctx.font = '700 10.5px "Microsoft YaHei UI", "PingFang SC", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`花开 ${count} 朵`, 0, 25);
   ctx.restore();
 }
 

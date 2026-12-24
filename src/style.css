@@ -55,6 +55,7 @@ body {
   position: absolute;
   left: 0;
   top: 0;
+  transform-origin: 0 0;
   max-width: 220px;
   padding: 7px 12px;
   border-radius: 14px;

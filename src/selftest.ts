@@ -3,7 +3,9 @@
  * 浏览器打开 http://127.0.0.1:1420/selftest.html ，看控制台输出。
  *   ?scenario=audio   真实录音、并发触发、静音恢复与呼噜强弱
  *   ?scenario=basic   戳、生气、喂食、睡觉、拎起扔出（默认）
- *   ?scenario=tricks  四段小表演、戳泡泡、拖动打断、花色与接触点检查
+ *   ?scenario=tricks  八段小表演、戳泡泡、点灵魂、重抽签条、拖动打断、花色与接触点检查
+ *   ?scenario=nest  猫窝：进窝、睡稳、翻身、换窝、叫醒、打断、走位和窗沿
+ *   ?scenario=ledge-tricks  引体向上、晾猫、走钢丝：找位置、扣住窗沿、拖窗口互动、摔下和打断
  *   ?scenario=agent   AI 多会话、授权、修复统计、长任务与钓鱼
  *   ?scenario=walk    起步、途中停稳、恢复、坐回，检查左右落脚与收腿轮廓
  *   ?scenario=walk-stretch  散步中伸懒腰：前爪伸展、脚底接触、收爪接步
@@ -31,6 +33,7 @@
  *   ?scenario=heist   偷光标（隐藏）：潜行张望、叼走假光标拖去角落、一晃鼠标就吐出来舔毛；太高不偷；得手前被发现就作罢；没人管就放下
  *   ?scenario=heist-edges / roam-edges   缩窗或移窗打断偷光标，散步中途失去目标与可见窗沿
  *   ?scenario=garden  窗沿小花圃：种花演出、混搭花园、开花、静止不重画、光标拂花、拖窗摇摆、摘花别耳边、浇水、陪学开花、存档、蝴蝶、蒲公英
+ *   ?scenario=seasons 四季窗沿：换季规则、积雪与脚印、扫雪甩雪、雪猫、秋风落叶、雷阵雨、山雀蜻蜓萤火虫、节日（自检默认固定在春天，其余场景可加 &season=winter 看别的季节）
  *   ?scenario=typing  打字陪伴：萤火虫、回车盖章、退格捂脸、停顿歪头、打瞌睡、惊醒
  *   &end=perch / &end=peek  结束时停在某个状态，方便截图
  */
@@ -42,7 +45,10 @@ import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
 import { checkMotion } from './selftest/motion';
 import { checkTricks } from './selftest/tricks';
+import { checkLedgeTricks } from './selftest/ledge-tricks';
+import { checkNest } from './selftest/nest';
 import { checkDeskPlay } from './selftest/desk-play';
+import { checkSeasons } from './selftest/seasons';
 import { checkWalkStretch } from './selftest/walk-stretch';
 import { poseContinuity } from './selftest/pose-continuity';
 import { checkWorkCompany } from './selftest/work-company';
@@ -182,6 +188,9 @@ async function run() {
   if (scenario === 'walk') checkWalking(brain, world, renderer, tick, check, api.pace);
   if (scenario === 'walk-stretch') checkWalkStretch(brain, world, renderer, tick, check);
   if (scenario === 'tricks') withSeed(129, () => checkTricks(brain, renderer as PetRenderer, tick, check));
+  if (scenario === 'nest') withSeed(77, () => checkNest(brain, world, renderer as PetRenderer, tick, fake, api.pace, check));
+  if (scenario === 'ledge-tricks') withSeed(57, () => checkLedgeTricks(brain, world, renderer as PetRenderer, tick, fake, check));
+  if (scenario === 'seasons') withSeed(Number(params.get('seed')) || 1224, () => checkSeasons(brain, world, tick, fake, check));
   if (scenario === 'desk-play') withSeed(482, () => checkDeskPlay(check));
 
   if (scenario === 'basic') {
@@ -1095,6 +1104,7 @@ async function run() {
     const g = inner.garden;
     // 这一段只测花圃：把窗沿上自发的推水杯、钓鱼、偷光标、毛线球和自发种花推到很久以后
     Object.assign(brain as unknown as Record<string, number>, { nextCupPrank: 1e9, nextFishing: 1e9, nextHeistAt: 1e9, nextYarnAt: 1e9, nextGardenAt: 1e9 });
+    Object.assign(g, { nextWeatherAt: 1e9 });
     fake.setHidden(false);
     fake.move(230, 304);
     world.setPetX(fake.win.x + fake.win.w + 120);

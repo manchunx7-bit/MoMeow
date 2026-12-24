@@ -1,7 +1,11 @@
 import { BLOOM, FLOWER_META, stemHeight, type FlowerSpecies } from '../core/garden';
 import { clamp, easeOutBack, lerp, TAU } from '../core/math';
 import type { GardenOverlayState, GardenVineState, Rect } from '../platform';
+import { lookSway, type Season } from '../core/season';
 import { drawGardenCompanions } from './garden-companions';
+import {
+  addWindowShape, drawCornerLanterns, drawDragonfly, drawFireflies, drawGust, drawIcicles, drawLeafLitter, drawPuddles, drawSeasonParticle, drawSeasonPlant, drawSnow, drawTit,
+} from './garden-season';
 
 type Ctx = CanvasRenderingContext2D;
 type PlantView = GardenOverlayState['plants'][number];
@@ -12,29 +16,79 @@ const LEAF = '#79c46e';
 const LEAF_DARK = '#4f9a4f';
 const BRANCH = '#8b5a45';
 
+/** 每一季的地面：草色、草高、疏密，以及窗角藤叶的颜色 */
+interface Ground {
+  back: readonly [string, string, string];
+  front: readonly [string, string, string];
+  moss: string;
+  tall: number;
+  dense: number;
+  vine: { stem: string; light: string; leaf: string; dark: string };
+}
+const GROUND: Record<Season, Ground> = {
+  spring: {
+    back: ['#5f9a5c', '#7db56a', '#9dcb7c'], front: ['#86b85a', '#a8cf72', '#c2dd86'], moss: '#97b765', tall: 0.94, dense: 1,
+    vine: { stem: STEM_DARK, light: '#9bda82', leaf: LEAF, dark: LEAF_DARK },
+  },
+  summer: {
+    back: ['#3c6f4c', '#4f8a55', '#6ba163'], front: ['#5c8a45', '#7ba357', '#95b768'], moss: '#6f9550', tall: 1.32, dense: 0.74,
+    vine: { stem: '#2f6a3b', light: '#69b463', leaf: '#4f9d54', dark: '#337844' },
+  },
+  autumn: {
+    back: ['#8d7441', '#a98a4c', '#c4a45c'], front: ['#a88f4c', '#c3a85f', '#d6bd76'], moss: '#a08b4c', tall: 0.86, dense: 1.25,
+    vine: { stem: '#7a4a34', light: '#ea8a3c', leaf: '#d9532f', dark: '#a8322a' },
+  },
+  winter: {
+    back: ['#9a8a62', '#b19f72', '#c4b488'], front: ['#a4946a', '#b9a87c', '#cbbc92'], moss: '#a79a74', tall: 1, dense: 3.4,
+    vine: { stem: STEM_DARK, light: LEAF, leaf: LEAF, dark: LEAF_DARK },
+  },
+};
+
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
-/** 整个花圃：小藤 → 花床后排（土垄、长草）→ 植株 → 花床前排（短草、小野花）→ 粒子和蝴蝶 */
+/** 整个花圃：小藤 / 冰凌 → 地面后排（土垄、长草、积雪或落叶）→ 植株 → 地面前排（短草、小野花、盖住根部的雪和叶）→ 粒子和访客 */
 export function drawGarden(ctx: Ctx, gd: GardenOverlayState, time: number) {
+  drawGardenBase(ctx, gd);
+  drawGardenAir(ctx, gd, time);
+}
+
+const isDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+
+/** 花床和植株都长在窗沿上方：以窗口外框为界裁一下，土垄、草根一丝都不压进窗口 */
+function clipOutsideWindow(ctx: Ctx, gd: GardenOverlayState) {
+  if (!gd.ledge) return;
+  ctx.beginPath();
+  ctx.rect(-1e5, -1e5, 2e5, 2e5);
+  addWindowShape(ctx, gd.ledge);
+  ctx.clip('evenodd');
+}
+
+/** 长在窗沿上的一切。只取决于 `baseKey` 里的内容，没变时画面可以原样复用。 */
+export function drawGardenBase(ctx: Ctx, gd: GardenOverlayState) {
   const s = gd.size ?? 1;
-  const dark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+  const dark = isDark();
   ctx.save();
   ctx.globalAlpha = gd.alpha;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   const vines = gd.vines ?? (gd.vine ? [gd.vine] : []);
-  for (const v of vines) drawVine(ctx, v, s, gd.ledge);
+  const season = gd.season ?? 'spring';
+  const ground = GROUND[season];
+  drawIcicles(ctx, gd, s);
+  for (const v of vines) drawVine(ctx, v, s, season, gd.ledge);
+  drawCornerLanterns(ctx, gd, s);
   const beds = bedsOf(gd, s);
-  // 花床和植株都长在窗沿上方：以窗口外框为界裁一下，土垄、草根一丝都不压进窗口
-  ctx.save();
-  if (gd.ledge) {
-    ctx.beginPath();
-    ctx.rect(-1e5, -1e5, 2e5, 2e5);
-    ctx.rect(gd.ledge.x, gd.ledge.y, gd.ledge.w, gd.ledge.h);
-    ctx.clip('evenodd');
-  }
+  clipOutsideWindow(ctx, gd);
+  drawPuddles(ctx, gd, s);
+  if (season === 'winter') drawSnow(ctx, gd, s, 'back');
   for (const b of beds) {
-    drawBedBack(ctx, b, s, dark);
+    // 冬天的土垄埋在雪里，只有几茎枯草探出头
+    if (season === 'winter') {
+      grassRow(ctx, b, s, { salt: 11, step: 6.6 * ground.dense, hMin: 7, hMax: 14, width: 0.6, curl: 0.7, colors: ground.back });
+      continue;
+    }
+    drawBedBack(ctx, b, s, dark, ground);
+    if (season === 'autumn') continue;
     b.plants.forEach((p, i) => {
       const prev = b.plants[i - 1], next = b.plants[i + 1];
       const left = prev ? (p.x - prev.x) / 2 : p.x - b.x0;
@@ -42,19 +96,46 @@ export function drawGarden(ctx: Ctx, gd: GardenOverlayState, time: number) {
       drawGardenCompanions(ctx, p, s, dark, left, right);
     });
   }
-  if (gd.seed) drawSeed(ctx, gd.seed.x, gd.seed.y, s);
-  for (const p of gd.plants) drawPlant(ctx, p, s, dark, time);
-  for (const b of beds) drawBedFront(ctx, b, s);
-  ctx.restore();
-  // 飘着的花瓣、雨滴和蝴蝶不随花圃一起淡出：窗口没了时，告别的花瓣照样从原处飘完
-  ctx.globalAlpha = 1;
-  for (const q of gd.particles) drawParticle(ctx, q, s);
-  if (gd.cloud) drawCloud(ctx, gd.cloud, s, time);
-  if (gd.butterfly) drawButterfly(ctx, gd.butterfly, s);
+  if (season === 'autumn') drawLeafLitter(ctx, gd, s, 'back');
+  if (gd.seed) drawSeed(ctx, gd.seed.x, gd.seed.y, s, season === 'winter');
+  for (const p of gd.plants) drawPlant(ctx, p, s, dark, gd);
+  if (season === 'winter') drawSnow(ctx, gd, s, 'front');
+  else for (const b of beds) drawBedFront(ctx, b, s, ground, season);
+  if (season === 'autumn') drawLeafLitter(ctx, gd, s, 'front');
   ctx.restore();
 }
 
-function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: number) {
+/** `drawGardenBase` 的画面由什么决定：除了 `drawGardenAir` 画的那几样，其余全算。 */
+export function baseKey(gd: GardenOverlayState): string {
+  return JSON.stringify({ ...gd, particles: 0, butterfly: 0, cloud: 0, fireflies: 0, dark: isDark() });
+}
+
+/** 盖在花草上面、时时在动的：花瓣、雪花、雨云、访客。不随花圃一起淡出，窗口没了时告别的花瓣照样从原处飘完。 */
+export function drawGardenAir(ctx: Ctx, gd: GardenOverlayState, time: number) {
+  const s = gd.size ?? 1;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // 滑下窗沿的雪块、还在飘的雪花和叶子：掉到窗口背后去，不从标题栏上飘过
+  if (gd.particles.some((q) => q.behind)) {
+    ctx.save();
+    clipOutsideWindow(ctx, gd);
+    for (const q of gd.particles) if (q.behind) drawParticle(ctx, q, s);
+    ctx.restore();
+  }
+  for (const q of gd.particles) if (!q.behind) drawParticle(ctx, q, s);
+  if (gd.cloud) {
+    if (gd.cloud.kind === 'wind') drawGust(ctx, gd.cloud, s, time);
+    else drawCloud(ctx, gd.cloud, s, time);
+  }
+  drawFireflies(ctx, gd, s);
+  if (gd.butterfly?.kind === 'tit') drawTit(ctx, gd.butterfly, s);
+  else if (gd.butterfly?.kind === 'dragonfly') drawDragonfly(ctx, gd.butterfly, s);
+  else if (gd.butterfly) drawButterfly(ctx, gd.butterfly, s);
+  ctx.restore();
+}
+
+function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, gd: GardenOverlayState) {
   const species = p.species as FlowerSpecies;
   const g = p.growth;
   const pop = (p.pop < 1 ? easeOutBack(Math.max(0, p.pop)) : 1) * (p.scale ?? 1);
@@ -63,6 +144,12 @@ function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: numbe
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.scale(s * pop, s * pop);
+  if (p.look && p.look !== 'flower') {
+    ctx.rotate(p.angle * lookSway(p.look));
+    drawSeasonPlant(ctx, p, gd);
+    ctx.restore();
+    return;
+  }
   ctx.rotate(p.angle);
   // 一点点各自不同的弯度，整排看起来不像复制粘贴
   const bend = Math.sin(p.seed * 3.1) * 2.2;
@@ -131,22 +218,22 @@ function drawPlant(ctx: Ctx, p: PlantView, s: number, dark: boolean, time: numbe
     }
     ctx.save();
     ctx.translate(tip.x, tip.y);
-    drawHead(ctx, species, bud, open, p, dark, time);
+    drawHead(ctx, species, bud, open, p, dark);
     ctx.restore();
   }
   ctx.restore();
 }
 
 /** 一片叶子：从 (x,y) 朝 side 一侧伸出去 */
-function leaf(ctx: Ctx, x: number, y: number, side: number, len: number, lift: number, blade = false) {
+function leaf(ctx: Ctx, x: number, y: number, side: number, len: number, lift: number, blade = false, tint = { leaf: LEAF, dark: LEAF_DARK }) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(side, 1);
   ctx.rotate(-lift);
   const w = blade ? len * 0.22 : len * 0.38;
   const grad = ctx.createLinearGradient(0, -w, 0, w);
-  grad.addColorStop(0, LEAF);
-  grad.addColorStop(1, LEAF_DARK);
+  grad.addColorStop(0, tint.leaf);
+  grad.addColorStop(1, tint.dark);
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(0, 0);
@@ -200,7 +287,7 @@ function blossom(ctx: Ctx, x: number, y: number, r: number, petal: string, cente
   ctx.restore();
 }
 
-function drawHead(ctx: Ctx, species: FlowerSpecies, bud: number, open: number, p: PlantView, dark: boolean, time: number) {
+function drawHead(ctx: Ctx, species: FlowerSpecies, bud: number, open: number, p: PlantView, dark: boolean) {
   const meta = FLOWER_META[species];
   // 花苞：渐渐鼓起来，开花时被花朵盖住
   if (open < 1 && species !== 'lily' && species !== 'lavender' && species !== 'foxtail') {
@@ -438,7 +525,6 @@ function drawHead(ctx: Ctx, species: FlowerSpecies, bud: number, open: number, p
       break;
   }
   // 盛开后花头一点点呼吸般的高光，被光标扫过时才会动
-  void time;
 }
 
 /** 一根薰衣草花穗：自下而上一对对紫色小花，越往上越小 */
@@ -491,7 +577,10 @@ function bedsOf(gd: GardenOverlayState, s: number): Bed[] {
     s * smooth(clamp(p.pop, 0, 1)) * (p.scale ?? 1);
   const beds: Bed[] = [];
   for (const p of plants) {
-    const x0 = Math.max(lo, p.x - pad(p, -1)), x1 = Math.min(hi, p.x + pad(p, 1));
+    let x0 = Math.max(lo, p.x - pad(p, -1)), x1 = Math.min(hi, p.x + pad(p, 1));
+    // 猫垂在旁边时，花床的草收到它身子外面
+    if (gd.gap && p.x < gd.gap.x) x1 = Math.min(x1, Math.max(p.x, gd.gap.x - gd.gap.half));
+    else if (gd.gap) x0 = Math.max(x0, Math.min(p.x, gd.gap.x + gd.gap.half));
     const last = beds[beds.length - 1];
     if (last && x0 <= last.x1) {
       last.x0 = Math.min(last.x0, x0);
@@ -569,7 +658,7 @@ function grassRow(ctx: Ctx, b: Bed, s: number, o: GrassRow) {
 }
 
 /** 花床后排：带苔边的土垄 + 一排深绿长草，画在植株后面 */
-function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
+function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean, ground: Ground) {
   const step = 2.5 * s;
   const topAt = (x: number) => {
     let bump = 0;
@@ -602,20 +691,49 @@ function drawBedBack(ctx: Ctx, b: Bed, s: number, dark: boolean) {
     else ctx.moveTo(x, ty);
     started = true;
   }
-  ctx.strokeStyle = dark ? '#799364' : '#879861';
+  ctx.strokeStyle = dark ? '#799364' : ground.moss;
   ctx.lineWidth = 1.2 * s;
   ctx.stroke();
-  grassRow(ctx, b, s, { salt: 11, step: 6.6, hMin: 2.4, hMax: 8.5, width: 0.9, curl: 0.85, colors: ['#50785c', '#68916a', '#82a574'] });
+  grassRow(ctx, b, s, { salt: 11, step: 6.6 * ground.dense, hMin: 2.4 * ground.tall, hMax: 8.5 * ground.tall, width: 0.9, curl: 0.85, colors: ground.back });
   ctx.restore();
 }
 
 /** 花床前排：小石子和三叶草 → 一排浅绿短草 → 草间的小野花，画在植株前面，把根部藏进草丛 */
-function drawBedFront(ctx: Ctx, b: Bed, s: number) {
+function drawBedFront(ctx: Ctx, b: Bed, s: number, ground: Ground, season: Season) {
   ctx.save();
-  fillers(ctx, b, s, 'ground');
-  grassRow(ctx, b, s, { salt: 23, step: 8.4, hMin: 1.9, hMax: 4.8, width: 0.85, curl: 0.9, colors: ['#789652', '#98ad6e', '#adba7c'] });
-  fillers(ctx, b, s, 'bloom');
+  if (season !== 'autumn') fillers(ctx, b, s, 'ground');
+  grassRow(ctx, b, s, { salt: 23, step: 8.4 * ground.dense, hMin: 1.9 * ground.tall, hMax: 4.8 * ground.tall, width: 0.85, curl: 0.9, colors: ground.front });
+  if (season !== 'autumn') fillers(ctx, b, s, 'bloom');
+  if (season === 'spring') fallenPetals(ctx, b, s);
   ctx.restore();
+}
+
+/** 春天：开过的花在草尖上落了薄薄一层花瓣，颜色跟着近旁那株花 */
+function fallenPetals(ctx: Ctx, b: Bed, s: number) {
+  const step = 5.2 * s;
+  const k1 = Math.floor((b.x1 - b.origin) / step);
+  for (let k = Math.ceil((b.x0 - b.origin) / step); k <= k1; k++) {
+    const id = k * 9.17 + 733;
+    if (hash(id) < 0.4) continue;
+    const x = b.origin + (k + hash(id + 1.3)) * step;
+    if (x < b.x0 || x > b.x1) continue;
+    const near = b.plants.reduce((a, p) => (Math.abs(p.x - x) < Math.abs(a.x - x) ? p : a));
+    // 只有快开、正开的花下面才有落瓣
+    const show = smooth(clamp((near.growth - 2.2 - 0.5 * hash(id + 2.6)) / 0.3, 0, 1)) * envAt(b, x, s);
+    if (show < 0.1) continue;
+    ctx.save();
+    ctx.translate(x, b.y - (0.8 + 1.7 * hash(id + 3.1)) * s);
+    ctx.rotate((hash(id + 4.7) - 0.5) * 1.6);
+    ctx.scale(show * s, show * s);
+    ctx.fillStyle = FLOWER_META[near.species as FlowerSpecies]?.petal ?? '#ffc4d6';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 1.9, 0.95, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(120,80,100,0.3)';
+    ctx.lineWidth = 0.35;
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 type Filler = 'daisy' | 'buttercup' | 'clover' | 'pebble' | 'mushroom' | null;
@@ -852,14 +970,16 @@ const GLORY: readonly (readonly [string, string])[] = [
  * 窗框外侧的藤蔓：从窗沿角上翻过去，贴着窗框外侧往下垂，叶子朝外长，花圃快盛开时开出牵牛花。
  * 以窗口外框为界裁剪：伸进窗口里的部分一律不画，绝不挡住窗口内容。
  */
-function drawVine(ctx: Ctx, v: GardenVineState, s: number, ledge?: Rect) {
+function drawVine(ctx: Ctx, v: GardenVineState, s: number, season: Season, ledge?: Rect) {
+  const tint = GROUND[season].vine;
   const len = v.len ?? 8 + v.leaves * 6;
   // 窗口不高时，藤别垂过窗底
   const L = Math.min(len, ledge ? (ledge.h / s) * 0.8 : Infinity);
   if (L < 2) return;
   const side = v.side;
   const sway = v.angle * 0.6;
-  const bloom = v.bloom ?? 0;
+  // 秋天只剩一藤红叶，不再开花；夏天叶子挨得更密
+  const bloom = season === 'autumn' ? 0 : v.bloom ?? 0;
   ctx.save();
   if (ledge) {
     ctx.beginPath();
@@ -880,7 +1000,7 @@ function drawVine(ctx: Ctx, v: GardenVineState, s: number, ledge?: Rect) {
   };
 
   // 藤茎：从窗沿上翻过窗角，再顺着外侧垂下
-  ctx.strokeStyle = STEM_DARK;
+  ctx.strokeStyle = tint.stem;
   ctx.lineWidth = 1.15;
   ctx.beginPath();
   ctx.moveTo(-side * 7, -1.2);
@@ -892,18 +1012,18 @@ function drawVine(ctx: Ctx, v: GardenVineState, s: number, ledge?: Rect) {
   }
   ctx.stroke();
   // 窗角上一对小叶，把藤和窗沿上的花床接起来
-  leaf(ctx, -side * 5, -1.4, -side, 4.2, 0.5);
-  leaf(ctx, -side * 2.5, -2, side, 3.4, 0.9);
+  leaf(ctx, -side * 5, -1.4, -side, 4.2, 0.5, false, tint);
+  leaf(ctx, -side * 2.5, -2, side, 3.4, 0.9, false, tint);
 
   // 节上的叶子、卷须和牵牛花
   let i = 0;
-  for (let d = 5; d < L - 1.5; d += 6.2, i++) {
+  for (let d = 5; d < L - 1.5; d += season === 'summer' ? 4.6 : 6.2, i++) {
     const p = at(d);
     const id = i * 5.3 + (side > 0 ? 31 : 77);
     const young = clamp((L - d) / 12, 0.4, 1);
     // 叶子一律朝外（远离窗口），上下交替着翘
     const tilt = 0.45 + (i % 2 ? 0.45 : -0.3) + (hash(id) - 0.5) * 0.3;
-    ivyLeaf(ctx, p.x, p.y, side > 0 ? tilt : Math.PI - tilt, (2.6 + 0.9 * hash(id + 1.1)) * young, hash(id + 2.2) > 0.5);
+    ivyLeaf(ctx, p.x, p.y, side > 0 ? tilt : Math.PI - tilt, (2.6 + 0.9 * hash(id + 1.1)) * young, hash(id + 2.2) > 0.5, tint);
     if (hash(id + 3.3) > 0.68) tendril(ctx, p.x + side * 0.6, p.y + 1.2, side, 2.4 * young);
     if (i % 3 === 1 && bloom > 0) {
       const show = smooth(clamp((bloom - hash(id + 4.4) * 0.5) / 0.35, 0, 1));
@@ -917,7 +1037,7 @@ function drawVine(ctx: Ctx, v: GardenVineState, s: number, ledge?: Rect) {
 }
 
 /** 常春藤式的心形叶：基部有小凹口，ang 是叶尖朝向 */
-function ivyLeaf(ctx: Ctx, x: number, y: number, ang: number, r: number, light: boolean) {
+function ivyLeaf(ctx: Ctx, x: number, y: number, ang: number, r: number, light: boolean, tint: Ground['vine']) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(ang);
@@ -929,8 +1049,8 @@ function ivyLeaf(ctx: Ctx, x: number, y: number, ang: number, r: number, light: 
   ctx.stroke();
   ctx.translate(r * 0.55, 0);
   const grad = ctx.createLinearGradient(0, -r, 0, r);
-  grad.addColorStop(0, light ? '#8fd07a' : LEAF);
-  grad.addColorStop(1, LEAF_DARK);
+  grad.addColorStop(0, light ? tint.light : tint.leaf);
+  grad.addColorStop(1, tint.dark);
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(0, 0);
@@ -1026,10 +1146,22 @@ function morningGlory(ctx: Ctx, x: number, y: number, show: number, color: numbe
   ctx.restore();
 }
 
-function drawSeed(ctx: Ctx, x: number, y: number, s: number) {
+function drawSeed(ctx: Ctx, x: number, y: number, s: number, snow = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
+  if (snow) {
+    // 冬天放下的不是种子，是刚团好的小雪球
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = 'rgba(104,136,182,0.7)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.arc(0, -2.6, 3.4, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = '#7a5434';
   ctx.beginPath();
   ctx.ellipse(0, -1.2, 1.5, 2, 0.3, 0, TAU);
@@ -1051,7 +1183,8 @@ function drawCloud(ctx: Ctx, c: NonNullable<GardenOverlayState['cloud']>, s: num
   ctx.scale(k * (1 + 0.16 * c.squish), k * (1 - 0.2 * c.squish));
 
   // 雨后淡淡的迷你小彩虹，从云朵右上方探出来
-  if (c.rainbow > 0.02) {
+  const storm = c.kind === 'storm', snowy = c.kind === 'snow';
+  if (c.rainbow > 0.02 && !snowy) {
     const arcs: readonly [string, number][] = [
       ['#ffb3c1', 17],
       ['#ffe38f', 14.8],
@@ -1070,7 +1203,7 @@ function drawCloud(ctx: Ctx, c: NonNullable<GardenOverlayState['cloud']>, s: num
   }
 
   // 下雨时云底的三道轻柔蓝雨帘反光
-  if (c.rain > 0.12) {
+  if (c.rain > 0.12 && !snowy) {
     ctx.save();
     ctx.strokeStyle = `rgba(130, 202, 255, ${(0.32 * clamp(c.rain, 0, 1)).toFixed(3)})`;
     ctx.lineWidth = 1.0;
@@ -1098,14 +1231,18 @@ function drawCloud(ctx: Ctx, c: NonNullable<GardenOverlayState['cloud']>, s: num
     ctx.closePath();
   };
 
-  const rWet = clamp(c.rain, 0, 1);
-  const topR = Math.round(lerp(255, 240, rWet));
-  const topG = Math.round(lerp(255, 247, rWet));
-  const botR = Math.round(lerp(230, 189, rWet));
-  const botG = Math.round(lerp(242, 218, rWet));
-  const botB = Math.round(lerp(252, 242, rWet));
+  // 雷阵雨的云压得更黑，闪光时一下照亮；雪云始终是淡淡的灰白
+  const flash = clamp(c.flash ?? 0, 0, 1);
+  const rWet = clamp(c.rain, 0, 1) * (snowy ? 0.35 : 1) * (1 - flash * 0.8);
+  const heavy = storm ? 1 : 0;
+  const topR = Math.round(lerp(255, 240 - 92 * heavy, rWet));
+  const topG = Math.round(lerp(255, 247 - 88 * heavy, rWet));
+  const topB = Math.round(lerp(255, 255 - 66 * heavy, rWet));
+  const botR = Math.round(lerp(230, 189 - 92 * heavy, rWet));
+  const botG = Math.round(lerp(242, 218 - 100 * heavy, rWet));
+  const botB = Math.round(lerp(252, 242 - 82 * heavy, rWet));
   const body = ctx.createLinearGradient(0, -12, 0, 7);
-  body.addColorStop(0, `rgb(${topR},${topG},255)`);
+  body.addColorStop(0, `rgb(${topR},${topG},${topB})`);
   body.addColorStop(1, `rgb(${botR},${botG},${botB})`);
 
   traceCloud();
@@ -1129,6 +1266,19 @@ function drawCloud(ctx: Ctx, c: NonNullable<GardenOverlayState['cloud']>, s: num
   ctx.quadraticCurveTo(1.5, 5.4, 10.5, 4.1);
   ctx.stroke();
 
+  if (flash > 0.05) {
+    // 云底一道小闪电
+    ctx.globalAlpha *= Math.min(1, flash * 1.6);
+    ctx.fillStyle = '#ffe24a';
+    ctx.strokeStyle = 'rgba(190,120,10,0.7)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (const [x, y] of [[2, 6], [-3.6, 15.5], [0.2, 15], [-3, 25], [6.4, 12.4], [2.6, 12.8], [6, 6]]) ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -1139,6 +1289,10 @@ function drawParticle(ctx: Ctx, q: GardenOverlayState['particles'][number], s: n
   ctx.scale(s, s);
   ctx.rotate(q.rot);
   const r = q.size;
+  if (drawSeasonParticle(ctx, q.kind, r, q.color)) {
+    ctx.restore();
+    return;
+  }
   if (q.kind === 'petal') {
     ctx.fillStyle = q.color;
     ctx.beginPath();

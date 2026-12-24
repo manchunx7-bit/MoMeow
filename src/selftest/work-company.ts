@@ -1,6 +1,7 @@
-import { Brain } from '../core/brain';
+import { Brain, HIBERNATE_IDLE } from '../core/brain';
 import { Bubble } from '../core/bubble';
 import { Fx } from '../core/fx';
+import { AWAY, frameRate } from '../core/pace';
 import { STAGE_H, STAGE_W } from '../core/stage';
 import { World } from '../core/world';
 import { getPet } from '../pets/registry';
@@ -33,13 +34,17 @@ function desktop() {
   const pet = getPet('sumi'), renderer = pet.createRenderer();
   const gestures: { kind: PetTrigger; pose: Activity; time: number }[] = [];
   const noise: string[] = [];
+  const audio: string[] = [];
+  const bubbles: number[] = [];
   const bubble = new Bubble(), fx = new Fx();
-  bubble.say = () => { noise.push('bubble'); };
+  bubble.say = () => { noise.push('bubble'); bubbles.push(brain.state.time); };
   fx.emit = kind => { noise.push(kind); };
   fx.spawnFirefly = () => { noise.push('firefly'); };
   const brain = new Brain(pet, renderer, world, fx, bubble, {
-    vocalizing: false, play: key => { noise.push(key); }, setLoop: (k, level) => { if (level) noise.push(k); },
-  }, { quiet: true, roam: true, perch: true, sound: true, babble: true, muteChat: false, hideInScreenshots: false, volume: 1, idleBeforeRoam: 30 });
+    vocalizing: false,
+    play: key => { noise.push(key); audio.push(key); },
+    setLoop: (k, level) => { if (level) { noise.push(k); audio.push(`${k}:${level.toFixed(2)}`); } },
+  }, { quiet: true, roam: true, perch: true, sound: true, babble: true, muteChat: false, hideInScreenshots: false, volume: 1, idleBeforeRoam: 30, season: 'spring' });
   const trigger = renderer.trigger.bind(renderer);
   renderer.trigger = kind => { gestures.push({ kind, pose: brain.state.activity, time: brain.state.time }); trigger(kind); };
   let frame = 0, idle = 0, cursorIdle = 90;
@@ -62,7 +67,8 @@ function desktop() {
     }
     return false;
   };
-  return { brain, world, win, other, advance, gestures, noise, renderer, input,
+  return { brain, world, win, other, advance, gestures, noise, audio, bubbles, renderer, input,
+    setIdle(seconds: number) { idle = seconds; },
     focus(w: WinInfo | null) { fg = w; notify(); },
     close(w: WinInfo, deliver = true) {
       open.splice(open.indexOf(w), 1);
@@ -309,6 +315,105 @@ function workAttention(check: Check) {
   check('同侧远处两点仍有不同的眼神方向', high.every((e,i) => low[i].y - e.y > 1));
 }
 
+function hibernation(check: Check) {
+  // 1) 正在散步的猫在空闲满 1 小时后立刻静默休眠，不移动、不出声、不自醒、不掉心情/亲密、不串门、不响应窗口切换和 AI 通知
+  const h = desktop();
+  h.brain.settings.quiet = true;
+  h.advance(40, 'idle', () => h.brain.state.activity === 'walk');
+  h.brain.needs.fun = 60;
+  h.brain.needs.affection = 55;
+  h.brain.needs.energy = 90;
+  h.setIdle(HIBERNATE_IDLE);
+  h.audio.length = 0;
+  h.bubbles.length = 0;
+  h.advance(dt, 'idle');
+  const sleepX = h.world.petScreenX;
+  const enteredSleep = h.brain.hibernating && h.brain.state.activity === 'sleep';
+  const funBefore = h.brain.needs.fun;
+  const affectionBefore = h.brain.needs.affection;
+  h.brain.agentReact({ kind: 'waiting', key: 'w1', client: 'claude', level: 1 });
+  h.advance(300, 'idle');
+  check('空闲满 1 小时进入静默休眠且零声音、零气泡、不移动、不自醒',
+    enteredSleep &&
+    h.brain.hibernating &&
+    h.brain.state.activity === 'sleep' &&
+    h.brain.needs.energy === 100 &&
+    Math.abs(h.world.petScreenX - sleepX) < 0.001 &&
+    h.audio.length === 0 &&
+    h.bubbles.length === 0 &&
+    !h.brain.canStartVisit() &&
+    !h.brain.canStartHelperVisit() &&
+    h.brain.needs.fun === funBefore &&
+    h.brain.needs.affection === affectionBefore,
+    `activity=${h.brain.state.activity}, energy=${h.brain.needs.energy}, audio=${h.audio.join(',')}, bubbles=${h.bubbles.length}`);
+  check('休眠期间帧率降为极低档',
+    frameRate(h.brain.state, false, HIBERNATE_IDLE) === AWAY.hibernate,
+    `fps=${frameRate(h.brain.state, false, HIBERNATE_IDLE)}`);
+
+  // 2) 站在窗沿上切走前台窗口也不跳下、不出声
+  const perched = desktop();
+  perched.brain.perchNow();
+  const onLedge = perched.advance(6, 'mouse', () => perched.world.onLedge);
+  perched.setIdle(HIBERNATE_IDLE);
+  perched.audio.length = 0;
+  perched.bubbles.length = 0;
+  perched.advance(1, 'idle');
+  perched.focus(perched.other);
+  perched.advance(10, 'idle');
+  check('窗沿休眠时忽略前台窗口切换并保持静默',
+    onLedge && perched.world.onLedge && perched.brain.hibernating &&
+    perched.brain.state.activity === 'sleep' &&
+    perched.audio.length === 0 && perched.bubbles.length === 0);
+
+  // 3) 盖着毛毯睡觉时进入休眠，呼噜声立刻静音
+  const tucked = desktop();
+  const inner = tucked.brain as unknown as {
+    go: (a: string) => void;
+    blanket: { cover: number; reach: number; color: number; tucked: boolean; away: number; still: number; slipping: boolean } | null;
+  };
+  inner.go('sleep');
+  tucked.advance(0.5, 'idle');
+  inner.blanket = { cover: 1, reach: 1, color: 0, tucked: true, away: 0, still: 0, slipping: false };
+  tucked.advance(0.5, 'idle');
+  const purredBefore = tucked.audio.some(a => a.startsWith('purr:'));
+  tucked.audio.length = 0;
+  tucked.setIdle(HIBERNATE_IDLE);
+  tucked.advance(10, 'idle');
+  check('盖毯睡觉进入休眠后呼噜声静音',
+    purredBefore && tucked.brain.hibernating && !tucked.brain.state.purring && tucked.audio.length === 0,
+    `purredBefore=${purredBefore}, purring=${tucked.brain.state.purring}, audio=${tucked.audio.join(',')}`);
+
+  // 4) 用户恢复操作：quiet=true 安静醒来进入 loaf；quiet=false 醒来打哈欠；手动哄睡仍保持睡觉
+  h.audio.length = 0;
+  h.bubbles.length = 0;
+  h.advance(0.4, 'typing');
+  check('安静模式下恢复操作后静默醒来进入 loaf',
+    !h.brain.hibernating && h.brain.state.activity === 'loaf' &&
+    h.brain.state.expression === 'attentive' && h.audio.length === 0 && h.bubbles.length === 0,
+    `activity=${h.brain.state.activity}, expr=${h.brain.state.expression}, audio=${h.audio.join(',')}`);
+
+  const loud = desktop();
+  loud.brain.settings.quiet = false;
+  loud.setIdle(HIBERNATE_IDLE);
+  loud.advance(5, 'idle');
+  loud.advance(dt * 2, 'mouse');
+  check('非安静模式下恢复操作后经打哈欠醒来',
+    !loud.brain.hibernating && loud.brain.state.activity === 'yawn',
+    `activity=${loud.brain.state.activity}`);
+
+  const manual = desktop();
+  manual.brain.forceSleep();
+  manual.setIdle(HIBERNATE_IDLE);
+  manual.audio.length = 0;
+  manual.bubbles.length = 0;
+  manual.advance(30, 'idle');
+  const silentManual = manual.brain.hibernating && manual.audio.length === 0 && manual.bubbles.length === 0;
+  manual.advance(2, 'typing');
+  check('手动哄睡经历 1 小时休眠期间静音，恢复操作后继续睡觉',
+    silentManual && !manual.brain.hibernating && manual.brain.state.activity === 'sleep',
+    `silent=${silentManual}, activity=${manual.brain.state.activity}`);
+}
+
 export function checkWorkCompany(scenario: 'work-company' | 'work-edges' | 'work-gaze', check: Check) {
   // 固定种子可复现每一次姿态选择，时长和间距仍按真实路径逐帧测量。
   const random = Math.random;
@@ -316,7 +421,7 @@ export function checkWorkCompany(scenario: 'work-company' | 'work-edges' | 'work
   Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   try {
     if (scenario === 'work-company') longSession(check);
-    else if (scenario === 'work-gaze') workAttention(check);
+    else if (scenario === 'work-gaze') { workAttention(check); hibernation(check); }
     else interruptions(check);
   }
   finally { Math.random = random; }

@@ -6,7 +6,7 @@ import { createSumiVoice } from '../sumi/voice';
 
 /**
  * 奶团子 Mochi
- * 蓝眼睛的暹罗小奶猫，戴宝蓝小领结，头顶一撮呆毛。
+ * 蓝眼睛的暹罗小奶猫，系着蓝丝带大蝴蝶结，头顶一撮呆毛。
  * 人设：黏人又话痨 —— 和傲娇的墨丸正好相反，喜欢就直说，一会儿不理它就要凑过来叽叽喳喳。
  * 与墨丸共用骨架和全部动作，外观由 SIAMESE_KITTEN（毛色 + 幼猫比例）决定。
  */
@@ -15,7 +15,7 @@ export const siamese: PetDefinition = {
   name: '奶团子',
   nameEn: 'Mochi',
   species: '暹罗猫',
-  tagline: '蓝眼睛的暹罗小奶猫，黏人又话痨，一会儿不理它就要来找你。',
+  tagline: '系丝带大蝴蝶结的黏人小奶猫',
   accent: '#62c3f5',
   cardboardTheme: cardboardThemeFromCoat(SIAMESE_KITTEN),
   stridePixels,
@@ -49,6 +49,7 @@ export const siamese: PetDefinition = {
     dragged: ['哇哇哇——飞起来了！', '放团子下来嘛…', '喵呜呜？！'],
     dropped: ['呼，平安落地～', '团子稳稳的！', '吓到团子了…'],
     sleep: ['团子困了…', '就睡一下下…', 'Zzz…'],
+    nest: ['踩踩…软软的', '团子要进窝啦', '窝窝抱住我了…'],
     wake: ['哈啊～睡饱啦！', '你还在！太好了喵～'],
     wakeGrumpy: ['唔…谁叫醒团子的…', '团子正梦到大鱼呢…'],
     startled: ['！！', '吓、吓到团子了！', '刚才那是什么？！'],
@@ -93,6 +94,10 @@ export const siamese: PetDefinition = {
     heistCaught: ['呸呸！是、是它自己掉进团子嘴里的！', '团子只是帮你保管一下嘛…'],
     gardenPlant: ['小嫩芽！团子会每天看着你长大的～', '种好啦！快夸夸团子！'],
     gardenPick: ['团子戴花花啦，好看吗好看吗？', '嘿嘿，香香的～'],
+    autumnPlant: ['团子种了秋天！快快长大～', '踩叶子好响呀，再踩一下！'],
+    autumnPick: ['团子是秋天小公主～'],
+    snowPlant: ['堆雪雪啦！要堆一个团子！', '爪爪好冰！可是好好玩～'],
+    snowPick: ['团子头上有冬天的花花！'],
     agentStart: ['团子陪你一起看它干活～', '开工啦开工啦！'],
     agentWaiting: ['它在等你点头哦～快去看看！', '喵喵！它问你可不可以～'],
     agentDone: ['干完啦干完啦！快夸夸它～', '好啦好啦，活干完咯～'],

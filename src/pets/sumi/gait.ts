@@ -2,6 +2,7 @@ import { clamp, lerp, TAU } from '../../core/math';
 import type { Activity, Vec2 } from '../types';
 import { mixColor, mixPoint } from './turn';
 import { SUMI_COAT, type Coat } from './coat';
+import { drawHeartPatch, drawSparkle } from './signature';
 import { blendLeg, gallopLeg, RUN_STRIDE, type GallopCarriage } from './gallop';
 export { RUN_STRIDE } from './gallop';
 
@@ -336,6 +337,27 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   ctx.fillStyle = fur;
   ctx.fill(legPath);
 
+  const haunch = !fore && near ? coat.markings?.haunch : undefined;
+  const heart = !fore && near ? coat.markings?.charms?.heart : undefined;
+  if (haunch || heart) {
+    ctx.save();
+    ctx.clip(legPath);
+    if (haunch) {
+      // 三花的臀块：从背脊顺着大腿外侧盖下来
+      const patch = ctx.createLinearGradient(root.x, root.y - 18, root.x, root.y + 14);
+      patch.addColorStop(0, haunch[0]);
+      patch.addColorStop(1, haunch[1]);
+      ctx.fillStyle = patch;
+      ctx.beginPath();
+      ctx.moveTo(root.x - 26, root.y - 26);
+      ctx.lineTo(root.x + 9, root.y - 26);
+      ctx.bezierCurveTo(root.x + 12, root.y - 10, root.x + 5, root.y + 1, root.x - 2, root.y + 5);
+      ctx.bezierCurveTo(root.x - 8, root.y + 9, root.x - 13, root.y + 14, root.x - 24, root.y + 9);
+      ctx.fill();
+    }
+    if (heart) drawHeartPatch(ctx, root.x - 1, root.y - 3, 8.2, heart[0], heart[1], 0.12);
+    ctx.restore();
+  }
   const legMark = coat.markings?.legs;
   if (legMark) {
     ctx.save();
@@ -354,16 +376,34 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
         const p0 = { x: mid.x - nx * 13, y: mid.y - ny * 13 };
         const p1 = { x: mid.x + nx * 13, y: mid.y + ny * 13 };
         const bandGrad = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y);
-        bandGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        bandGrad.addColorStop(0, legMark.color.slice(0, 7) + '00');
         bandGrad.addColorStop(0.28, legMark.color);
         bandGrad.addColorStop(0.72, legMark.color);
-        bandGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        bandGrad.addColorStop(1, legMark.color.slice(0, 7) + '00');
         ctx.strokeStyle = bandGrad;
         ctx.lineWidth = lw;
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.quadraticCurveTo(mid.x + dx * 0.16, mid.y + dy * 0.16, p1.x, p1.y);
         ctx.stroke();
+      }
+      if (!fore && near) {
+        // 大腿外侧两三道弧纹，和躯干的肋纹连成一片
+        ctx.strokeStyle = legMark.color;
+        for (const [y, w, a] of [[-7, 2.7, 0.95], [2, 2.5, 0.85], [11, 2.1, 0.7]]) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, ctx.globalAlpha * a * 1.75);
+          const arc = ctx.createLinearGradient(root.x - 17, 0, root.x + 8, 0);
+          arc.addColorStop(0, legMark.color);
+          arc.addColorStop(1, legMark.color.slice(0, 7) + '00');
+          ctx.strokeStyle = arc;
+          ctx.lineWidth = w;
+          ctx.beginPath();
+          ctx.moveTo(root.x - 19, root.y + y - 2);
+          ctx.quadraticCurveTo(root.x - 6, root.y + y + 3.5, root.x + 7, root.y + y - 3);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     } else if (legMark.kind === 'socks') {
       const h = legMark.height ?? 0.34;
@@ -438,7 +478,52 @@ export function walkingTail(k: number, rootY: number, phase: number, amount: num
 }
 
 /** Smooth both edges and round the tip, including when the tail is mirrored. */
-export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], run: number, puff: number, profile: number, coat: Coat = SUMI_COAT) {
+/** 羽毛大尾上的毛尖位置（0 = 尾根，1 = 尾尖），两侧错开，不会读成锯齿。 */
+const PLUME_LEFT = [0.24, 0.42, 0.60, 0.77, 0.92];
+const PLUME_RIGHT = [0.17, 0.34, 0.52, 0.69, 0.86];
+
+/** 羽毛大尾的外轮廓：大体是一条饱满的叶形，边缘上几缕毛尖顺着尾尖方向轻轻挑出来。 */
+function plumeContour(left: Vec2[], right: Vec2[], points: Vec2[]): Path2D {
+  const last = points.length - 1;
+  const path = new Path2D();
+  // 尾杆上任意位置、任意离心比例的点
+  const at = (side: Vec2[], u: number, k: number): Vec2 => {
+    const f = clamp(u, 0, 1) * last, i = Math.min(last - 1, Math.floor(f));
+    return mixPoint(mixPoint(points[i], side[i], k), mixPoint(points[i + 1], side[i + 1], k), f - i);
+  };
+  const end = points[last], before = points[last - 1];
+  const dx = end.x - before.x, dy = end.y - before.y, len = Math.hypot(dx, dy) || 1;
+  const r = Math.hypot(left[last].x - end.x, left[last].y - end.y);
+  const tip = { x: end.x + dx / len * r * 1.5, y: end.y + dy / len * r * 1.5 };
+  const forward: [Vec2, Vec2, Vec2, Vec2, Vec2][] = [];
+  const backward: [Vec2, Vec2, Vec2, Vec2, Vec2][] = [];
+  for (const [side, tips, list] of [[left, PLUME_LEFT, forward], [right, PLUME_RIGHT, backward]] as const) {
+    let u0 = 0;
+    for (const u1 of tips) {
+      const step = u1 - u0;
+      // 毛根 → 外沿控制点 ×2 → 毛尖 → 收回到毛尖稍后方的浅凹口
+      list.push([at(side, u0, u0 ? 0.98 : 1), at(side, u0 + step * 0.35, 1.10), at(side, u0 + step * 0.8, 1.14), at(side, u1 + 0.035, 1.11), at(side, u1, 0.98)]);
+      u0 = u1;
+    }
+  }
+  path.moveTo(left[0].x, left[0].y);
+  for (const [, c1, c2, hair, notch] of forward) {
+    path.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, hair.x, hair.y);
+    path.lineTo(notch.x, notch.y);
+  }
+  path.quadraticCurveTo(left[last].x, left[last].y, tip.x, tip.y);
+  const lastRight = backward[backward.length - 1];
+  path.quadraticCurveTo(right[last].x, right[last].y, lastRight[4].x, lastRight[4].y);
+  for (let i = backward.length - 1; i >= 0; i--) {
+    const [root, c1, c2, hair] = backward[i];
+    path.lineTo(hair.x, hair.y);
+    path.bezierCurveTo(c2.x, c2.y, c1.x, c1.y, root.x, root.y);
+  }
+  path.closePath();
+  return path;
+}
+
+export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], run: number, puff: number, profile: number, coat: Coat = SUMI_COAT, time = 0) {
   const left: Vec2[] = [];
   const right: Vec2[] = [];
   const cap: Vec2[] = [];
@@ -457,8 +542,8 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     if (style === 'thick') r *= 1.18;
     else if (style === 'sleek') r *= 0.84;
     else if (style === 'plume') {
-      const feather = 1 + 0.09 * Math.sin(k * Math.PI * 5.5) * Math.sin(k * Math.PI);
-      r *= (1 + 0.46 * Math.sin(k * Math.PI * 0.85)) * feather;
+      // 尾根细、中段最蓬、往尾尖收
+      r *= lerp(0.72, 1, Math.min(1, k * 3)) * (1 + 0.42 * Math.sin(k * Math.PI * 0.9)) * lerp(1, 0.44, (Math.max(0, k - 0.55) / 0.45) ** 1.4);
     }
     left.push({ x: at.x - ty * r, y: at.y + tx * r });
     right.push({ x: at.x + ty * r, y: at.y - tx * r });
@@ -470,7 +555,7 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
       }
     }
   }
-  const tailPath = closedContour([...left, ...cap, ...right.reverse()]);
+  const tailPath = style === 'plume' && last >= 4 ? plumeContour(left, right, points) : closedContour([...left, ...cap, ...right.reverse()]);
   const { seated, side } = coat.tail;
   const root = coat.tail.seatedRoot;
   if (!profile && root === undefined) {
@@ -504,23 +589,44 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     ctx.fillStyle = rim;
     ctx.fill(tailPath);
     if (style === 'plume') {
-      // 布偶羽毛大尾内层的几抹蓬松丝毛弧光
-      ctx.strokeStyle = 'rgba(255,252,247,0.22)';
-      ctx.lineWidth = 2.2;
+      // 尾杆向两侧斜梳的长毛：深浅交错，毛尖都朝尾尖
       ctx.lineCap = 'round';
-      for (const u of [0.28, 0.52, 0.74]) {
-        const idx = Math.min(last - 1, Math.floor(u * last));
-        const p = points[idx];
-        const q = points[Math.min(last, idx + 2)];
-        ctx.beginPath();
-        ctx.moveTo(p.x - 2, p.y - 2);
-        ctx.quadraticCurveTo((p.x + q.x) / 2 - 4, (p.y + q.y) / 2 - 3, q.x - 1, q.y - 1);
-        ctx.stroke();
+      for (let i = 1; i < last - 1; i++) {
+        const p = points[i], mid = points[i + 1], q = points[Math.min(last, i + 3)];
+        for (const [side, k0, k1, light] of [[left, 0.06, 0.52, i % 2], [right, 0.10, 0.60, (i + 1) % 2]] as const) {
+          // right 在 closedContour 分支里会被倒序，这里走的是羽毛分支，下标仍与 points 对应
+          const a = mixPoint(p, side[i], k0), c = mixPoint(mid, side[i + 1], (k0 + k1) * 0.36), b = mixPoint(q, side[Math.min(last, i + 3)], k1);
+          ctx.strokeStyle = light ? 'rgba(255,246,234,0.26)' : 'rgba(70,46,34,0.13)';
+          ctx.lineWidth = light ? 1.7 : 2.2;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
+          ctx.stroke();
+        }
       }
     }
     ctx.restore();
   }
 
+  if (coat.markings?.charms?.stardust && last >= 4) {
+    // 尾尖融进夜色：靛蓝渐变里几颗星
+    ctx.save();
+    ctx.clip(tailPath);
+    const a = points[Math.floor(last * 0.45)], b = points[last];
+    const night = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+    night.addColorStop(0, 'rgba(78,74,168,0)');
+    night.addColorStop(1, 'rgba(104,98,206,0.72)');
+    ctx.fillStyle = night;
+    ctx.beginPath();
+    ctx.rect(-400, -500, 800, 800);
+    ctx.fill();
+    for (const [u, side, r, phase] of [[0.42, 0.3, 0.7, 1.1], [0.56, -0.35, 1.0, 2.6], [0.70, 0.4, 0.75, 0.3], [0.82, -0.25, 1.15, 4.1], [0.95, 0.25, 0.9, 3.0]]) {
+      const i = Math.round(u * last);
+      const at = mixPoint(points[i], side > 0 ? left[i] : right[last - i], Math.abs(side));
+      drawSparkle(ctx, at.x, at.y, r, phase, time);
+    }
+    ctx.restore();
+  }
   const tailMark = coat.markings?.tail;
   if (tailMark && last >= 2) {
     ctx.save();

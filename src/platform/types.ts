@@ -1,8 +1,15 @@
+import type { Festival, PlantLook, Season } from '../core/season';
+
 export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
+  /**
+   * 仅显示器：猫在这块屏幕上该画多大，相对猫咪窗口固定的比例。
+   * Windows 上两块屏幕缩放比例不同时才有（见 platform/tauri.ts）；没有时按 1 处理。
+   */
+  petScale?: number;
 }
 
 /** 系统提供的文本插入光标中心，屏幕坐标。hwnd 是编辑器所属的前台窗口。 */
@@ -106,14 +113,33 @@ export interface GardenCloudState {
   squish: number;
   rain: number;
   rainbow: number;
+  /** 这一季的「浇水」：春天小雨、夏天雷阵雨、秋天一阵风、冬天飘雪（缺省小雨） */
+  kind?: 'rain' | 'storm' | 'wind' | 'snow';
+  /** 0~1：雷阵雨的一下闪光 */
+  flash?: number;
 }
+
+/** 来窗沿做客的小动物；perched 时收着翅膀，peck 是低头啄的程度 */
+export interface GardenVisitorState {
+  x: number;
+  y: number;
+  flap: number;
+  dir: 1 | -1;
+  hue: number;
+  kind?: 'butterfly' | 'dragonfly' | 'tit';
+  perched?: boolean;
+  peck?: number;
+}
+
+export type GardenParticleKind = 'petal' | 'fluff' | 'drop' | 'splash' | 'sparkle' | 'flake' | 'clump' | 'leaf' | 'ice';
 
 export interface GardenOverlayState {
   alpha: number;
   /** scale：窗口太窄挤不下时整体缩小（缺省 1） */
-  plants: { x: number; y: number; species: string; growth: number; angle: number; pop: number; puffed: boolean; seed: number; scale?: number }[];
-  particles: { kind: 'petal' | 'fluff' | 'drop' | 'splash' | 'sparkle'; x: number; y: number; rot: number; size: number; color: string; alpha: number }[];
-  butterfly: { x: number; y: number; flap: number; dir: 1 | -1; hue: number } | null;
+  plants: { x: number; y: number; species: string; growth: number; angle: number; pop: number; puffed: boolean; seed: number; scale?: number; look?: PlantLook }[];
+  /** behind：掉到窗口背后去，不从窗口内容上飘过 */
+  particles: { kind: GardenParticleKind; x: number; y: number; rot: number; size: number; color: string; alpha: number; behind?: boolean }[];
+  butterfly: GardenVisitorState | null;
   cloud: GardenCloudState | null;
   seed: { x: number; y: number } | null;
   vine: GardenVineState | null;
@@ -124,6 +150,20 @@ export interface GardenOverlayState {
    */
   ledge?: Rect;
   size?: number;
+  /** 猫正垂在窗沿下面：这一段的草和土让开，不挡在它前面。half 已含当前让开的程度 */
+  gap?: { x: number; y: number; half: number };
+  season?: Season;
+  festival?: Festival | null;
+  /** 彩灯轮到哪一组亮 */
+  blink?: number;
+  /** 窗沿上的积雪或落叶：每格 cell 宽（按 size 缩放前），厚度 0~30，每 10 是一层 */
+  cover?: { cell: number; depth: number[] };
+  /** 左、右窗角冰凌的长短 0~1 */
+  ice?: readonly [number, number];
+  /** 雷阵雨留下的小水洼 0~1 */
+  wet?: number;
+  /** 夏夜的萤火虫 */
+  fireflies?: { x: number; y: number; glow: number }[];
 }
 
 export type HandoverStyle = 'tailPoke' | 'fishBribe' | 'highFive';
@@ -195,6 +235,8 @@ export interface Platform {
   /** 爪尖命中后，在鼠标仍停在点击点附近时短推一次。点为窗口内逻辑坐标。 */
   swatCursor(point: { x: number; y: number }, side: -1 | 1): void;
   onGlobalInput(cb: (input: GlobalInput) => void): void;
+  /** 当前的出帧节奏（帧/秒）：光标离猫远时，上报位置不必比画面更勤 */
+  setCursorRate?(fps: number): void;
   onMenuAction(cb: (action: MenuAction) => void): void;
   isPetVisible(): Promise<boolean>;
   setPetVisible(visible: boolean): Promise<void>;

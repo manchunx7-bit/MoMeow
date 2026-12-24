@@ -3,7 +3,9 @@ import { clamp, lerp } from './math';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './stage';
 
 const GRAVITY = 2600;
-const SLIP_GRAVITY = 1850;
+const SLIP_GRAVITY = 2100;
+/** 窗沿消失那一刻就给的下落速度：第一帧便看得出往下掉，不会先在半空愣一下。 */
+const SLIP_KICK = 240;
 // 原生心跳间隔 250ms。漏报时主动复核，恢复动画后也给活着的窗口一次应答机会。
 const RECHECK_PERCH = 0.4;
 const PERCH_REPLY_TIMEOUT = 0.6;
@@ -37,6 +39,10 @@ export class World {
   fg: WinInfo | null = null;
   /** 站着的窗口是否仍是前台窗口 */
   perchIsForeground = true;
+  /** 爪子或夹子牢牢抓着窗沿：窗口急停时身体会晃，脚下不打滑 */
+  gripped = false;
+  /** 脚下窗口累计横移了多少像素 */
+  ledgeTravel = 0;
   /** 探头时允许宠物中心越出屏幕边缘的距离（大脑控制） */
   peekOut = 0;
 
@@ -85,6 +91,8 @@ export class World {
   onMonitorChange: ((from: number, to: number) => void) | null = null;
   onHangStart: ((side: 1 | -1) => void) | null = null;
   onHangRescued: ((side: 1 | -1) => void) | null = null;
+  /** 前台换了窗口，或脚下的窗沿没了：主循环可能正在低帧率休眠，需要立刻出帧。 */
+  onWindowsChanged: (() => void) | null = null;
 
   constructor(
     private platform: Pick<Platform, 'onDesktopWindows' | 'setPerchTarget' | 'getWindowPos' | 'getMonitors' | 'setWindowPos'>,
@@ -200,11 +208,12 @@ export class World {
     return left;
   }
 
-  /** 窗沿踩空的动作进度。下落距离随时间平方增长，开方得到均匀的动画节奏。 */
+  /** 窗沿踩空的动作进度：把下落距离换算回用时占比，动作节奏均匀。 */
   get windowSlip(): number | null {
     if (this.slipFromY === null) return null;
     const height = Math.max(1, this.area.y + this.area.h - this.slipFromY);
-    return Math.sqrt(clamp((this.petScreenY - this.slipFromY) / height, 0, 1));
+    const timeTo = (d: number) => Math.sqrt(SLIP_KICK ** 2 + 2 * SLIP_GRAVITY * d) - SLIP_KICK;
+    return timeTo(clamp(this.petScreenY - this.slipFromY, 0, height)) / timeTo(height);
   }
   /** 脚下支撑线的屏幕 y */
   get supportY() {
@@ -481,9 +490,12 @@ export class World {
   }
 
   private startRighting(dir: 1 | -1) {
-    const dy = Math.max(40, this.area.y + this.area.h - this.petScreenY);
+    const w = this.fg, x = this.petScreenX, y = this.petScreenY;
+    // 窗口还在脚下时会落回窗沿，来不及翻完，头会倒着插进窗口。
+    const over = this.perchable(w) && x >= w.x + 24 && x < w.x + w.w - 24 && w.y >= y - 2;
+    const dy = Math.max(0, (over ? w.y : this.area.y + this.area.h) - y);
     const tFlight = (-this.vy + Math.sqrt(Math.max(0, this.vy * this.vy + 2 * GRAVITY * dy))) / GRAVITY;
-    if (tFlight >= 0.32) {
+    if (tFlight >= 0.45) {
       this.righting = { elapsed: 0, duration: clamp(tFlight * 0.74, 0.34, 0.76), dir };
     }
   }
@@ -542,7 +554,7 @@ export class World {
       }
     } else if (!alreadyAirborne) {
       this.vx = 0;
-      this.vy = 0;
+      this.vy = SLIP_KICK;
     }
     this.onKnocked?.(reason);
   }
@@ -550,6 +562,13 @@ export class World {
   // ───────────────────────────── 窗口事件 ─────────────────────────────
 
   private onDesktop(w: DesktopWindows) {
+    const fg = this.fg?.hwnd;
+    const slipping = this.slipFromY !== null;
+    this.followWindows(w);
+    if (this.fg?.hwnd !== fg || (this.slipFromY !== null) !== slipping) this.onWindowsChanged?.();
+  }
+
+  private followWindows(w: DesktopWindows) {
     this.fg = w.fg;
     const hwnd = this.watchedHwnd;
     if (hwnd === null || w.perchTarget !== hwnd) return;
@@ -619,6 +638,7 @@ export class World {
     }
 
     this.x += dx;
+    this.ledgeTravel += dx;
     this.y = p.y - GROUND_Y;
     this.mon = mon;
     this.ledge = p;
@@ -656,6 +676,8 @@ export class World {
     } else if (Math.abs(this.ledgeVel.x) > 320 && Math.abs(accX) > 2400) {
       this.surfVel = clamp(this.surfVel - clamp(accX * dt * 0.18, -180, 180), -950, 950);
     }
+
+    if (this.gripped) this.surfVel = 0;
 
     if (this.petScreenX < p.x + 8 || this.petScreenX > p.x + p.w - 8) {
       if (Math.abs(this.surfVel) > 60 || Math.abs(this.ledgeVel.x) > 260) {
@@ -723,6 +745,7 @@ export class World {
             this.surfVel = clamp(this.surfVel + this.ledgeVel.x * 0.85, -950, 950);
             this.ledgeVel.x *= 0.2;
           }
+          if (this.gripped) this.surfVel = 0;
           if (Math.abs(this.surfVel) > 4) {
             const nextX = this.petScreenX + this.surfVel * dt;
             const leftLim = this.ledge.x + 20;

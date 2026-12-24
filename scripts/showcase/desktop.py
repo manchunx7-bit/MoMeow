@@ -199,6 +199,18 @@ SCENES = {
         J(8.6, "brain.gardenNow('water')"),
         J(12.2, 'brain.feedGarden(3)'),
     ]),
+    # 猫窝撑开，踩奶、打哈欠，蜷进去睡
+    'nest': scene('orangeWhite', 11, '#f3e9e4', 360, crop=(150, 130, 420, 290), script=[
+        J(0.3, 'brain.nestNow()'),
+    ]),
+    # 冬天的窗沿：雪猫、蜡梅和冬青都长好了，再飘一场雪
+    'winter': scene('sumi', 11, '#dde7f0', 420, win=(110, 230, 460, 170), title='年终总结.docx',
+                    note='今年摸到的鱼：\n数不清了。',
+                    setup="(({ brain }) => { brain.setSeason('winter'); const g = brain.garden; g.addPlant('sunflower', 0.12, 3); g.addPlant('lavender', 0.27, 3); g.addPlant('sakura', 0.44, 3); g.addPlant('lily', 0.94, 3); g.coverFloor = 2.4; })(window.__pet)",
+                    script=[
+        J(0.3, 'brain.perchNow()'),
+        J(3.0, "brain.gardenNow('water')"),
+    ]),
 }
 
 

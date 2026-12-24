@@ -6,6 +6,8 @@ import type { AccessoryId, TreasureId } from '../pets/types';
 import { icon, type Icon } from './icons';
 import { themeOf } from './themes';
 import type { BooleanSetting, PetAction } from './model';
+import { BEDS } from '../core/bed';
+import { SEASON_CHOICES } from '../core/season';
 import { isTauri } from '../platform';
 import { SIZE_MAX, SIZE_MIN } from '../platform/zoom';
 import { customEditorTemplate } from './custom-editor';
@@ -91,7 +93,7 @@ export function template() {
         <p class="status" id="activity" role="status">正在联系…</p>
       </div>
       <div class="head-actions">
-        <button class="ghost pocket-btn" type="button" data-pocket-open title="衣橱与钓鱼图鉴" aria-label="衣橱与钓鱼图鉴">${icon('pocket')}</button>
+        <button class="ghost pocket-btn" type="button" data-pocket-open title="衣橱、猫窝与钓鱼图鉴" aria-label="衣橱、猫窝与钓鱼图鉴">${icon('pocket')}</button>
         <button class="ghost visibility" type="button" data-act="hide" title="收起" aria-label="收起">${icon('eyeOff')}</button>
       </div>
     </header>
@@ -133,11 +135,10 @@ export function template() {
         ${tile('laser', '激光笔', 'laser', `玩激光笔 · ${laserShortcut}`)}
         ${tile('yarn', '毛线球', 'yarn', '挂在光标下逗它，甩一下扔出去，看它追着拍')}
         ${tile('sleep', '睡觉', 'moon', '哄它睡觉；睡着后从身下往上拖鼠标，给它盖小毯子')}
+        ${tile('nest', '进窝', 'nest', '铺开猫窝，踩踩奶再蜷进去睡；百宝箱里可以换窝')}
       </div>
       <div class="group prank" role="group" aria-label="摸鱼整活">
         <span class="group-tag" aria-hidden="true">摸鱼整活</span>
-        ${tile('cupPush', '推水杯', 'cupTip', '跳上窗沿，慢动作把水杯推下去')}
-        ${tile('fishing', '钓鱼', 'rod', '坐在窗沿上，把鱼线垂到窗面上钓鱼')}
         ${tile('cardboardBox', '液体猫', 'boxCat', '召唤纸箱暗算：猫会钻进去并拍开光标')}
         ${tile('threatClose', '举爪吓唬', 'pawClose', '让它把爪子悬在窗口的 × 上方')}
         ${tile('legLick', '举腿舔毛', 'legUp', '坐下举起一条后腿舔毛；光标凑过去，它会僵住盯着你')}
@@ -146,6 +147,18 @@ export function template() {
         ${tile('knead', '揉面团', 'paw', '左右开工，揉一团弹弹的面')}
         ${tile('groove', '猫猫摇', 'headphones', '跟着自己的节拍摇头摆爪')}
         ${tile('starMagic', '藏星星', 'glowStar', '合爪藏住一颗星，再送它飞上天')}
+        ${tile('woodenFish', '电子木鱼', 'woodenFish', '闭眼敲木鱼，功德一下一下往上加，看它能忍多久')}
+        ${tile('soulOut', '灵魂出窍', 'soulOut', '一声长叹把魂叹了出来，点一下魂能帮它叫回来')}
+        ${tile('tableFlip', '掀桌', 'tableFlip', '忍无可忍掀翻小桌子，再自己默默扶好')}
+        ${tile('hairballFortune', '毛球签', 'fortuneSlip', '咳出一颗毛球，里面藏着今日运势，点签条可以重抽')}
+      </div>
+      <div class="group ledge" role="group" aria-label="窗沿把戏">
+        <span class="group-tag" aria-hidden="true">窗沿</span>
+        ${tile('chinUp', '引体向上', 'chinUp', '扒着窗沿做三个，第三个卡住时点一下，托它一把')}
+        ${tile('airDry', '晾猫', 'airDry', '用两个夹子把自己晾在窗沿上，拖窗口会晃，点夹子会崩开')}
+        ${tile('tightrope', '走钢丝', 'tightrope', '撑着小伞走窗沿，往哪边歪就把窗口往哪边拖，帮它站稳')}
+        ${tile('cupPush', '推水杯', 'cupTip', '跳上窗沿，慢动作把水杯推下去')}
+        ${tile('fishing', '钓鱼', 'rod', '坐在窗沿上，把鱼线垂到窗面上钓鱼')}
       </div>
       <div class="group garden" role="group" aria-label="小花圃">
         <span class="group-tag" aria-hidden="true">小花圃</span>
@@ -177,6 +190,10 @@ export function template() {
       ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
       ${supportsCaptureExclusion ? toggle('hideInScreenshots', '截图时隐藏猫咪', 'eyeOff', '猫咪仍在桌面上，支持此设置的截图工具会略过它和它的特效') : ''}
       ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿和串门')}
+      <div class="row season-row" role="radiogroup" aria-label="窗沿季节" title="窗沿花圃跟着季节换装，也可以停在喜欢的那一季">
+        <span class="row-icon">${icon('season')}</span><span class="row-name">窗沿季节</span>
+        <span class="season-picks">${SEASON_CHOICES.map(([id, label, hint]) =>
+          `<button type="button" role="radio" aria-checked="false" data-season="${id}" title="${hint}">${label}</button>`).join('')}</span></div>
       ${isTauri() ? `<button class="row row-link" type="button" data-agent-open title="让猫陪你用 Claude Code、Codex、WorkBuddy 写代码">
         <span class="row-icon">${icon('code')}</span><span class="row-name">AI 陪写代码</span><span class="row-hint">Claude Code 等</span>${icon('chevron', 'ico row-chevron')}</button>` : ''}
       ${toggle(
@@ -245,6 +262,7 @@ export function template() {
       </button>
       <div class="pocket-tabs" role="tablist" aria-label="百宝箱">
         <button type="button" role="tab" aria-selected="true" data-pocket-tab="wardrobe">衣橱</button>
+        <button type="button" role="tab" aria-selected="false" data-pocket-tab="bed">猫窝</button>
         <button type="button" role="tab" aria-selected="false" data-pocket-tab="treasure">图鉴</button>
       </div>
     </header>
@@ -264,6 +282,22 @@ export function template() {
               <strong class="wardrobe-name">${item.label}</strong>
               <small class="wardrobe-hint">${item.hint}</small>
               <i class="wardrobe-bar" aria-hidden="true"></i>
+            </button>`,
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="pocket-pane" data-pocket-pane="bed" hidden aria-label="猫窝">
+        <p class="pocket-lead">挑一个窝，它会马上跳进去试睡</p>
+        <div class="wardrobe-grid" role="radiogroup" aria-label="猫窝">
+          ${Object.entries(BEDS)
+            .map(
+              ([id, bed]) => `
+            <button class="wardrobe-card bed-card" type="button" role="radio" aria-checked="false" data-bed="${id}" title="${bed.hint}">
+              <canvas aria-hidden="true"></canvas>
+              <span class="wardrobe-top"><strong class="wardrobe-name">${bed.name}</strong><span class="wardrobe-state">换上</span></span>
+              <small class="wardrobe-hint">${bed.hint}</small>
             </button>`,
             )
             .join('')}

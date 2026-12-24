@@ -18,15 +18,21 @@ import type { CaretPoint, OverlayMode, OverlayState, WinInfo } from '../platform
 import type { Bubble } from './bubble';
 import { MOUTH_FISH, type Fx } from './fx';
 import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
+import { AWAY } from './pace';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
-import { POP_AT, TRICKS } from './tricks';
+import {
+  ASKED_ONLY, dangling, drawFortune, DRY_SPAN, LEDGE_ROOM, LEDGE_TRICKS, MAX_REDRAWS, POKED_TO, ROPE_SPAN, SHOW_AT, SNATCH_AT, STUCK_SPAN, POP_AT, TRICKS,
+} from './tricks';
+import { Balance, Pendulum } from './balance';
 import { DeskPlay } from './desk-play';
 import { LedgeCup } from './cup';
 import { ACCESSORY_META, CompanionBook, FOCUS_BREAK } from './companion';
-import { FishingTrip } from './fishing';
+import { FishingTrip, SETTLE_END } from './fishing';
 import { YarnBall } from './yarn';
 import { BLOOM, Garden, GROW, PET_FLOWER, type FlowerSpecies, type GardenSave } from './garden';
+import { DEFAULT_BED, NEST, NEST_ROOM, type BedId } from './bed';
+import { resolveSeason, type Season, type SeasonSetting } from './season';
 import { BOX_TIME, MAX_BOX_SWATS, cardboardBoxHitTest as hitTestCardboardBox, sniffDip, toCardboardBoxView, type CardboardBoxState, type CardboardBoxView } from './cardboard';
 import type { KnockReason, World } from './world';
 import type { AgentReaction, AgentStats } from './agent';
@@ -95,6 +101,10 @@ export interface Settings {
   idleBeforeRoam: number;
   /** 桌宠大小（相对原画的倍数）。缺省时由系统按屏幕大小自动决定；大脑本身不使用它。 */
   size?: number;
+  /** 窗沿花圃的季节；缺省或 auto 时跟随日期 */
+  season?: SeasonSetting;
+  /** 睡哪个猫窝 */
+  bed?: BedId;
 }
 
 type NuzzlePhase = 'approach' | 'rub' | 'pass' | 'turn' | 'return' | 'rubAgain';
@@ -106,6 +116,8 @@ interface NuzzleVisit {
   firstStop: number;
 }
 
+/** 走钢丝时左右各迈一步走多远（舞台像素） */
+const ROPE_STRIDE = 20;
 /** 小鱼干的重力（逻辑像素/秒²） */
 const FISH_G = 1700;
 /** 激光笔模式最长持续时间：玩够了就累了 */
@@ -114,6 +126,8 @@ const LASER_MAX = 90;
 const YARN_HOOK_SPEED = 85;
 /** 专注多久提醒休息（番茄钟） */
 export { FOCUS_BREAK } from './companion';
+/** 电脑长时间无操作多久后进入静默休眠（秒） */
+export const HIBERNATE_IDLE = AWAY.hibernateAfter;
 const CLOSE_THREAT_COOLDOWN = 150;
 const CLOSE_PAW_GAP = 49; // 脚底中心到悬爪的默认距离（舞台像素），渲染器可按体型给出 closePawGap
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
@@ -164,7 +178,7 @@ const AGENT_GLYPHS: readonly [string, 'char' | 'symbol' | 'enter'][] = [
 /** 不允许被"自主决策"打断的行为 */
 const LOCKED: ReadonlySet<Activity> = new Set([
   'dragged', 'falling', 'pounce', 'eat', 'prepLeap', 'leap',
-  'threatClose', 'cupPush', 'cardboardBox', 'fishing', 'ledgeHang', 'bellyUp', 'trick',
+  'threatClose', 'cupPush', 'cardboardBox', 'fishing', 'ledgeHang', 'bellyUp', 'trick', 'nest',
 ]);
 
 /** 探头时宠物中心越出屏幕边缘的距离：完全躲起来 / 探出半个脑袋 */
@@ -203,6 +217,8 @@ interface LeapPlan {
   fishing?: boolean;
   /** 落地后在窗沿上种花 / 浇水 / 摘花 */
   garden?: 'plant' | 'water' | 'pick';
+  /** 落地后表演一段窗沿动作 */
+  trick?: TrickId;
 }
 
 /**
@@ -253,6 +269,7 @@ export class Brain {
   private workCaret: CaretPoint | null = null;
   private lastPointerMoveAt = -Infinity;
   private manualSleep = false;
+  private idleHibernate = false;
   private lastWorkGesture: typeof WORK_GESTURES[number] | null = null;
   private typingWindow: { hwnd: number; readyAt: number } | null = null;
   private nextWorkWalkAt = 0;
@@ -304,6 +321,8 @@ export class Brain {
   private nextYarnAt = 240;
   /** 花圃自然生长用的真实时钟（Date.now 毫秒）；0 表示还没开始计时 */
   private gardenClock = 0;
+  private seasonCheckAt = 0;
+  private seasonWas: SeasonSetting | undefined;
   /** 睡着时盖的小毛毯：reach 是拉到的最高处，away / still 是光标离开、停住的时长 */
   private blanket: { cover: number; reach: number; color: number; tucked: boolean; away: number; still: number; slipping: boolean } | null = null;
   private blanketPrevY: number | null = null;
@@ -330,7 +349,7 @@ export class Brain {
   private hadMovingOverlayProp = false;
   private landedFishX?: number;
   private landedFishY?: number;
-  private gardenJob: { kind: 'plant' | 'water' | 'pick'; stage: GardenJobStage; t: number; u: number; side: 1 | -1; anchorId?: number; cloudEndId?: number; beat: number; drip?: number; watered?: number } | null = null;
+  private gardenJob: { kind: 'plant' | 'water' | 'pick'; stage: GardenJobStage; t: number; u: number; side: 1 | -1; anchorId?: number; cloudEndId?: number; beat: number; drip?: number; watered?: number; wait?: number; settled?: boolean } | null = null;
   private earFlowerUntil = 0;
   private butterflyWatch = false;
   private flowerSniff: { t: number; dir: 1 | -1; catnip: boolean } | null = null;
@@ -342,6 +361,9 @@ export class Brain {
   private bellyTrapsLanded = 0;
   private nextTrickAt = 45;
   private lastTrick: TrickId | null = null;
+  private rope: Balance | null = null;
+  private hangSwing: Pendulum | null = null;
+  private ledgeSeen = 0;
   private bellyMeta = { rubT: 0, awayT: 0, phaseT: 0, ignoreT: 0, headT: 0, scoots: 0, nextBeat: 0, lickCount: 0, busted: false };
   private laserPounce = false;
   private lastLaserStrike: Vec2 | null = null;
@@ -404,7 +426,14 @@ export class Brain {
   // —— 桌面环境 ——
   private leapPlan: LeapPlan | null = null;
   /** 散步到目的地之后接着做什么 */
-  private afterWalk: 'leap' | 'peek' | 'closeThreat' | 'cupPush' | 'fishing' | 'garden' | null = null;
+  private afterWalk: 'leap' | 'peek' | 'closeThreat' | 'cupPush' | 'fishing' | 'garden' | 'trick' | 'nest' | null = null;
+  /** 在窝里的第几觉、第几个梦；摸了它还会呼噜多久；是不是被哄进窝的 */
+  private sleepTurns = 0;
+  private dreamTurns = 0;
+  private nestPurr = 0;
+  private nestAsked = false;
+  private nestBeat = 0;
+  private afterWalkTrick: TrickId = 'chinUp';
   private afterWalkGarden: 'plant' | 'water' | 'pick' = 'plant';
   /** 指定散步目的地（否则随机） */
   private presetWalk: number | null = null;
@@ -535,6 +564,7 @@ export class Brain {
     const surfaceReady = this.world.onGround || this.world.onLedge;
     const resting = s.activity === 'idle' || s.activity === 'loaf' || s.activity === 'groom';
     return (
+      !this.idleHibernate &&
       this.settings.roam &&
       !this.focusModeEnabled &&
       !this.working &&
@@ -604,6 +634,7 @@ export class Brain {
     this.typingWindow = null;
     this.caughtFish = false;
     this.manualSleep = false;
+    this.idleHibernate = false;
     this.commanded = false;
     this.exprOverride = null;
     this.pendingEat = false;
@@ -674,15 +705,59 @@ export class Brain {
     this.say(key, true);
   }
 
-  poke(zone: HitZone) {
+  poke(zone: HitZone, at?: Vec2) {
     const s = this.state;
     if (this.deskPlay.game) { this.go('idle'); return; }
+    this.idleHibernate = false;
     this.lastAttentionAt = s.time;
     const p = this.personality;
     if (zone === 'gum') {
       if (s.trick?.id === 'bubblegum' && s.trick.time < POP_AT) {
         s.trick.poppedAt = s.trick.time;
         this.commanded = true;
+      }
+      return;
+    }
+    if (zone === 'soul') {
+      if (s.trick?.id === 'soulOut' && s.trick.time < SNATCH_AT) {
+        s.trick.poppedAt = s.trick.time;
+        this.commanded = true;
+      }
+      return;
+    }
+    if (zone === 'lift') {
+      const trick = s.trick;
+      if (trick?.id === 'chinUp' && trick.poppedAt === undefined && trick.time >= STUCK_SPAN[0] && trick.time < STUCK_SPAN[1]) {
+        trick.poppedAt = trick.time;
+        this.commanded = true;
+        this.needs.affection = clamp(this.needs.affection + 4, 0, 100);
+      }
+      return;
+    }
+    if (zone === 'pin') {
+      const trick = s.trick;
+      if (trick?.id === 'airDry' && trick.poppedAt === undefined && trick.time >= DRY_SPAN[0] && trick.time < DRY_SPAN[1]) {
+        trick.poppedAt = trick.time;
+        trick.pin = (at?.x ?? 0) >= PET_X ? 1 : -1;
+        this.commanded = true;
+      }
+      return;
+    }
+    if (zone === 'nudge') {
+      if (s.trick?.id === 'tightrope' && s.trick.time < ROPE_SPAN[1]) {
+        this.rope?.nudge((at?.x ?? 0) >= PET_X ? 1 : -1);
+        this.sfx('tap', { intensity: 0.3 });
+      }
+      return;
+    }
+    if (zone === 'slip') {
+      const trick = s.trick;
+      if (trick?.id === 'hairballFortune' && (trick.redraws ?? 0) < MAX_REDRAWS) {
+        trick.redraws = (trick.redraws ?? 0) + 1;
+        trick.fortune = drawFortune(trick.fortune);
+        // 回到亮签的那一刻，留足时间看新的签。
+        trick.time = trick.redrawnAt = Math.min(trick.time, SHOW_AT);
+        this.sfx('sparkle', { intensity: 0.5 });
       }
       return;
     }
@@ -772,6 +847,7 @@ export class Brain {
 
   startDrag() {
     if (this.state.activity === 'dragged') return;
+    this.idleHibernate = false;
     this.go('dragged');
   }
 
@@ -851,7 +927,47 @@ export class Brain {
     this.manualSleep = true;
   }
 
+  /** 进猫窝睡觉。身边放不下就先走到宽敞的地方；窗沿也行，只要够宽。 */
+  nestNow(requested = true): boolean {
+    const s = this.state, w = this.world;
+    if (this.focusModeEnabled || this.playing || this.propsActive || this.idleHibernate || LOCKED.has(s.activity) || s.nest ||
+        s.activity === 'garden' || s.activity === 'heist' || w.peekOut || !(w.onGround || w.onLedge)) return false;
+    const { area } = w, ledge = w.onLedge ? w.ledge : null;
+    const lo = Math.max(area.x, ledge ? ledge.x : -Infinity) + NEST_ROOM;
+    const hi = Math.min(area.x + area.w, ledge ? ledge.x + ledge.w : Infinity) - NEST_ROOM;
+    if (lo > hi) return false;
+    const x = clamp(w.petScreenX, lo, hi);
+    this.nestAsked = requested;
+    if (Math.abs(x - w.petScreenX) > 10) {
+      if (!requested && !this.settings.roam) return false;
+      this.presetWalk = x;
+      this.afterWalk = 'nest';
+      this.seeking = false;
+      this.commanded = requested;
+      this.go('walk');
+      return true;
+    }
+    this.go('nest');
+    this.commanded = requested;
+    return true;
+  }
+
+  /** 换猫窝。正睡在窝里时直接在身下换掉。 */
+  setBed(bed: BedId) {
+    this.settings.bed = bed;
+    const nest = this.state.nest;
+    if (!nest || nest.bed === bed) return;
+    nest.bed = bed;
+    this.sfx('pop', { intensity: 0.5 });
+  }
+
+  /** 自己犯困了：一次睡窝里，一次随地打盹。 */
+  private dozeOff() {
+    if (this.working || this.world.onLedge || ++this.sleepTurns % 2 === 0 || !this.nestNow(false)) this.go('sleep');
+  }
+
   wake() {
+    this.idleHibernate = false;
     if (this.state.activity === 'sleep' || this.state.activity === 'loaf') this.wakeUp();
   }
 
@@ -891,6 +1007,7 @@ export class Brain {
       }
     }
     if (r.kind === 'cancelFishing') return;
+    if (this.idleHibernate) return;
     if (a === 'sleep' && r.kind !== 'waiting' && r.kind !== 'done') return;
     switch (r.kind) {
       case 'start': {
@@ -1026,7 +1143,7 @@ export class Brain {
   /** AI 陪写代码的打工统计：并入本周记录，新解锁的配饰当场宣布。 */
   recordAgentStats(delta: AgentStats) {
     const fresh = this.companion.recordAgent(delta);
-    if (this.focusModeEnabled || this.state.activity === 'sleep') return;
+    if (this.focusModeEnabled || this.idleHibernate || this.state.activity === 'sleep') return;
     for (const id of fresh) {
       const head = this.renderer.anchors.headTop;
       this.sfx('jingle');
@@ -1040,6 +1157,7 @@ export class Brain {
   canStartHelperVisit(): boolean {
     const s = this.state;
     return (
+      !this.idleHibernate &&
       !this.focusModeEnabled &&
       !this.playing &&
       !this.propsActive &&
@@ -1140,6 +1258,13 @@ export class Brain {
     }
     const strike = this.lastLaserStrike;
     if (strike) this.lastLaserStrike = { x: strike.x * ratio, y: strike.y * ratio };
+    // 光标的记录也换成新单位，免得被当成一次猛甩，或者打断蹭脸、吵醒睡着的猫。
+    this.cursorScreen = { x: this.cursorScreen.x * ratio, y: this.cursorScreen.y * ratio };
+    this.cursorVel.x *= ratio;
+    this.cursorVel.y *= ratio;
+    if (this.lastNuzzleSpot) { this.lastNuzzleSpot.x *= ratio; this.lastNuzzleSpot.y *= ratio; } // 与 visit.spot 是同一个对象
+    this.lastCursor = null;
+    this.stirPrev = null;
   }
 
   /** 毛线球：挂在光标下晃，甩出去或停手让它落下，猫会追着拍、扑、挑飞，最后缠成一团或抱着它趴下。 */
@@ -1265,6 +1390,7 @@ export class Brain {
     this.input = input;
     s.time += dt;
     s.activityTime += dt;
+    if (s.nest) s.nest.time += dt;
     this.recordTyping(input.text, input.enter, input.back);
     this.startleCooldown -= dt;
     this.companion.observe(Date.now(), input.keys > 0 || input.userIdle < 2);
@@ -1275,6 +1401,7 @@ export class Brain {
     if (input.cursorKnown) this.trackCursor(dt, hadCursor);
     // 恢复工作时停下的这个位置不算邀请，把光标重新递到脸边仍能蹭脸。
     if (workResumed) this.lastNuzzleSpot = { ...this.cursorScreen };
+    this.updateHibernation();
     if (s.activity === 'sleep' && !this.manualSleep && this.keepAwake && this.sleeperDisturbed) {
       this.wakeChain.length = 0;
       this.go('loaf');
@@ -1317,14 +1444,16 @@ export class Brain {
     this.checkPerchAway(dt);
     s.ledge = this.world.onLedge;
     s.windowSlip = this.world.windowSlip;
-    s.ledgeSurf = this.world.ledgeSurf;
+    // 抓着窗沿表演时，窗口晃动由动作自己接住，不再滑步。
+    this.world.gripped = s.trick != null && LEDGE_TRICKS.has(s.trick.id);
+    s.ledgeSurf = this.world.gripped ? null : this.world.ledgeSurf;
     s.ledgeHang = this.world.ledgeHang;
     s.airRighting = this.world.airRighting;
     if (s.airRighting) this.lastRightingProgress = Math.max(this.lastRightingProgress, s.airRighting.progress);
     else if (s.activity !== 'falling') this.lastRightingProgress = 0;
     this.surfSkidCd = Math.max(0, this.surfSkidCd - dt);
     if (s.ledgeSurf && (Math.abs(s.ledgeSurf.lean) > 0.32 || s.ledgeSurf.slip > 0.25)) {
-      if (s.activity === 'sleep' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'legLick' || s.activity === 'bellyUp' || s.activity === 'trick') {
+      if (s.activity === 'sleep' || s.activity === 'loaf' || s.activity === 'groom' || s.activity === 'legLick' || s.activity === 'bellyUp' || s.activity === 'trick' || s.activity === 'nest') {
         this.go('idle');
       }
       if (s.ledgeSurf.slip > 0.3) {
@@ -1343,25 +1472,25 @@ export class Brain {
       : s.activity === 'pounce' ? this.pounce.dur - s.activityTime : undefined;
     this.updateLeapPose(dt);
     s.peek = s.activity === 'peek' && (this.peekPhase === 'in' || this.peekPhase === 'watch' || this.peekPhase === 'retreat') ? this.peekSide : 0;
-    if (!this.focusModeEnabled && !this.cup && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing && !this.working &&
+    if (!this.idleHibernate && !this.focusModeEnabled && !this.cup && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing && !this.working &&
         this.settings.roam && this.settings.perch && s.time >= this.nextCupPrank) {
       this.nextCupPrank = s.time + rand(42, 78);
       if (chance(0.68)) this.cupPushNow();
     }
     // 坐在窗沿上闲着时，偶尔把鱼竿掏出来。
-    if (!this.focusModeEnabled && !this.fishingTrip && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
+    if (!this.idleHibernate && !this.focusModeEnabled && !this.fishingTrip && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
         !this.working && this.settings.roam && this.settings.perch && s.time >= this.nextFishing) {
       this.nextFishing = s.time + rand(70, 140);
       if (chance(0.55)) this.fishingNow();
     }
     // 无聊的时候，偶尔有个毛线球自己滚进来。
-    if (s.time >= this.nextYarnAt && !this.focusModeEnabled && !this.working && !this.playing && s.activity === 'idle' &&
+    if (!this.idleHibernate && s.time >= this.nextYarnAt && !this.focusModeEnabled && !this.working && !this.playing && s.activity === 'idle' &&
         this.world.onGround && this.settings.roam && !this.propsActive) {
       this.nextYarnAt = s.time + rand(150, 280);
       if (this.needs.fun < 55 && this.needs.energy > 40 && chance(0.5)) this.yarnRollIn();
     }
     // 站在窗沿上闲着时，偶尔会自己侍弄一下花圃。
-    if (!this.focusModeEnabled && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
+    if (!this.idleHibernate && !this.focusModeEnabled && s.activity === 'idle' && this.world.onLedge && this.world.perchIsForeground && !this.playing &&
         !this.working && this.settings.roam && this.settings.perch && s.time >= this.nextGardenAt) {
       this.nextGardenAt = s.time + rand(240, 420);
       if (this.garden.plants.length < 5 && chance(0.45)) this.gardenNow('plant');
@@ -1388,7 +1517,9 @@ export class Brain {
 
     let purr = 0;
     let warmth = 0;
-    if (s.headPet) purr = s.purring ? s.headPet.settle * (0.46 + 0.50 * s.headPet.rub) : 0;
+    if (this.idleHibernate) {
+      purr = 0;
+    } else if (s.headPet) purr = s.purring ? s.headPet.settle * (0.46 + 0.50 * s.headPet.rub) : 0;
     else if (s.activity === 'sleep' && this.blanket?.tucked) {
       // 盖着毯子：呼噜放轻、放慢、更闷，像从被窝里传出来
       purr = 0.55;
@@ -1447,6 +1578,8 @@ export class Brain {
       this.deskPlay.stop();
       s.deskGesture = null;
     }
+    // 醒来先在窝里坐起来打个哈欠；除此之外一换动作就离开窝。
+    if (s.nest && a !== 'nest' && a !== 'sleep' && !(a === 'yawn' && prev === 'sleep')) s.nest = undefined;
     if (a !== 'heist') this.heist = null;
     if (a !== 'hunt') this.butterflyWatch = false;
     if (a !== 'hunt' && a !== 'pounce') this.laserPounce = false;
@@ -1540,8 +1673,21 @@ export class Brain {
         this.blanket = null;
         this.duration = rand(60, 180);
         s.expression = 'asleep';
-        this.say('sleep');
+        this.nestPurr = 0;
+        if (s.nest) {
+          s.nest.phase = 'asleep';
+          s.nest.time = 0;
+        } else if (!this.idleHibernate) this.say('sleep');
         this.nextZ = 1;
+        break;
+      case 'nest':
+        s.nest = { bed: this.settings.bed ?? DEFAULT_BED, side: s.facing, phase: 'enter', time: 0 };
+        s.expression = 'happy';
+        s.doze = 0;
+        this.nestBeat = 0;
+        this.renderer.trigger('hop');
+        this.sfx('pop');
+        this.say('nest');
         break;
       case 'heist':
         this.duration = 999;
@@ -1568,6 +1714,10 @@ export class Brain {
         s.expression = 'happy';
         break;
       case 'yawn':
+        if (s.nest) {
+          s.nest.phase = 'wake';
+          s.nest.time = 0;
+        }
         this.duration = 1.9;
         s.expression = 'sleepy';
         break;
@@ -1749,6 +1899,10 @@ export class Brain {
   }
 
   private decide(startOuting = false) {
+    if (this.idleHibernate) {
+      this.go('sleep');
+      return;
+    }
     const p = this.personality;
     const n = this.needs;
     const h = new Date().getHours();
@@ -1803,8 +1957,12 @@ export class Brain {
     } else if (next === 'stay') {
       if (this.settings.roam && !this.gardenAnimating && this.state.time >= this.nextTrickAt &&
           this.world.onGround && n.energy > 35 && !cursorNear) {
-        const choices = (Object.keys(TRICKS) as TrickId[]).filter(id => id !== this.lastTrick);
-        if (this.trickNow(pick(choices), false)) return;
+        const free = (Object.keys(TRICKS) as TrickId[]).filter(id => id !== this.lastTrick && !ASKED_ONLY.has(id));
+        const ground = free.filter(id => !LEDGE_TRICKS.has(id));
+        const edge = onLedge && this.world.perchIsForeground ? free.filter(id => LEDGE_TRICKS.has(id)) : [];
+        // 站在窗沿上时，一半的机会玩只有窗沿上才能玩的。
+        if (edge.length && chance(0.5) && this.trickNow(pick(edge), false)) return;
+        if (this.trickNow(pick(ground), false)) return;
       }
       this.go('idle');
     } else if (next === 'seek') {
@@ -1829,6 +1987,8 @@ export class Brain {
     } else if (next === 'loaf' && this.world.onGround && !this.focusModeEnabled && !this.working && this.needs.affection >= 55 && ++this.loafTurns % 3 === 0) {
       // 不额外消耗随机数：高亲密时每第三次揣手趴卧翻过来露肚皮
       this.go('bellyUp');
+    } else if (next === 'sleep') {
+      this.dozeOff();
     } else if (next !== 'peekEdge' && next !== 'explore') {
       this.go(next);
     } else {
@@ -2003,6 +2163,8 @@ export class Brain {
       this.go('idle');
       return;
     }
+    // 转正坐好之前不计时，眼神、抬爪和收场都从坐定那一刻开始。
+    if (this.renderer.facingFront === false) this.state.activityTime = 0;
     const button = w.closeButton;
     const stance = this.closeStanceX(w);
     const near = Math.hypot(this.cursorScreen.x - button.x, this.cursorScreen.y - button.y) < 72;
@@ -2096,8 +2258,10 @@ export class Brain {
     // 窗口退到后台：鱼线会垂到别的窗口上，先收竿。
     if (!this.world.perchIsForeground) trip.cancel();
     const beforeX = this.world.petScreenX;
-    const event = trip.step(dt, this.world);
     const s = this.state;
+    // 侧身坐下还没转正时先不掏竿，浮漂不会挂在脚边。
+    const turning = trip.state.phase === 'ready' && trip.state.progress >= SETTLE_END * 0.55 && this.renderer.facingFront === false;
+    const event = turning ? undefined : trip.step(dt, this.world);
     const f = trip.state;
     s.fishing = f;
     s.facing = trip.facing;
@@ -2284,7 +2448,7 @@ export class Brain {
 
   /** 站着的窗口被切到后台超过 3 秒：跳到新的前台窗口上，或者跳下来 */
   private checkPerchAway(dt: number) {
-    if (!this.world.onLedge || this.working || !this.settings.roam || this.playing || LOCKED.has(this.state.activity)) {
+    if (this.idleHibernate || !this.world.onLedge || this.working || !this.settings.roam || this.playing || LOCKED.has(this.state.activity)) {
       this.awayT = 0;
       return;
     }
@@ -2404,6 +2568,32 @@ export class Brain {
     this.go('walk');
   }
 
+  /** 窝撑开、跳进去，左右踩几下，打个哈欠，蜷下去。时间点和画面共用 NEST。 */
+  private updateNest(dt: number) {
+    const s = this.state, n = s.nest;
+    if (!n) { this.go('idle'); return; }
+    const t = s.activityTime, at = (when: number) => t >= when && t - dt < when;
+    if (at(NEST.land)) {
+      this.sfx('land', { intensity: 0.12 });
+      this.fx.burst('dust', PET_X, GROUND_Y - 4, 4, 60);
+    }
+    const [k0, k1] = NEST.knead;
+    s.purring = t > k0 && t < NEST.curl[1];
+    this.blushTarget = t > k0 ? 0.32 : 0;
+    if (t > k0 && t < k1 && Math.floor((t - k0) / NEST.beat) >= this.nestBeat) {
+      this.nestBeat++;
+      this.sfx('step', { intensity: 0.35 });
+    }
+    if (at(k1 - 0.3)) this.fx.emit('heart', this.renderer.anchors.headTop.x + 22, this.renderer.anchors.headTop.y + 18);
+    if (at(NEST.yawn[0] + 0.3)) this.sfx('yawn');
+    s.expression = t >= NEST.shut ? 'asleep' : t >= NEST.yawn[0] ? 'sleepy' : t >= k0 ? 'blissful' : 'happy';
+    if (t >= NEST.asleep) {
+      const asked = this.nestAsked;
+      this.go('sleep');
+      this.manualSleep = asked;
+    }
+  }
+
   private wakeUp() {
     this.say('wake');
     this.wakeChain = ['stretch'];
@@ -2517,7 +2707,8 @@ export class Brain {
         const ease = this.seeking ? 1 : clamp(dist / 72, 0.14, 1);
         const speed = this.walkPause > 0 ? 0 : cruise * ease;
         // 刚从坐姿起步：先侧过身、站起来，再迈第一步。
-        const rising = (this.renderer.sitting ?? 0) > 0;
+        // 后腿快撑直时就顺势迈步，不用站定再重新起步。
+        const rising = (this.renderer.sitting ?? 0) > 0.25;
         if (rising) this.duration += dt;
         const atRest = rising || (s.walkStretch !== undefined && s.walkStretch >= 0);
         const dampRate = this.walkPause > 0 ? 6 : (!this.seeking && dist < 48) ? 6.5 : 3.5;
@@ -2566,6 +2757,8 @@ export class Brain {
           if (after === 'cupPush' && arrived && this.cupPushNow()) break;
           if (after === 'garden' && arrived && this.gardenNow(this.afterWalkGarden) === 'ok') break;
           if (after === 'fishing' && arrived && this.fishingNow()) break;
+          if (after === 'trick' && arrived && this.trickNow(this.afterWalkTrick)) break;
+          if (after === 'nest' && (arrived || edge.blocked) && this.nestNow(this.nestAsked)) break;
           this.go('idle');
         }
         break;
@@ -2573,24 +2766,37 @@ export class Brain {
       case 'loaf':
         s.expression = this.working ? 'attentive' : 'smug';
         if (t > this.duration) {
-          if (!this.keepAwake && this.needs.energy < 55 && chance(0.6)) this.go('sleep');
+          if (!this.keepAwake && this.needs.energy < 55 && chance(0.6)) this.dozeOff();
           else this.go('idle');
         }
         break;
+      case 'nest':
+        this.updateNest(dt);
+        break;
       case 'sleep':
-        this.nextDream -= dt;
-        if (this.nextDream <= 0 && !this.sleepStir && !this.input.pointerDown) {
-          this.nextDream = rand(13, 29);
-          this.renderer.trigger('dream');
+        if (s.nest) {
+          // 在窝里被轻轻摸，不醒，只是呼噜起来。
+          this.nestPurr = Math.max(0, this.nestPurr - dt);
+          s.purring = this.nestPurr > 0 && !this.idleHibernate;
+          this.blushTarget = s.purring ? 0.42 : 0.14;
+        }
+        if (!this.idleHibernate) {
+          this.nextDream -= dt;
+          if (this.nextDream <= 0 && !this.sleepStir && !this.input.pointerDown) {
+            this.nextDream = rand(13, 29);
+            // 窝里睡久了会翻个身，换一边搭下巴。
+            if (s.nest && ++this.dreamTurns % 2 === 0) s.nest.side = s.nest.side > 0 ? -1 : 1;
+            else this.renderer.trigger('dream');
+          }
         }
         this.nextZ -= dt;
         if (this.nextZ <= 0 && !this.working) {
-          this.nextZ = rand(2.6, 3.9);
+          this.nextZ = this.idleHibernate ? rand(4.5, 6.5) : rand(2.6, 3.9);
           this.fx.emit('zzz', head.x + 26, head.y + 16);
-          this.sfx('snore');
+          if (!this.idleHibernate) this.sfx('snore');
         }
-        // 盖着毯子睡得更久
-        if (!this.keepAwake && this.needs.energy >= 98 && t > this.duration * (this.blanket?.tucked ? 1 : 0.3)) this.wakeUp();
+        // 盖着毯子睡得更久；静默休眠期间不自己醒来
+        if (!this.keepAwake && !this.idleHibernate && this.needs.energy >= 98 && t > this.duration * (this.blanket?.tucked ? 1 : 0.3)) this.wakeUp();
         break;
       case 'legLick':
         this.updateLegLick(dt);
@@ -2679,7 +2885,7 @@ export class Brain {
         if (this.laser.on) this.updateLaserChase(dt);
         else if (this.fish) this.updateFishChase(dt);
         else if (this.yarn) this.updateYarnChase(dt);
-        else this.go('idle');
+        else if (!this.hop) this.go('idle');
         break;
       case 'hunt': {
         if (this.butterflyWatch) {
@@ -2932,7 +3138,7 @@ export class Brain {
     const head = this.renderer.anchors.headTop;
     this.go('falling');
     this.perchCooldown = Math.max(this.perchCooldown, 40);
-    this.knocked = { reason, quiet: reason === 'launch' ? false : this.working && reason !== 'shake' };
+    this.knocked = { reason, quiet: this.idleHibernate || (reason === 'launch' ? false : this.working && reason !== 'shake') };
     if (this.knocked.quiet) return;
     if (reason === 'launch') {
       this.sfx('jump');
@@ -2956,6 +3162,13 @@ export class Brain {
   }
 
   private onLand(impact: number, ledge: boolean) {
+    if (this.idleHibernate) {
+      this.leapPlan = null;
+      this.closeThreat = null;
+      this.renderer.trigger('land');
+      this.go('idle');
+      return;
+    }
     if (this.state.activity === 'leap' && this.leapPlan?.closeThreat) {
       const target = this.closeThreatWindow();
       this.renderer.trigger('land');
@@ -3002,6 +3215,19 @@ export class Brain {
       if (ledge) {
         this.perchCooldown = rand(60, 150);
         if (this.gardenNow(kind) !== 'ok') this.say('perchUp');
+      }
+      return;
+    }
+    if (this.state.activity === 'leap' && this.leapPlan?.trick) {
+      const id = this.leapPlan.trick;
+      this.renderer.trigger('land');
+      this.sfx('land', { intensity: 0.3 });
+      this.fx.burst('dust', PET_X, GROUND_Y - 2, 4, 50);
+      this.leapPlan = null;
+      this.go('idle');
+      if (ledge) {
+        this.perchCooldown = rand(60, 150);
+        if (!this.trickNow(id)) this.say('perchUp');
       }
       return;
     }
@@ -3074,8 +3300,10 @@ export class Brain {
     if (a === 'sleep') n.energy += 0.4 * dt;
     else if (a === 'loaf' && this.working) n.energy += Math.min(Math.max(0, 65 - n.energy), 0.12 * dt);
     else n.energy -= (a === 'typing' ? 0.012 : 0.022) * dt;
-    n.fun -= 0.03 * dt;
-    n.affection -= 0.02 * dt;
+    if (!this.idleHibernate) {
+      n.fun -= 0.03 * dt;
+      n.affection -= 0.02 * dt;
+    }
     n.energy = clamp(n.energy, 0, 100);
     n.fun = clamp(n.fun, 0, 100);
     n.affection = clamp(n.affection, 0, 100);
@@ -3091,6 +3319,21 @@ export class Brain {
     const dy = this.lastCursor ? c.y - this.lastCursor.y : 0;
     this.lastCursor = input.cursorKnown ? { ...c } : null;
     this.strokeAcc *= Math.exp(-1.6 * dt);
+    if (a === 'sleep' && s.nest) {
+      const stroke = Math.hypot(dx, dy);
+      if (!input.pointerDown && input.cursorKnown && (input.hover === 'head' || input.hover === 'body') && stroke < 80) this.strokeAcc += stroke;
+      if (this.strokeAcc > 130) {
+        this.strokeAcc = 0;
+        if (this.nestPurr <= 0) {
+          this.renderer.trigger('earTwitch');
+          this.fx.emit('heart', this.renderer.anchors.headTop.x + rand(-18, 18), this.renderer.anchors.headTop.y + 14);
+        }
+        this.nestPurr = 3.2;
+        this.lastAttentionAt = s.time;
+        this.needs.affection = clamp(this.needs.affection + 1.5, 0, 100);
+      }
+      return;
+    }
     if (input.pointerDown || this.playing || !this.world.onGround || (a === 'sleep' && this.blanket) ||
         LOCKED.has(a) || a === 'angry' || a === 'nuzzle' || (a === 'sulk' && s.activityTime < 2.5)) {
       this.crownDwell = 0;
@@ -3514,7 +3757,8 @@ export class Brain {
       r.v = 0;
       r.skidding = false;
     }
-    if (!r.skidding && Math.abs(r.v) > 15) s.facing = r.v > 0 ? 1 : -1;
+    // 腾空时不翻面；只差半步时往后挪一下，不为它掉头又转回来
+    if (!r.skidding && !this.hop && Math.abs(r.v) > 15 && (Math.sign(r.v) === s.facing || Math.abs(dx) > 10)) s.facing = r.v > 0 ? 1 : -1;
     s.moveSpeed = r.v;
     s.skid = r.skidding ? 1 : 0;
     // 急刹扬起尘土
@@ -3675,6 +3919,7 @@ export class Brain {
       this.runToward(px + Math.sign(distance) * approach, 600, dt);
       // 时机到了：凌空一跃
       if (!this.hop && atMouth && f.vy > 0 && atMouth.t < 0.34 && atMouth.t > 0.1 && Math.abs(atMouth.x - px) < 60) {
+        if (Math.abs(atMouth.x - px) > 2) s.facing = atMouth.x > px ? 1 : -1;
         this.startHop(70);
       }
       // 嘴碰到鱼 = 接住
@@ -3738,8 +3983,30 @@ export class Brain {
     this.feedGarden(liveRate * live + GROW.away * (wall - live));
   }
 
+  get season(): Season {
+    return this.garden.season;
+  }
+
+  /** 菜单里选季节：立刻换上 */
+  setSeason(setting: SeasonSetting) {
+    this.settings.season = setting;
+    this.updateSeason();
+  }
+
+  /** 按日期或菜单里的选择换季。改了设置立刻换，平时每分钟看一次日期。 */
+  private updateSeason() {
+    const now = Date.now();
+    const setting = this.settings.season;
+    if (setting === this.seasonWas && now < this.seasonCheckAt) return;
+    this.seasonWas = setting;
+    this.seasonCheckAt = now + 60_000;
+    const { season, festival } = resolveSeason(setting, new Date(now));
+    this.garden.setSeason(season, festival);
+  }
+
   /** awaySeconds：上次存档到现在过了多久。程序没开的这段时间，花也按「不在身边」的速度长着。 */
   restoreGarden(save?: Partial<GardenSave>, awaySeconds = 0) {
+    this.updateSeason();
     this.garden.restore(save);
     if (awaySeconds > 0) this.feedGarden(GROW.away * Math.min(awaySeconds, 7 * 86400));
     // 已经长好的部分直接显示，不用打开时再慢慢补长一遍
@@ -3799,12 +4066,13 @@ export class Brain {
    * 菜单里的「种花 / 浇水 / 摘一朵」。猫不在花圃那扇窗上时先跳上去。
    * 返回 ok，或者做不了的原因（面板据此给出提示）。
    */
-  gardenNow(kind: 'plant' | 'water' | 'pick'): 'ok' | 'busy' | 'noWindow' | 'cramped' | 'full' | 'empty' | 'noBloom' | 'watered' {
+  gardenNow(kind: 'plant' | 'water' | 'pick'): 'ok' | 'busy' | 'noWindow' | 'cramped' | 'full' | 'empty' | 'noBloom' | 'noPick' | 'watered' {
     const a = this.state.activity;
     if (this.focusModeEnabled || this.playing || LOCKED.has(a) || a === 'sleep' || a === 'garden') return 'busy';
     const g = this.garden;
     if (kind !== 'plant' && !g.plants.length) return 'empty';
     if (kind === 'pick' && !g.blooms) return 'noBloom';
+    if (kind === 'pick' && !g.plants.some((p) => g.canPick(p))) return 'noPick';
     if (kind === 'water' && Date.now() - g.wateredAt < GROW.waterCooldown) return 'watered';
     const w = this.world;
     const ledge = w.onLedge && w.ledge && w.perchable(w.ledge) ? w.ledge : null;
@@ -3841,16 +4109,29 @@ export class Brain {
     return 'ok';
   }
 
-  /** 菜单里的「清扫」：把窗沿上的花化作花瓣雨收起 */
-  gardenClear(): 'ok' | 'busy' | 'empty' {
+  /**
+   * 菜单里的「清扫」：秋冬先把积雪、落叶扫下窗沿（swept），种着的东西不动；
+   * 窗沿上没有积着东西时，才把花化作花瓣雨收起。
+   */
+  gardenClear(): 'ok' | 'busy' | 'empty' | 'swept' {
     const a = this.state.activity;
     if (this.focusModeEnabled || this.playing || LOCKED.has(a) || a === 'sleep' || a === 'garden') return 'busy';
+    if (this.garden.sweep(this.world.petScreenX)) {
+      this.renderer.trigger('tailFlick');
+      this.sweepFlicks = [0.32, 0.64];
+      this.sfx('swat', { intensity: 0.4 });
+      this.flashExpr('happy', 1.4);
+      return 'swept';
+    }
     if (!this.garden.clear()) return 'empty';
     this.renderer.trigger('tailFlick');
     this.sfx('swat', { intensity: 0.35 });
     this.flashExpr('happy', 1.2);
     return 'ok';
   }
+
+  /** 扫雪时尾巴还要再甩几下（倒计时，秒） */
+  private sweepFlicks: number[] = [];
 
   private startGardenJob(kind: 'plant' | 'water' | 'pick', win: WinInfo): 'ok' | 'full' | 'cramped' | 'noBloom' {
     const g = this.garden;
@@ -3869,7 +4150,7 @@ export class Brain {
       g.bind(win.hwnd);
       u = slot;
     } else {
-      const eligible = g.plants.filter(p => kind === 'water' || p.growth >= BLOOM);
+      const eligible = g.plants.filter(p => kind === 'water' || g.canPick(p));
       if (!eligible.length) return 'noBloom';
       const targets = eligible.filter(p => {
         const x = g.plantX(p, win);
@@ -3921,6 +4202,16 @@ export class Brain {
     const face = () => { s.facing = spot >= w.petScreenX ? 1 : -1; };
     const next = (stage: GardenJobStage) => { J.stage = stage; J.t = 0; J.beat = 0; };
     s.lookAt = { x: local.x, y: local.y - 8 };
+    // 走到花边先转正坐好，再刨土、招云、摘花。
+    if (J.stage !== 'walk' && !J.settled) {
+      if (this.renderer.facingFront === false && (J.wait = (J.wait ?? 0) + dt) < 1.6) {
+        s.moveSpeed = 0;
+        face();
+        J.t = 0;
+        return;
+      }
+      J.settled = true;
+    }
     switch (J.stage) {
       case 'walk': {
         s.expression = 'curious';
@@ -3945,7 +4236,7 @@ export class Brain {
             this.renderer.swat(local.x - s.facing * 4, GROUND_Y - 4);
             this.sfx('tap', { intensity: 0.4 });
             for (let i = 0; i < 4; i++) {
-              this.fx.emit('dust', local.x + rand(-5, 5), GROUND_Y - 3, { color: 'rgba(150,110,70,0.9)', vx: -s.facing * rand(20, 60), vy: -rand(40, 80), gravity: 260, size: 3 });
+              this.fx.emit('dust', local.x + rand(-5, 5), GROUND_Y - 3, { color: g.season === 'winter' ? 'rgba(236,245,255,0.95)' : 'rgba(150,110,70,0.9)', vx: -s.facing * rand(20, 60), vy: -rand(40, 80), gravity: 260, size: 3 });
             }
           }
         }
@@ -3999,7 +4290,7 @@ export class Brain {
             J.drip = (J.drip ?? 0) - dt;
             if (J.drip <= 0) {
               J.drip = 0.065;
-              g.rainDrop(cloudX, cy + 4, 9, 1);
+              g.pour(cloudX, cy + 4, 9, 1);
             }
           }
           if (J.t > dur) {
@@ -4035,7 +4326,13 @@ export class Brain {
         }
         if (J.beat === 2 && J.t >= 1.25) {
           J.beat = 3;
-          this.renderer.trigger('headTilt');
+          if (g.season === 'summer') {
+            // 雷阵雨：云里亮一下，猫耳朵一抖，装作没被吓到
+            g.lightning();
+            this.renderer.trigger('earTwitch');
+            this.flashExpr('surprised', 0.5);
+            this.sfx('clatter', { intensity: 0.12 });
+          } else this.renderer.trigger('headTilt');
         }
         if (J.beat === 3 && J.t >= 2.2) {
           J.beat = 4;
@@ -4059,7 +4356,7 @@ export class Brain {
           J.drip = (J.drip ?? 0) - dt;
           if (J.drip <= 0) {
             J.drip = 0.055;
-            g.rainDrop(cloudX, cy + 4, 18, 2);
+            g.pour(cloudX, cy + 4, 18, 2);
           }
           const targetFed = GROW.water * clamp((J.t - 0.28) / 1.92, 0, 1);
           const delta = targetFed - (J.watered ?? 0);
@@ -4092,7 +4389,7 @@ export class Brain {
         if (J.t > 0.35 && J.beat === 1) {
           J.beat = 2;
           this.renderer.trigger('tailFlick');
-          if (!this.settings.muteChat) this.say('gardenPlant', true);
+          if (!this.settings.muteChat) this.say(g.season === 'winter' ? 'snowPlant' : g.season === 'autumn' ? 'autumnPlant' : 'gardenPlant', true);
         }
         if (J.t > 1.1) {
           this.gardenJob = null;
@@ -4131,7 +4428,7 @@ export class Brain {
         if (J.beat === 2 && J.t > 0.8) {
           J.beat = 3;
           this.renderer.trigger('headTilt');
-          if (!this.settings.muteChat) this.say('gardenPick', true);
+          if (!this.settings.muteChat) this.say(g.season === 'winter' ? 'snowPick' : g.season === 'autumn' ? 'autumnPick' : 'gardenPick', true);
         }
         if (J.t > 1.6) {
           this.gardenJob = null;
@@ -4153,8 +4450,8 @@ export class Brain {
       if (g.host === null || !g.rect) g.bind(win.hwnd);
       const u = g.freeSlot(win, win.x + win.w / 2);
       if (u !== null) {
-        g.addPlant(this.flowerSpecies, u, 3);
-        this.companion.recordBloom(this.flowerSpecies);
+        const planted = g.addPlant(this.flowerSpecies, u, 3);
+        this.companion.recordBloom(g.nameOf(planted));
         g.sparkle(win.x + u * win.w, win.y - 20, 6);
         bloomed = true;
       }
@@ -4170,9 +4467,19 @@ export class Brain {
     const w = this.world;
     const a = s.activity;
     const onHost = w.onLedge && !!w.ledge && w.ledge.hwnd === g.host;
+    this.updateSeason();
+    if (this.sweepFlicks.length) {
+      this.sweepFlicks = this.sweepFlicks.map((t) => t - dt);
+      if (this.sweepFlicks[0] <= 0) {
+        this.sweepFlicks.shift();
+        this.renderer.trigger('tailFlick');
+        this.sfx('swat', { intensity: 0.3 });
+      }
+    }
     const ev = g.update(dt, {
       world: w,
-      cat: { x: w.petScreenX, speed: s.moveSpeed, onHost, asleep: a === 'sleep' },
+      cat: { x: w.petScreenX, speed: s.moveSpeed, onHost, asleep: a === 'sleep', resting: a === 'idle' || a === 'loaf' || a === 'groom' || a === 'typing', hanging: w.hanging || (!!s.trick && dangling(s.trick)) },
+      calm: this.idleHibernate || this.focusModeEnabled,
       cursor: this.input.cursorKnown ? this.cursorScreen : null,
       cursorVel: this.cursorVel,
     });
@@ -4226,7 +4533,7 @@ export class Brain {
       const near = g.plants.find((p) => p.growth >= BLOOM && Math.abs(g.plantX(p) - w.petScreenX) < 46);
       if (near) {
         const dir: 1 | -1 = g.plantX(near) >= w.petScreenX ? 1 : -1;
-        this.flowerSniff = { t: 0, dir, catnip: near.species === 'foxtail' };
+        this.flowerSniff = { t: 0, dir, catnip: g.nameOf(near) === 'foxtail' };
       }
     }
   }
@@ -4263,6 +4570,7 @@ export class Brain {
 
   /** 每帧：鼠标停够了、猫闲着，偶尔起贼心 */
   private considerHeist() {
+    if (this.idleHibernate) return;
     const s = this.state;
     if (s.time < this.nextHeistAt || this.heist || this.heistFake) return;
     const a = s.activity;
@@ -4543,7 +4851,7 @@ export class Brain {
   private canOfferPlay() {
     const a = this.state.activity;
     return (a === 'idle' || a === 'loaf' || a === 'groom' || a === 'petted') &&
-      !this.focusModeEnabled && !this.propsActive && !this.playing &&
+      !this.focusModeEnabled && !this.idleHibernate && !this.propsActive && !this.playing &&
       this.world.onGround && !this.world.peekOut && !this.world.inFlight;
   }
 
@@ -4570,27 +4878,125 @@ export class Brain {
 
   trickNow(id: TrickId, requested = true): boolean {
     const s = this.state;
-    if (this.focusModeEnabled || this.playing || this.propsActive ||
+    if (this.focusModeEnabled || this.playing || this.propsActive || this.idleHibernate ||
         LOCKED.has(s.activity) || s.activity === 'sleep' || s.activity === 'garden' ||
         this.world.peekOut || !(this.world.onGround || this.world.onLedge)) return false;
+    if (LEDGE_TRICKS.has(id)) {
+      const reach = this.reachLedge(id, requested);
+      if (reach !== 'here') return reach === 'moving';
+    }
     this.go('trick');
     this.commanded = requested;
     this.lastTrick = id;
     this.nextTrickAt = s.time + rand(80, 140);
     const { area, petScreenX, petScreenY } = this.world;
-    if (id === 'starMagic' || id === 'bubblegum') {
+    if (id !== 'knead' && id !== 'groove') {
       if (petScreenX - area.x < 114) s.facing = 1;
       else if (area.x + area.w - petScreenX < 114) s.facing = -1;
     }
-    s.trick = { id, time: 0, headroom: petScreenY - area.y };
+    // 桌面坐标已经按宠物大小换算过，和舞台像素是同一把尺子。
+    const wall = Math.min(petScreenX - area.x, area.x + area.w - petScreenX);
+    s.trick = { id, time: 0, headroom: petScreenY - area.y, wall };
+    if (id === 'tableFlip') {
+      // 桌子要落在脚下这块地方，窗沿不够宽时朝宽的一边掀。
+      const [lo, hi] = this.world.localWalkSpan;
+      const left = petScreenX - lo + 34, right = hi + 34 - petScreenX;
+      if ((s.facing > 0 ? right : left) < 114) s.facing = right >= left ? 1 : -1;
+      s.trick.room = s.facing > 0 ? right : left;
+    }
+    if (id === 'hairballFortune') s.trick.fortune = drawFortune();
+    this.rope = id === 'tightrope' ? new Balance(!requested) : null;
+    this.hangSwing = id === 'airDry' ? new Pendulum() : null;
+    this.ledgeSeen = this.world.ledgeTravel;
+    if (id === 'tightrope') {
+      const [lo, hi] = this.world.localWalkSpan;
+      s.facing = hi - petScreenX >= petScreenX - lo ? 1 : -1;
+      Object.assign(s.trick, { sway: 0, step: 0, heading: s.facing });
+    }
     return true;
+  }
+
+  /** 窗沿动作要整只猫都在窗沿和屏幕里，身子垂下去也不会伸到屏幕外。 */
+  private ledgeSpot(w: WinInfo, preferred: number): number | null {
+    const near = this.world.visiblePerchX(w, clamp(preferred, w.x + LEDGE_ROOM.side, w.x + w.w - LEDGE_ROOM.side));
+    if (near === null || w.h < LEDGE_ROOM.below) return null;
+    const area = this.world.monitors[this.world.monitorIndexAt(near, w.y)];
+    if (area.y + area.h - w.y < LEDGE_ROOM.below) return null;
+    const lo = Math.max(w.x, area.x) + LEDGE_ROOM.side, hi = Math.min(w.x + w.w, area.x + area.w) - LEDGE_ROOM.side;
+    return lo <= hi ? clamp(near, lo, hi) : null;
+  }
+
+  /** 先到窗沿上合适的位置：已经站好了是 here，正在走过去或跳上去是 moving。 */
+  private reachLedge(id: TrickId, requested: boolean): 'here' | 'moving' | 'no' {
+    const w = this.world, px = w.petScreenX;
+    const walkTo = (x: number): 'moving' => {
+      this.presetWalk = x;
+      this.afterWalk = 'trick';
+      this.afterWalkTrick = id;
+      this.seeking = false;
+      this.commanded = true;
+      this.go('walk');
+      return 'moving';
+    };
+    if (w.onLedge && w.ledge) {
+      const x = this.ledgeSpot(w.ledge, px);
+      if (x === null) return 'no';
+      if (Math.abs(x - px) < 16) return 'here';
+      return requested ? walkTo(x) : 'no';
+    }
+    const target = w.perchCandidate();
+    if (!requested || !target) return 'no';
+    const x = this.ledgeSpot(target, px);
+    if (x === null) return 'no';
+    if (Math.abs(x - px) > 420) {
+      const a = w.area, approach = clamp(x, a.x + 60, a.x + a.w - 60);
+      return Math.abs(approach - px) < 8 ? 'no' : walkTo(approach);
+    }
+    this.leapPlan = { x, target, trick: id };
+    this.commanded = true;
+    this.go('prepLeap');
+    return 'moving';
+  }
+
+  /** 窗口横移带动身体：晾着时荡起来，走钢丝时脚下跟着挪。 */
+  private updateLedgeTrick(trick: NonNullable<PetState['trick']>, dt: number) {
+    const moved = this.world.ledgeTravel - this.ledgeSeen;
+    this.ledgeSeen = this.world.ledgeTravel;
+    if (this.hangSwing) {
+      this.hangSwing.shift(moved);
+      this.hangSwing.step(dt);
+      trick.sway = this.hangSwing.angle;
+    }
+    if (!this.rope || trick.time < ROPE_SPAN[0]) return;
+    if (trick.time >= ROPE_SPAN[1]) {
+      if (trick.fellAt === undefined) trick.sway = (trick.sway ?? 0) * Math.exp(-6 * dt);
+      return;
+    }
+    this.rope.shift(moved);
+    this.rope.step(dt);
+    trick.sway = this.rope.angle;
+    if (this.rope.toppled) {
+      trick.fellAt = trick.time;
+      trick.time = ROPE_SPAN[1];
+      this.sfx('skid');
+      this.sfx('yowl', { intensity: 0.4 });
+      return;
+    }
+    // 歪得厉害时先顾着站稳，不迈步。走到头就换个方向。
+    const [lo, hi] = this.world.localWalkSpan;
+    const px = this.world.petScreenX, pad = LEDGE_ROOM.side - 34;
+    if ((trick.heading === 1 && px >= hi - pad) || (trick.heading === -1 && px <= lo + pad)) trick.heading = trick.heading === 1 ? -1 : 1;
+    const pace = 24 * clamp(1.5 - Math.abs(this.rope.angle) * 4, 0, 1) * clamp((ROPE_SPAN[1] - trick.time) * 3, 0, 1);
+    const before = trick.step ?? 0;
+    trick.step = before + Math.abs(this.world.moveX((trick.heading ?? 1) * pace * dt)) / ROPE_STRIDE;
+    if (this.commanded && Math.floor(before * 2) !== Math.floor(trick.step * 2)) this.sfx('tap', { intensity: 0.12 });
   }
 
   private updateTrick(dt: number) {
     const s = this.state, trick = s.trick;
     const play = this.deskPlay;
     if (play.game) {
-      if (this.input.keys || this.focusModeEnabled || this.propsActive ||
+      if (this.input.keys || this.focusModeEnabled || this.propsActive || this.idleHibernate ||
           !play.step(dt, this.input.cursor, this.input.cursorKnown)) {
         this.cancelDeskPlay();
         return;
@@ -4610,16 +5016,24 @@ export class Brain {
       }
       return;
     }
-    if (!trick || (!this.commanded && this.working)) {
+    if (!trick || (!this.commanded && this.working) || (LEDGE_TRICKS.has(trick.id) && !this.world.onLedge)) {
       this.go('idle');
       return;
     }
     // 让侧身收脚、洗脸放爪和菜单收起都先完成。
     if (!trick.time && (s.activityTime < 0.22 || (this.renderer.poseInMotion && s.activityTime < 1.4))) return;
     const routine = TRICKS[trick.id];
-    const prev = trick.time;
-    trick.time = Math.max(trick.time + dt, trick.poppedAt === undefined ? 0 : POP_AT);
-    s.expression = routine.expression(trick.time);
+    const poked = trick.poppedAt === undefined ? 0 : POKED_TO[trick.id] ?? 0;
+    // 被戳时跳过的那几声不补，从接上的那一刻开始响。
+    const prev = Math.max(trick.time, poked - 1e-6);
+    trick.time = Math.max(trick.time + dt, poked);
+    if (LEDGE_TRICKS.has(trick.id)) this.updateLedgeTrick(trick, dt);
+    if (trick.id === 'tightrope' && trick.fellAt === undefined && prev < ROPE_SPAN[1] && trick.time >= ROPE_SPAN[1] && this.commanded) {
+      this.sfx('sparkle', { intensity: 0.5 });
+      this.sfx('happy');
+      this.needs.fun = clamp(this.needs.fun + 10, 0, 100);
+    }
+    s.expression = routine.expression(trick.time, trick);
     this.blushTarget = s.expression === 'happy' || s.expression === 'blissful' ? 0.6 : 0;
     if (this.commanded) {
       for (const [at, sound, intensity] of routine.sounds) {
@@ -4965,9 +5379,9 @@ export class Brain {
       }
     } else {
       B.cover = damp(B.cover, 1, 5, dt);
-      // 盖好之后：脸颊微红，呼噜里带一点满足的轻颤
+      // 盖好之后：脸颊微红，呼噜里带一点满足的轻颤（静默休眠期间保持安静）
       this.blushTarget = 0.32;
-      s.purring = true;
+      s.purring = !this.idleHibernate;
     }
     s.blanket = { cover: B.cover, color: B.color, tucked: B.tucked };
   }
@@ -5463,7 +5877,7 @@ export class Brain {
   /** 鼠标在身边猛甩会把它吓一跳 */
   private detectStartle() {
     const a = this.state.activity;
-    if (this.working || this.startleCooldown > 0) return;
+    if (this.idleHibernate || this.working || this.startleCooldown > 0) return;
     if (!(a === 'idle' || a === 'loaf' || a === 'groom' || a === 'walk')) return;
     if (this.input.cursorSpeed > 3200 && this.cursorDistance() < 160) this.go('startled');
   }
@@ -5586,6 +6000,7 @@ export class Brain {
   // ───────────────────────────── 工具 ─────────────────────────────
 
   private say(key: LineKey, priority = false) {
+    if (this.idleHibernate) return;
     if (!priority && this.working) return;
     if (!priority && this.state.time - this.lastSpeakAt < 6) return;
     if (this.settings.muteChat && !priority) return;
@@ -5600,7 +6015,52 @@ export class Brain {
   }
 
   private sfx(key: SoundKey, opts?: PlayOptions) {
-    if (this.settings.sound) this.voice.play(key, opts);
+    if (this.settings.sound && !this.idleHibernate) this.voice.play(key, opts);
+  }
+
+  /** 电脑长时间未操作时，是否处于静默休眠状态 */
+  get hibernating() {
+    return this.idleHibernate;
+  }
+
+  /** 电脑超过 1 小时未动则进入静默休眠：不走动、不出声、不自己醒来；有输入后恢复 */
+  private updateHibernation() {
+    const s = this.state;
+    const shouldHibernate = this.input.userIdle >= HIBERNATE_IDLE;
+    if (!shouldHibernate) {
+      if (!this.idleHibernate) return;
+      this.idleHibernate = false;
+      if (s.activity === 'sleep' && !this.manualSleep) {
+        this.wakeChain.length = 0;
+        if (this.working) this.go('loaf');
+        else this.wakeUp();
+      }
+      return;
+    }
+    this.idleHibernate = true;
+    if (s.activity === 'sleep') return;
+    if (this.world.peekOut > 0 && !this.insideScreen()) {
+      if (s.activity === 'peek') this.leavePeek();
+      return;
+    }
+    if (s.activity === 'falling' || s.activity === 'leap' || s.activity === 'pounce' ||
+        s.activity === 'dragged' || s.activity === 'ledgeHang' || s.airborne > 0 ||
+        (!this.world.onGround && !this.world.onLedge)) return;
+    this.fish = null;
+    this.dropYarn();
+    this.laser.on = false;
+    this.laserPounce = false;
+    this.lastLaserStrike = null;
+    this.heistFake = null;
+    this.agentFishHold = false;
+    this.agentTypeT = 0;
+    this.pendingEat = false;
+    this.doubleJoy = false;
+    this.hop = null;
+    this.wakeChain.length = 0;
+    this.bubble.hide();
+    this.voice.setLoop('purr', 0);
+    this.go('sleep');
   }
 
   /** 你正在工作（且开启了"工作时安静"） */

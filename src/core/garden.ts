@@ -1,6 +1,8 @@
 import type { Vec2 } from '../pets/types';
-import type { GardenCloudState, GardenOverlayState, GardenVineState, Rect, WinInfo } from '../platform/types';
-import { clamp, damp, rand } from './math';
+import type { GardenCloudState, GardenOverlayState, GardenParticleKind, GardenVineState, Rect, WinInfo } from '../platform/types';
+import { COVER_CELL, COVER_PX, LedgeCover, type CoverPiece } from './ledge-cover';
+import { clamp, damp, lerp, rand } from './math';
+import { hasCover, LOOK_META, lookHeight, lookOf, lookSway, pickable, type Festival, type PlantLook, type Season } from './season';
 import type { World } from './world';
 
 /**
@@ -11,6 +13,8 @@ import type { World } from './world';
  *
  * 每株花草只有一个角度弹簧：猫走过时被拨弯、拖动窗口时随加速度后仰、光标扫过时点头飘花瓣，
  * 停下后自己晃稳。没有任何东西在动时不需要逐帧重画。
+ *
+ * 窗沿随季节换装（见 season.ts）：植株存档不变，秋冬换一副样子；秋天积落叶，冬天积雪（见 ledge-cover.ts）。
  */
 
 export type FlowerSpecies =
@@ -87,10 +91,28 @@ const DANDELION_REGROW = 4 * 60_000;
  */
 const GONE_REHOST = 15;
 const STALE_REHOST = 600;
+/** 花圃淡入 / 淡出用时（秒）：窗口没了，花草要跟着立刻收，慢了就像悬在半空 */
+const FADE_IN = 0.35;
+const FADE_OUT = 0.12;
 /** 窗口变窄时：植株之间至少留的间距、离窗角的边距；实在挤不下时最小缩到多大，再挤就先收起长得慢的 */
 const LAYOUT_GAP = 28;
 const LAYOUT_EDGE = 14;
 const LAYOUT_MIN_SCALE = 0.6;
+/** 窗沿上的雪和落叶：猫刚坐上去就有的薄薄一层；之后陪着它约 12 分钟积满三层 */
+const COVER_THIN = 0.5;
+const COVER_RATE = 2.5 / (12 * 60);
+/** 一株都没种时，猫走开这么久以后，窗沿上的雪自己化掉（秒） */
+const BARE_STAY = 90;
+/** 猫垂在窗沿下面时，身子两侧各让出这么宽；再往外一点的植株歪开身子 */
+const HANG_HALF = 68;
+const HANG_LEAN = 30;
+/** 扫干净、甩干净以后，这么久内不再积（秒） */
+const SWEPT_HOLD = 120;
+const SHAKEN_HOLD = 40;
+/** 雷阵雨留下的小水洼多久晒干（毫秒） */
+const PUDDLE_DRY = 20 * 60_000;
+const LEAF_TINTS = ['#d9573a', '#e98a34', '#efb840', '#c98a3c', '#b8482f'];
+
 /** 窗口两次位置更新之间超过这么远，算瞬移（换屏、Win+方向键），不当成甩动 */
 const TELEPORT = 260;
 
@@ -146,6 +168,8 @@ export interface GardenSave {
   nextId: number;
   wateredAt?: number;
   layout?: 'clumps';
+  /** 窗沿上积了多厚，重启后接着积；换季作废 */
+  cover?: { season: Season; level: number };
 }
 
 interface Plant extends PlantSave {
@@ -161,10 +185,12 @@ interface Plant extends PlantSave {
   petalCd: number;
   seed: number;
   lean: number;
+  /** 0~1 猫垂在这里时缩进窗沿，免得挡在它脸前 */
+  duck: number;
 }
 
 interface Particle {
-  kind: 'petal' | 'fluff' | 'drop' | 'splash' | 'sparkle';
+  kind: GardenParticleKind;
   x: number;
   y: number;
   vx: number;
@@ -176,9 +202,17 @@ interface Particle {
   color: string;
   size: number;
   floor?: number;
+  /** 落到窗沿上时积起来的厚度 */
+  settle?: number;
+  behind?: boolean;
 }
 
 interface Butterfly {
+  kind: 'butterfly' | 'dragonfly' | 'tit';
+  /** 不停在植株上，而是落在窗沿的这个位置（到窗口左端的距离） */
+  spot?: number;
+  hop?: { from: number; to: number; t: number };
+  nextHop: number;
   x: number;
   y: number;
   phase: 'in' | 'land' | 'out';
@@ -193,13 +227,15 @@ interface Butterfly {
 export interface GardenInput {
   world: World;
   /** 猫脚底的屏幕坐标、水平速度、是否站在花圃那扇窗上、是否在睡觉 */
-  cat: { x: number; speed: number; onHost: boolean; asleep: boolean };
+  cat: { x: number; speed: number; onHost: boolean; asleep: boolean; resting?: boolean; /** 整个身子垂在窗沿下面 */ hanging?: boolean };
+  /** 休眠或陪学中：不下雪、不来客人，窗沿保持原样 */
+  calm?: boolean;
   cursor: Vec2 | null;
   cursorVel: Vec2;
 }
 
 export interface GardenEvents {
-  bloomed: FlowerSpecies[];
+  bloomed: string[];
   dandelionBurst: boolean;
 }
 
@@ -230,12 +266,42 @@ export class Garden {
   private layoutCache: { w: number; version: number; slots: Map<number, Slot> } | null = null;
   private vine = { angle: 0, vel: 0 };
   private nextButterflyAt = 75;
+  season: Season = 'spring';
+  festival: Festival | null = null;
+  readonly cover = new LedgeCover();
+  /** 换季前先不动，等第一次设好季节 */
+  private seasonSet = false;
+  private coverFloor = COVER_THIN;
+  private coverHoldUntil = -Infinity;
+  /** 正在铺上最初那薄薄一层 */
+  private filling = false;
+  private sweeping: { x: number; reach: number } | null = null;
+  private shake = 0;
+  private bareUntil = -Infinity;
+  private lastPrint = NaN;
+  /** 猫垂在窗沿下的位置（到窗口左端的距离），以及窗沿让开的程度 0~1 */
+  private hangAt = 0;
+  private hangGap = 0;
+  private ice: [number, number] = [0, 0];
+  private weather: { until: number; next: number } | null = null;
+  private nextWeatherAt = 30;
+  private fireflies: { x: number; y: number; cx: number; cy: number; seed: number; glow: number }[] = [];
+  private firefliesUntil = 0;
+  private nextFirefliesAt = 45;
+  private flash = 0;
+  private wet = 0;
+  private blink = 0;
+  private lastCloudX: number | null = null;
+  /** 自检用：固定白天或黑夜；平时看电脑时间 */
+  night: boolean | null = null;
   /** 宿主窗口上一次挪动 / 改变宽度的时刻 */
   private movedAt = -Infinity;
   /** 宿主窗口正在被拖动或调整大小 */
   private get hostMoving() {
     return this.alpha > 0.01 && this.time - this.movedAt < 0.3;
   }
+  /** 花圃那扇窗不见了，花草正在快速淡出 */
+  private leaving = false;
   /** 画面有变化，需要通知特效层 */
   private dirty = true;
 
@@ -258,6 +324,9 @@ export class Garden {
     }
     this.nextId = Math.max(save.nextId ?? 1, ...this.plants.map((p) => p.id + 1));
     this.wateredAt = Number.isFinite(save.wateredAt) ? save.wateredAt! : 0;
+    if (save.cover?.season === this.season && Number.isFinite(save.cover.level)) {
+      this.coverFloor = clamp(save.cover.level, COVER_THIN, 3);
+    }
     this.layoutVersion++;
     this.dirty = true;
   }
@@ -268,7 +337,51 @@ export class Garden {
       nextId: this.nextId,
       wateredAt: this.wateredAt,
       layout: 'clumps',
+      cover: hasCover(this.season) && !this.cover.empty ? { season: this.season, level: Math.round(this.cover.mean * 10) / 10 } : undefined,
     };
+  }
+
+  /** 换季：窗沿上的雪或落叶收走，植株一株株「啵」地换上这一季的样子。启动后的第一次直接就位。 */
+  setSeason(season: Season, festival: Festival | null) {
+    if (festival !== this.festival) {
+      this.festival = festival;
+      this.dirty = true;
+    }
+    if (season === this.season && this.seasonSet) return;
+    const first = !this.seasonSet;
+    this.seasonSet = true;
+    if (season === this.season) return;
+    this.season = season;
+    this.cover.clear();
+    this.coverFloor = COVER_THIN;
+    this.coverHoldUntil = -Infinity;
+    this.ice = [0, 0];
+    this.sweeping = this.weather = this.butterfly = null;
+    this.fireflies = [];
+    this.wet = 0;
+    this.nextWeatherAt = this.time + rand(8, 20);
+    this.nextButterflyAt = this.time + rand(40, 75);
+    this.nextFirefliesAt = this.time + rand(20, 45);
+    this.layoutVersion++;
+    if (!first) {
+      [...this.plants].sort((a, b) => a.u - b.u).forEach((p, i) => { p.pop = -i * 0.07; });
+    }
+    this.dirty = true;
+  }
+
+  lookOf(p: PlantSave): PlantLook {
+    return lookOf(this.season, p.id);
+  }
+
+  /** 顶着一团白绒的蒲公英 */
+  private isClock(p: Plant): boolean {
+    return p.species === 'dandelion' && this.lookOf(p) === 'flower' && p.growth >= BLOOM && !p.puffedAt;
+  }
+
+  /** 这一株的名字：春夏是花的品种，秋冬是当季的样子。开花记录、耳边的小花都用它。 */
+  nameOf(p: PlantSave): string {
+    const look = this.lookOf(p);
+    return look === 'flower' ? p.species : look;
   }
 
   private revive(p: PlantSave): Plant {
@@ -277,7 +390,7 @@ export class Garden {
     const seed = ((p.id * Math.SQRT2 + 0.36) % 1) * 10;
     return {
       ...p, growth, u: clamp(p.u, 0, 1), angle: 0, vel: 0, rest: 0, pop: 1, shown: growth,
-      bloomed: growth >= BLOOM, petalCd: 0, seed, lean: Math.sin(seed * 1.7) * 0.15,
+      bloomed: growth >= BLOOM, petalCd: 0, seed, lean: Math.sin(seed * 1.7) * 0.15, duck: 0,
     };
   }
 
@@ -294,24 +407,31 @@ export class Garden {
     return this.plants.filter((p) => p.growth >= BLOOM).length;
   }
 
+  /** 能摘下来别到耳边的 */
+  canPick(p: PlantSave): boolean {
+    return p.growth >= BLOOM && pickable(this.lookOf(p));
+  }
+
   /** 画面上是否还有东西在动：有的话主循环要逐帧发送、保持满帧 */
   get animating(): boolean {
     if (this.particles.length || this.butterfly || this.cloud || this.seed) return true;
     // 花圃不在屏幕上（宿主窗口不在前台）：花草怎么晃都看不见，不必为它出帧。
     if (this.alpha <= 0.01) return false;
     if (this.alpha < 0.99) return true;
+    if (this.hangGap > 0 && this.hangGap < 1) return true;
+    if (this.filling || this.sweeping || this.weather || this.fireflies.length || this.flash > 0) return true;
     // 生长值每帧都在一点点涨，画面要攒够一小截才跟上（见 update）。只有真正在补长的那 0.6 秒算在动，
     // 否则只要还没长满，主循环和全屏特效层就会一直被拉满帧。
-    return this.plants.some((p) => p.pop < 1 || Math.abs(p.vel) > 0.01 || Math.abs(p.angle - p.rest) > 0.004 || p.shownTarget !== undefined)
+    return this.plants.some((p) => p.pop < 1 || (p.duck > 0 && p.duck < 1) || Math.abs(p.vel) > 0.01 || Math.abs(p.angle - p.rest) > 0.004 || p.shownTarget !== undefined)
       || Math.abs(this.vine.vel) > 0.01 || Math.abs(this.vine.angle) > 0.004 || this.hostMoving;
   }
 
   /**
-   * 需要满帧的花圃动画：种子下落、雨云浇水、宿主窗口正在被拖动（花草要贴着窗沿走）。
+   * 需要满帧的花圃动画：种子下落、雨云浇水、宿主窗口正在被拖动（花草要贴着窗沿走）、窗口没了正在收起。
    * 其余的摇摆、飘花瓣、蝴蝶都很柔和，30 帧就够了，全屏特效层能少合成一半的帧。
    */
   get brisk(): boolean {
-    return !!(this.cloud || this.seed) || this.hostMoving;
+    return !!(this.cloud || this.seed || this.sweeping) || this.hostMoving || this.leaving;
   }
 
   /** 取走"有变化"的标记：静止的花圃只在变化后发一次 */
@@ -327,7 +447,13 @@ export class Garden {
    */
   bind(hwnd: number) {
     if (this.host !== hwnd) {
+      // 换了一扇窗，雪从薄薄一层重新积；重启后第一次绑定则接着上回的厚度
+      if (this.host !== null) this.coverFloor = COVER_THIN;
       this.host = hwnd;
+      this.cover.clear();
+      this.ice = [0, 0];
+      this.sweeping = null;
+      this.coverHoldUntil = -Infinity;
       this.lastMove = null;
       this.rawVelX = this.velX = this.accX = 0;
       this.hostGoneAt = null;
@@ -365,7 +491,9 @@ export class Garden {
       xs[m - 1] = hi;
       for (let i = m - 2; i >= 0; i--) xs[i] = Math.min(xs[i], xs[i + 1] - gap);
     }
-    shown.forEach((p, i) => slots.set(p.id, { off: xs[i], scale: scale * (0.75 + 0.058 * p.seed) }));
+    // 夏天的花草长得更高
+    const tall = this.season === 'summer' ? 1.12 : 1;
+    shown.forEach((p, i) => slots.set(p.id, { off: xs[i], scale: scale * tall * (0.75 + 0.058 * p.seed) }));
     for (const p of this.plants) if (!slots.has(p.id)) slots.set(p.id, { off: clamp(p.u * w, lo, hi), scale: 0 });
     this.layoutCache = { w, version: this.layoutVersion, slots };
     return slots;
@@ -385,7 +513,7 @@ export class Garden {
   }
 
   private hidden(p: Plant): boolean {
-    return !this.isShown(p);
+    return p.duck > 0.5 || !this.isShown(p);
   }
 
   /** 在 x 附近找一个空位，返回 0~1 的位置；窗口太窄或种满了返回 null */
@@ -432,38 +560,37 @@ export class Garden {
   }
 
   /** 生长。返回这一次刚开花的品种 */
-  feed(amount: number, only?: number): FlowerSpecies[] {
-    const bloomed: FlowerSpecies[] = [];
+  feed(amount: number, only?: number): string[] {
+    const bloomed: string[] = [];
     for (const p of this.plants) {
       if (only !== undefined && p.id !== only) continue;
       p.growth = Math.min(3, p.growth + amount);
       if (!p.bloomed && p.growth >= BLOOM) {
         p.bloomed = true;
-        bloomed.push(p.species);
+        bloomed.push(this.nameOf(p));
       }
     }
     return bloomed;
   }
 
   /** 摘下一朵盛开的花：植株退回长叶阶段，过一阵再开 */
-  pick(id: number): FlowerSpecies | null {
+  pick(id: number): string | null {
     const p = this.plants.find((q) => q.id === id);
-    if (!p || p.growth < BLOOM) return null;
+    if (!p || !this.canPick(p)) return null;
     this.burst(p, 4, 'petal');
     p.growth = 1.3;
     p.shown = 1.3;
     p.bloomed = false;
     p.vel += 4;
     this.dirty = true;
-    return p.species;
+    return this.nameOf(p);
   }
 
   /** 清扫花圃：把窗沿上的花化作花瓣雨收起 */
   clear(): boolean {
     if (!this.plants.length) return false;
     for (const p of this.plants) {
-      const kind = p.species === 'dandelion' && p.growth >= BLOOM && !p.puffedAt ? 'fluff' : 'petal';
-      this.burst(p, p.growth >= BLOOM ? 5 : 3, kind);
+      this.burst(p, p.growth >= BLOOM ? 5 : 3, this.isClock(p) ? 'fluff' : 'petal');
     }
     this.plants = [];
     this.layoutVersion++;
@@ -474,8 +601,24 @@ export class Garden {
     return true;
   }
 
+  /** 猫尾巴一扫，积雪或落叶从它身边往两头滑下窗沿。窗沿上没积东西时返回 false。 */
+  sweep(fromX: number): boolean {
+    const r = this.rect;
+    if (!r || this.alpha < 0.5 || this.sweeping || this.cover.mean < 0.12) return !!this.sweeping;
+    this.sweeping = { x: clamp(fromX - r.x, 0, r.w), reach: 0 };
+    this.coverFloor = COVER_THIN;
+    this.dirty = true;
+    return true;
+  }
+
   headOf(p: Plant, rect = this.rect): Vec2 {
     const scale = rect ? this.slotOf(p, rect).scale : 1;
+    const look = this.lookOf(p);
+    if (look !== 'flower') {
+      const h = lookHeight(look, p.shown) * scale;
+      const angle = (p.angle + p.lean) * lookSway(look);
+      return { x: this.plantX(p, rect) + Math.sin(angle) * h, y: (rect?.y ?? 0) - Math.cos(angle) * h };
+    }
     const open = clamp((p.shown - 1.4) / (BLOOM - 1.4), 0, 1);
     const offset = BLOOM_OFFSETS[p.species];
     const dx = (offset?.[0] ?? 0) * open * scale;
@@ -515,6 +658,61 @@ export class Garden {
     this.dirty = true;
   }
 
+  /** 这一季的「浇水」：春雨、雷阵雨、飘雪，或者一阵裹着落叶的秋风 */
+  pour(x: number, y: number, spread = 16, count = 1) {
+    if (this.season === 'winter') {
+      for (let i = 0; i < count; i++) this.flake(x + rand(-spread, spread), y + rand(4, 9), rand(46, 74), 0.1);
+    } else if (this.season === 'autumn') {
+      if (Math.random() < 0.55) this.leafFall(x + rand(-spread, spread), y + rand(-6, 40), this.windDir * rand(50, 120), 0.3);
+    } else if (this.season === 'summer') this.rainDrop(x, y, spread * 1.15, count + 1);
+    else this.rainDrop(x, y, spread, count);
+  }
+
+  /** 雷阵雨的一下闪光 */
+  lightning() {
+    this.flash = 1;
+    this.dirty = true;
+  }
+
+  /** 秋风往哪边吹 */
+  private windDir: 1 | -1 = 1;
+
+  private flake(x: number, y: number, vy: number, settle: number, vx = rand(-8, 8)) {
+    this.particles.push({
+      kind: 'flake', x, y, vx, vy, rot: rand(0, 6), vr: rand(-0.8, 0.8), life: 7, max: 7,
+      color: '#ffffff', size: rand(0.9, 2), settle, behind: true,
+    });
+    this.dirty = true;
+  }
+
+  private leafFall(x: number, y: number, vx: number, settle: number, vy = rand(10, 26)) {
+    this.particles.push({
+      kind: 'leaf', x, y, vx, vy, rot: rand(0, 6), vr: rand(-3, 3), life: 6, max: 6,
+      color: LEAF_TINTS[Math.floor(Math.random() * LEAF_TINTS.length)], size: rand(2.8, 4.2), settle, behind: true,
+    });
+    this.dirty = true;
+  }
+
+  /** 从窗沿上掉下来的一块：雪块往后抛、落到窗口背后，落叶被风卷起来 */
+  private shed(pieces: CoverPiece[], push: number, hop = 1) {
+    const r = this.rect;
+    if (!r) return;
+    for (const { off, depth } of pieces) {
+      const x = r.x + off, y = r.y - depth * COVER_PX * 0.6;
+      if (this.season === 'autumn') {
+        for (let i = 0; i < Math.ceil(depth); i++) {
+          this.leafFall(x + rand(-9, 9), y, push * rand(0.6, 1.3) + rand(-22, 22), 0, -rand(24, 74) * hop);
+        }
+        continue;
+      }
+      this.particles.push({
+        kind: 'clump', x, y, vx: push * rand(0.6, 1.2) + rand(-12, 12), vy: -rand(14, 60) * hop, rot: rand(0, 6), vr: rand(-4, 4),
+        life: 1.5, max: 1.5, color: '#ffffff', size: 2.2 + depth * 1.7, behind: true,
+      });
+      if (Math.random() < 0.6) this.flake(x + rand(-8, 8), y - 2, -rand(6, 26), 0, push * 0.5 + rand(-26, 26));
+    }
+  }
+
   private splash(x: number, y: number) {
     for (let i = 0; i < 2; i++) {
       this.particles.push({
@@ -541,6 +739,17 @@ export class Garden {
 
   private burst(p: Plant, n: number, kind: 'petal' | 'fluff', tint?: string) {
     const head = this.headOf(p);
+    const look = this.lookOf(p);
+    if (look !== 'flower') {
+      const h = lookHeight(look, p.shown) * this.slotOf(p, this.rect ?? { x: 0, y: 0, w: 1e4, h: 1 }).scale;
+      for (let i = 0; i < n; i++) {
+        const x = head.x + rand(-5, 5), y = head.y + rand(0, h * 0.6);
+        if (look === 'snowcat') this.flake(x, y, rand(4, 30), 0, rand(-26, 26));
+        else if (look === 'maple' || look === 'pumpkin') this.leafFall(x, y, rand(-16, 16), 0);
+        else this.particles.push({ kind: 'petal', x, y, vx: rand(-14, 14), vy: rand(-6, 6), rot: rand(0, 6), vr: rand(-4, 4), life: rand(2.6, 3.6), max: 3.6, color: LOOK_META[look].petal, size: rand(1.8, 2.6) });
+      }
+      return;
+    }
     const meta = FLOWER_META[p.species];
     for (let i = 0; i < n; i++) {
       if (kind === 'fluff') {
@@ -567,12 +776,17 @@ export class Garden {
     if (this.hostGoneAt !== null) return;
     this.hostGoneAt = this.time;
     if (!this.rect || this.alpha < 0.05) return;
+    const before = this.particles.length;
     for (const p of this.plants) {
       if (this.hidden(p) || p.pop < 0.5) continue;
-      if (p.species === 'dandelion' && p.growth >= BLOOM && !p.puffedAt) this.burst(p, 4, 'fluff');
+      if (this.isClock(p)) this.burst(p, 4, 'fluff');
       else if (p.growth >= BLOOM) this.burst(p, 3, 'petal');
       else this.burst(p, 1, 'petal', '#8fd07a');
     }
+    this.shed(this.cover.take(0, this.rect.w), 0, 0.5);
+    this.ice = [0, 0];
+    // 告别的花瓣一秒左右就散尽，不在空荡荡的桌面上久留
+    for (const q of this.particles.slice(before)) q.life = rand(0.7, 1.1);
     this.butterfly = null;
     this.dirty = true;
   }
@@ -581,10 +795,25 @@ export class Garden {
     const events: GardenEvents = { bloomed: [], dandelionBurst: false };
     this.time += dt;
     const { world, cat } = input;
-    if (!this.plants.length && !this.seed && !this.particles.length && !this.cloud) {
+    // 秋冬没种东西也有景：猫坐上哪扇窗，哪扇窗的上沿就积薄薄一层；它走开一阵子，雪自己化掉
+    const bare = !this.plants.length;
+    const seat = bare && hasCover(this.season) && world.onLedge && gardenable(world.ledge, world.monitors) ? world.ledge : null;
+    if (seat) {
+      if (this.host !== seat.hwnd) this.bind(seat.hwnd);
+      this.bareUntil = this.time + BARE_STAY;
+    }
+    const melting = bare && !seat && !this.seed && !this.cloud && (this.cover.empty || this.time > this.bareUntil);
+    if (melting && !this.particles.length && (this.alpha <= 0 || this.cover.empty)) {
       if (this.rect || this.alpha > 0) this.dirty = true;
       this.rect = null;
       this.alpha = 0;
+      this.cover.clear();
+      this.ice = [0, 0];
+      this.butterfly = null;
+      this.fireflies = [];
+      this.weather = this.sweeping = null;
+      this.filling = false;
+      this.leaving = false;
       return events;
     }
     // 那扇窗还活着吗：在前台或脚下见到它（哪怕最大化了）就算
@@ -616,7 +845,10 @@ export class Garden {
     if (rect) this.rect = rect;
     else this.lastMove = null;
     const before = this.alpha;
-    this.alpha = rect ? Math.min(1, this.alpha + dt / 0.35) : Math.max(0, this.alpha - dt / 0.35);
+    // 没花没草、猫也走远了：雪慢慢化掉；窗口没了则立刻收起
+    const melt = melting && !this.cover.empty;
+    this.alpha = rect && !melt ? Math.min(1, this.alpha + dt / FADE_IN) : Math.max(0, this.alpha - dt / (rect ? 1.6 : FADE_OUT));
+    this.leaving = !rect && this.alpha > 0;
     if (before !== this.alpha) this.dirty = true;
     if (!this.rect) return events;
     const r = this.rect;
@@ -647,23 +879,35 @@ export class Garden {
     const cursorSpeed = Math.hypot(input.cursorVel.x, input.cursorVel.y);
     // 只有看得见的花圃才和猫、光标互动，免得对着一块看不见的地方飘花瓣
     const live = !!rect && this.alpha > 0.5;
+    const calm = !!input.calm;
+    // 秋风的风头走到哪，哪里的花草就跟着弯
+    const gust = this.season === 'autumn' && this.cloud ? this.cloud : null;
+    if (gust && this.lastCloudX !== null && Math.abs(gust.x - this.lastCloudX) > 0.01) this.windDir = gust.x > this.lastCloudX ? 1 : -1;
+    this.lastCloudX = this.cloud?.x ?? null;
+    const hanging = cat.onHost && !!cat.hanging;
+    if (hanging) this.hangAt = cat.x - r.x;
+    if (this.hangGap !== (hanging ? 1 : 0)) {
+      this.hangGap = clamp(this.hangGap + (hanging ? dt / 0.16 : -dt / 0.45), 0, 1);
+      this.dirty = true;
+    }
+    this.updateCover(dt, cat, live, calm, windForce);
 
     for (const p of this.plants) {
       const x = this.plantX(p);
       let force = windForce;
+      if (gust) force += this.windDir * 20 * gust.rain * Math.exp(-(((x - gust.x) / 55) ** 2));
       const shown = live && !this.hidden(p) && p.pop >= 1;
       // 甩窗太猛：开着的花被晃掉一两片花瓣
       if (shown && Math.abs(windForce) > 24 && p.growth >= BLOOM && p.petalCd <= 0 && Math.random() < dt * 4) {
         p.petalCd = 0.9;
-        if (p.species === 'dandelion') {
-          if (!p.puffedAt) this.burst(p, 1, 'fluff');
-        } else this.burst(p, 1, 'petal');
+        if (p.species !== 'dandelion' || this.lookOf(p) !== 'flower') this.burst(p, 1, 'petal');
+        else if (!p.puffedAt) this.burst(p, 1, 'fluff');
       }
       // 猫路过：身子把花草往走的方向拨弯
       const dx = x - cat.x;
       if (shown && cat.onHost && Math.abs(dx) < 26 && Math.abs(cat.speed) > 8) {
         force += Math.sign(cat.speed) * clamp(Math.abs(cat.speed) / 50, 0.6, 3.2) * 14;
-        if (p.species === 'dandelion' && p.growth >= BLOOM && !p.puffedAt) {
+        if (this.isClock(p)) {
           // 尾巴一扫，绒毛呼啦散开
           p.puffedAt = now;
           this.burst(p, 16, 'fluff');
@@ -673,6 +917,12 @@ export class Garden {
       }
       // 猫趴在花丛里睡：两边的花草往外让开，脑袋垫在叶子中间
       p.rest = cat.onHost && cat.asleep && Math.abs(dx) < 48 ? Math.sign(dx || 1) * 0.5 * (1 - Math.abs(dx) / 48) : 0;
+      const away = hanging ? Math.abs(dx) - HANG_HALF : Infinity;
+      if (away > 0 && away < HANG_LEAN) p.rest = Math.sign(dx) * 0.3 * (1 - away / HANG_LEAN);
+      if (p.duck !== (away <= 0 ? 1 : 0)) {
+        p.duck = clamp(p.duck + (away <= 0 ? dt / 0.16 : -dt / 0.45), 0, 1);
+        this.dirty = true;
+      }
       // 光标微风：扫过花头时点头、飘下一两片花瓣
       if (shown && cursor && cursorSpeed > 120) {
         const head = this.headOf(p);
@@ -680,9 +930,8 @@ export class Garden {
           force += clamp(input.cursorVel.x * 0.02, -16, 16);
           if (p.petalCd <= 0 && p.growth >= BLOOM) {
             p.petalCd = 1.2;
-            if (p.species === 'dandelion') {
-              if (!p.puffedAt) this.burst(p, 2, 'fluff');
-            } else this.burst(p, Math.random() < 0.5 ? 1 : 2, 'petal');
+            if (p.species !== 'dandelion' || this.lookOf(p) !== 'flower') this.burst(p, Math.random() < 0.5 ? 1 : 2, 'petal');
+            else if (!p.puffedAt) this.burst(p, 2, 'fluff');
           }
         }
       }
@@ -720,8 +969,171 @@ export class Garden {
 
     this.updateSeed(dt);
     this.updateParticles(dt);
-    this.updateButterfly(dt, cursor);
+    this.updateWeather(dt, cat.onHost ? cat.x : r.x + r.w / 2, live && !calm);
+    this.updateButterfly(dt, cursor, calm);
+    this.updateFireflies(dt, live && !calm);
+    this.updateDecor(dt, calm);
     return events;
+  }
+
+  private get isNight(): boolean {
+    const h = new Date().getHours();
+    return this.night ?? (h >= 19 || h < 5);
+  }
+
+  /** 积雪和落叶：慢慢积、被踩出脚印、被压出坑、拖窗时往下滑、扫掉 */
+  private updateCover(dt: number, cat: GardenInput['cat'], live: boolean, calm: boolean, wind: number) {
+    const r = this.rect!;
+    const c = this.cover;
+    this.filling = false;
+    if (!hasCover(this.season)) return;
+    let changed = c.resize(r.w);
+    const at = cat.x - r.x;
+    // 睡着压出一个猫形的坑，坐着、揣手时只浅浅陷一点
+    const hanging = cat.onHost && !!cat.hanging;
+    const half = !cat.onHost ? 0 : hanging ? HANG_HALF : cat.asleep ? 42 : cat.resting ? 26 : 0;
+    const skip: [number, number] | null = half ? [at - half, at + half] : null;
+
+    // 猫垂到窗沿下面：身子蹭过的这一段掉个干净，之后也不往它脸上积
+    if (hanging && c.depth.some((d, i) => d > 0 && (i + 1) * COVER_CELL > at - half && i * COVER_CELL < at + half)) {
+      // 往两边飞，正中间的本来就在它身后，不从脸前飘过
+      const loose = c.take(at - half, at + half).filter((q) => Math.abs(q.off - at) > 34);
+      this.shed(loose.filter((q) => q.off < at), -120, 0.6);
+      this.shed(loose.filter((q) => q.off > at), 120, 0.6);
+      changed = true;
+    }
+
+    const s = this.sweeping;
+    if (s) {
+      const from = s.reach;
+      s.reach += 620 * dt;
+      this.shed(c.take(s.x + from, s.x + s.reach), 130);
+      this.shed(c.take(s.x - s.reach, s.x - from), -130);
+      this.coverHoldUntil = this.time + SWEPT_HOLD;
+      changed = true;
+      if (s.x + s.reach > r.w && s.x - s.reach < 0) this.sweeping = null;
+    } else if (live) {
+      const force = Math.abs(wind);
+      this.shake = force > 18 ? this.shake + dt : Math.max(0, this.shake - dt * 0.3);
+      if (this.shake > 0.14 && !c.empty) {
+        // 猛甩：整片掉光，冰凌也断
+        this.shed(c.take(0, r.w), Math.sign(wind) * 70);
+        for (const i of [0, 1] as const) {
+          if (this.ice[i] > 0.15) {
+            this.particles.push({ kind: 'ice', x: i ? r.x + r.w + 2 : r.x - 2, y: r.y + 8, vx: (i ? 1 : -1) * rand(8, 24), vy: 20, rot: 0, vr: rand(-2, 2), life: 1.4, max: 1.4, color: '#d9f0ff', size: 5 + 9 * this.ice[i] });
+          }
+        }
+        this.ice = [0, 0];
+        this.shake = 0;
+        this.coverFloor = COVER_THIN;
+        this.coverHoldUntil = this.time + SHAKEN_HOLD;
+        changed = true;
+      } else if (force > 4 && Math.random() < dt * force * 1.1) {
+        const piece = c.slip(rand(0, r.w));
+        if (piece) {
+          this.shed([piece], Math.sign(wind) * 46);
+          changed = true;
+        }
+      }
+      if (!calm && this.time > this.coverHoldUntil && !this.hostMoving) {
+        // 最初那薄薄一层连猫身下也铺上，免得它一起身就露出一块空地；睡着压出的坑除外
+        const nest = cat.asleep || hanging || this.coverFloor > 1 ? skip : null;
+        if (c.thinner(this.coverFloor, nest)) {
+          this.filling = true;
+          changed = c.fall(0.3 * dt, this.coverFloor, nest) || changed;
+        } else if (cat.onHost) changed = c.fall(COVER_RATE * dt, undefined, skip) || changed;
+      }
+    }
+    if (cat.onHost && live && !hanging) {
+      if (half) changed = c.press(at, half, cat.asleep ? 0.3 : 1, dt) || changed;
+      if (Math.abs(cat.speed) > 8 && !(Math.abs(at - this.lastPrint) < 13)) {
+        this.lastPrint = at;
+        if (c.print(at)) {
+          changed = true;
+          if (this.season === 'autumn' && Math.random() < 0.5) this.leafFall(cat.x, r.y - 4, Math.sign(cat.speed) * rand(20, 50), 0.15, -rand(20, 50));
+        }
+      }
+    }
+    if (this.season === 'winter' && this.time > this.coverHoldUntil) {
+      const grown = clamp((c.mean - 0.35) / 1.6, 0, 1);
+      for (const i of [0, 1] as const) {
+        const len = Math.round(grown * (i ? 1 : 0.82) * 20) / 20;
+        if (len > this.ice[i]) {
+          this.ice[i] = len;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.dirty = true;
+  }
+
+  /** 隔几分钟一小阵：冬天飘雪、秋天落叶、春天飞花。其余时间窗沿是静止的。 */
+  private updateWeather(dt: number, x: number, active: boolean) {
+    const r = this.rect!;
+    if (!this.weather) {
+      if (!active || this.season === 'summer' || this.time < this.nextWeatherAt) return;
+      if (this.season === 'spring' && this.blooms < 2) return;
+      this.weather = { until: this.time + rand(9, 14), next: 0 };
+    }
+    const w = this.weather;
+    if (!active || this.time > w.until) {
+      this.weather = null;
+      this.nextWeatherAt = this.time + rand(240, 480);
+      return;
+    }
+    w.next -= dt;
+    if (w.next > 0) return;
+    const at = clamp(x + rand(-230, 230), r.x - 20, r.x + r.w + 20);
+    if (this.season === 'winter') {
+      w.next = rand(0.05, 0.12);
+      this.flake(at, r.y - rand(96, 150), rand(22, 40), 0.06);
+    } else if (this.season === 'autumn') {
+      w.next = rand(0.25, 0.55);
+      this.leafFall(at, r.y - rand(90, 140), rand(-24, 24), 0.3);
+    } else {
+      w.next = rand(0.3, 0.6);
+      const open = this.plants.filter((p) => p.growth >= BLOOM && !this.hidden(p));
+      const p = open[Math.floor(Math.random() * open.length)];
+      if (p) this.particles.push({ kind: 'petal', x: at, y: r.y - rand(70, 120), vx: rand(10, 30), vy: rand(4, 14), rot: rand(0, 6), vr: rand(-3, 3), life: 5, max: 5, color: FLOWER_META[p.species].petal, size: rand(2.2, 3.2), behind: true });
+    }
+  }
+
+  /** 夏天的夜里，几只萤火虫绕着花转一会儿 */
+  private updateFireflies(dt: number, active: boolean) {
+    const r = this.rect!;
+    if (!this.fireflies.length) {
+      if (!active || this.season !== 'summer' || !this.isNight || !this.blooms || this.time < this.nextFirefliesAt) return;
+      const near = this.plants.filter((p) => !this.hidden(p));
+      if (!near.length) return;
+      this.firefliesUntil = this.time + rand(20, 28);
+      this.nextFirefliesAt = this.firefliesUntil + rand(150, 300);
+      for (let i = 0; i < 6; i++) {
+        const home = this.headOf(near[i % near.length]);
+        this.fireflies.push({ x: home.x, y: home.y, cx: home.x + rand(-34, 34), cy: home.y - rand(4, 34), seed: rand(0, 40), glow: 0 });
+      }
+    }
+    const left = active ? this.firefliesUntil - this.time : 0;
+    for (const f of this.fireflies) {
+      const t = this.time + f.seed;
+      f.x = f.cx + Math.sin(t * 0.53) * 30 + Math.sin(t * 1.31) * 9;
+      f.y = Math.min(r.y - 6, f.cy + Math.cos(t * 0.71) * 15 + Math.sin(t * 1.7) * 4);
+      const pulse = 0.25 + 0.75 * Math.max(0, Math.sin(t * 2.1)) ** 2;
+      f.glow = damp(f.glow, left > 1.5 ? pulse : 0, 5, dt);
+    }
+    if (left <= 0) this.fireflies = [];
+  }
+
+  /** 闪光、水洼和彩灯：慢慢变的东西只在真的变了一档时才重画 */
+  private updateDecor(dt: number, calm: boolean) {
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - dt * 2.6);
+    const wet = this.season === 'summer' && this.wateredAt
+      ? Math.round(clamp(1 - (Date.now() - this.wateredAt) / PUDDLE_DRY, 0, 1) * 10) / 10 : 0;
+    // 彩灯只缠在雪猫身上：窗沿上没有雪猫，就不用为它一闪一闪地重画
+    const lit = this.festival === 'christmas' && this.alpha > 0.5 && !calm && this.plants.some((p) => this.lookOf(p) === 'snowcat' && p.growth > 2.6);
+    const blink = lit ? Math.floor(this.time / 1.4) % 3 : this.blink;
+    if (wet !== this.wet || blink !== this.blink) this.dirty = true;
+    this.wet = wet;
+    this.blink = blink;
   }
 
   private updateSeed(dt: number) {
@@ -764,6 +1176,16 @@ export class Garden {
         }
       } else if (q.kind === 'splash') {
         q.vy += 260 * dt;
+      } else if (q.kind === 'clump' || q.kind === 'ice') {
+        q.vy += 460 * dt;
+      } else if (q.kind === 'flake' || q.kind === 'leaf') {
+        const leaf = q.kind === 'leaf';
+        q.vx = damp(q.vx, Math.sin(q.life * 1.9 + q.rot) * (leaf ? 26 : 9), leaf ? 1.4 : 1.8, dt);
+        q.vy = damp(q.vy, leaf ? 34 : Math.max(q.vy, 26), 1.6, dt);
+        if (r && q.vy > 0 && q.x > r.x && q.x < r.x + r.w && q.y >= r.y - this.cover.at(q.x - r.x) * COVER_PX - 1 && q.y < r.y + 8) {
+          q.life = 0;
+          if (q.settle && !this.sweeping) this.cover.land(q.x - r.x, q.settle);
+        }
       } else {
         q.vy += 30 * dt;
       }
@@ -775,60 +1197,104 @@ export class Garden {
     if (this.particles.length > 120) this.particles.splice(0, this.particles.length - 120);
   }
 
-  /** 开满三朵以上时，偶尔飞来一只小蝴蝶停在花上 */
-  private updateButterfly(dt: number, cursor: Vec2 | null) {
+  /** 偶尔来做客的小动物：春夏是停在花上的蝴蝶，秋天是红蜻蜓，冬天是落在雪地里啄来啄去的小山雀 */
+  private updateButterfly(dt: number, cursor: Vec2 | null, calm = false) {
     const r = this.rect;
     const b = this.butterfly;
     if (!b) {
-      if (!r || this.alpha < 0.9 || this.blooms < 3 || this.time < this.nextButterflyAt) return;
+      if (!r || calm || this.alpha < 0.9 || this.time < this.nextButterflyAt) return;
+      if (this.season === 'summer' && this.isNight) return;
+      const cold = hasCover(this.season);
+      if (cold ? !this.blooms && this.cover.mean < 0.45 : this.blooms < 3) return;
       this.nextButterflyAt = this.time + rand(120, 260);
       const blooms = this.plants.filter((p) => p.growth >= BLOOM && p.pop >= 1 && !this.hidden(p));
-      if (!blooms.length) return;
+      const ground = this.season === 'winter' && (!blooms.length || Math.random() < 0.5) || (cold && !blooms.length);
+      if (!ground && !blooms.length) return;
       const target = blooms[Math.floor(Math.random() * blooms.length)];
       const from: 1 | -1 = Math.random() < 0.5 ? -1 : 1;
       const x = from < 0 ? r.x - 160 : r.x + r.w + 160;
       this.butterfly = {
-        x, y: r.y - rand(110, 170), phase: 'in', t: 0, stay: rand(5, 9), target: target.id,
+        kind: this.season === 'winter' ? 'tit' : this.season === 'autumn' ? 'dragonfly' : 'butterfly',
+        spot: ground ? rand(Math.min(24, r.w / 2), Math.max(r.w / 2, r.w - 24)) : undefined, nextHop: rand(1, 1.8),
+        x, y: r.y - rand(110, 170), phase: 'in', t: 0, stay: rand(5, 9), target: ground ? -1 : target.id,
         dir: from < 0 ? 1 : -1, hue: Math.random(), exit: { x: from < 0 ? r.x + r.w + 220 : r.x - 220, y: r.y - 260 },
       };
       return;
     }
     b.t += dt;
     const target = this.plants.find((p) => p.id === b.target && p.growth >= BLOOM && !this.hidden(p));
-    if (b.phase !== 'out' && (!target || !r || this.alpha < 0.5)) {
+    const crowded = b.spot !== undefined && this.hangGap > 0 && Math.abs(b.spot - this.hangAt) < HANG_HALF + 16;
+    if (b.phase !== 'out' && ((!target && b.spot === undefined) || crowded || !r || this.alpha < 0.5)) {
       b.phase = 'out';
       b.t = 0;
     }
-    if (b.phase === 'in' && target) {
-      const head = this.headOf(target);
-      const dx = head.x - b.x, dy = head.y - 4 - b.y;
+    const perch = (): Vec2 => {
+      if (target) {
+        const head = this.headOf(target);
+        return { x: head.x, y: head.y - (b.kind === 'tit' ? 0 : 4) };
+      }
+      return { x: r!.x + b.spot!, y: r!.y - this.cover.at(b.spot!) * COVER_PX * 0.5 };
+    };
+    const speed = b.kind === 'tit' ? 210 : b.kind === 'dragonfly' ? 150 : 95;
+    if (b.phase === 'in') {
+      const p = perch();
+      const dx = p.x - b.x, dy = p.y - b.y;
       const d = Math.hypot(dx, dy);
-      const step = Math.min(d, 95 * dt);
+      // 蜻蜓飞一段、停一下
+      const pace = b.kind === 'dragonfly' ? 0.35 + 1.1 * Math.max(0, Math.sin(b.t * 3.2)) : 1;
+      const step = Math.min(d, speed * pace * dt);
       b.x += (dx / (d || 1)) * step;
-      b.y += (dy / (d || 1)) * step + Math.sin(b.t * 9) * 26 * dt;
+      b.y += (dy / (d || 1)) * step + (d > 6 ? Math.sin(b.t * 9) * (b.kind === 'butterfly' ? 26 : 12) * dt : 0);
       b.dir = dx >= 0 ? 1 : -1;
       if (d < 3) {
         b.phase = 'land';
         b.t = 0;
+        if (b.kind === 'tit') {
+          if (target) target.vel += b.dir * 2;
+          for (let i = 0; i < 3; i++) this.flake(p.x + rand(-4, 4), p.y - 1, -rand(4, 16), 0, rand(-24, 24));
+        }
       }
-    } else if (b.phase === 'land' && target) {
-      const head = this.headOf(target);
-      b.x = head.x;
-      b.y = head.y - 4;
+    } else if (b.phase === 'land') {
+      let lift = 0;
+      if (b.kind === 'tit' && b.spot !== undefined && r) {
+        // 小山雀在雪地里一蹦一蹦地换地方，留下小小的坑
+        if (b.hop) {
+          b.hop.t += dt / 0.26;
+          const u = Math.min(1, b.hop.t);
+          b.spot = lerp(b.hop.from, b.hop.to, u);
+          lift = Math.sin(u * Math.PI) * 7;
+          if (u >= 1) b.hop = undefined;
+        } else if (b.t > b.nextHop) {
+          const to = clamp(b.spot + (Math.random() < 0.5 ? -1 : 1) * rand(12, 24), 14, Math.max(14, r.w - 14));
+          b.dir = to >= b.spot ? 1 : -1;
+          b.hop = { from: b.spot, to, t: 0 };
+          b.nextHop = b.t + rand(1.2, 2.4);
+        }
+      }
+      const p = perch();
+      b.x = p.x;
+      b.y = p.y - lift;
       // 光标靠太近，吓飞了
       if (b.t > b.stay || (cursor && Math.hypot(cursor.x - b.x, cursor.y - b.y) < 46)) {
         b.phase = 'out';
         b.t = 0;
-        target.vel += 3;
+        if (target) target.vel += 3;
       }
     } else {
       const dx = b.exit.x - b.x, dy = b.exit.y - b.y;
       const d = Math.hypot(dx, dy);
-      b.x += (dx / (d || 1)) * 120 * dt;
-      b.y += (dy / (d || 1)) * 120 * dt + Math.sin(b.t * 10) * 30 * dt;
+      b.x += (dx / (d || 1)) * speed * 1.26 * dt;
+      b.y += (dy / (d || 1)) * speed * 1.26 * dt + Math.sin(b.t * 10) * 30 * dt;
       b.dir = dx >= 0 ? 1 : -1;
       if (d < 10 || b.t > 6) this.butterfly = null;
     }
+  }
+
+  /** 小山雀低头啄食的程度 */
+  private get peck(): number {
+    const b = this.butterfly;
+    if (!b || b.kind !== 'tit' || b.phase !== 'land' || b.hop) return 0;
+    return Math.max(0, Math.sin(b.t * 7)) * (Math.sin(b.t * 1.7) > 0 ? 1 : 0);
   }
 
   /** 给特效层的画面（屏幕逻辑坐标） */
@@ -843,35 +1309,51 @@ export class Garden {
         const slot = this.slotOf(p, r);
         if (slot.scale <= 0) return [];
         return [{
-          x: r.x + slot.off, y: r.y, species: p.species, growth: p.shown, angle: p.angle + p.lean, pop: Math.max(0, p.pop),
+          x: r.x + slot.off, y: r.y, species: p.species, growth: p.shown, angle: p.angle + p.lean, pop: Math.max(0, p.pop) * (1 - p.duck),
           puffed: !!p.puffedAt && now - p.puffedAt < DANDELION_REGROW, seed: p.seed, scale: slot.scale,
+          look: this.lookOf(p),
         }];
       })
       : [];
-    const vines = show ? sideVines(r, this.plants.map((p) => ({ u: p.u, growth: p.shown })), this.vine.angle) : [];
+    // 冬天窗角挂冰凌，不长藤
+    const vines = show && this.season !== 'winter' ? sideVines(r, this.plants.map((p) => ({ u: p.u, growth: p.shown })), this.vine.angle) : [];
     const vine = vines[0] ?? null;
     const b = this.butterfly;
     return {
       alpha: this.alpha,
       plants,
       particles: this.particles.map((q) => ({
-        kind: q.kind, x: q.x, y: q.y, rot: q.rot, size: q.size, color: q.color,
+        kind: q.kind, x: q.x, y: q.y, rot: q.rot, size: q.size, color: q.color, behind: q.behind && show ? true : undefined,
         alpha: q.kind === 'sparkle' ? q.life / q.max : Math.min(1, q.life / 0.8),
       })),
-      butterfly: b ? { x: b.x, y: b.y, flap: b.phase === 'land' ? 0.35 + 0.65 * Math.abs(Math.sin(b.t * 2.2)) : Math.abs(Math.sin(b.t * 16)), dir: b.dir, hue: b.hue } : null,
-      cloud: this.cloud,
+      butterfly: b ? {
+        x: b.x, y: b.y, dir: b.dir, hue: b.hue, kind: b.kind, perched: b.phase === 'land' && !b.hop, peck: this.peck,
+        flap: b.phase === 'land' && b.kind === 'butterfly' ? 0.35 + 0.65 * Math.abs(Math.sin(b.t * 2.2)) : Math.abs(Math.sin(b.t * (b.kind === 'tit' ? 26 : 16))),
+      } : null,
+      cloud: this.cloud && { ...this.cloud, kind: ({ spring: 'rain', summer: 'storm', autumn: 'wind', winter: 'snow' } as const)[this.season], flash: this.flash },
       seed: this.seed ? { x: this.seed.x, y: this.seed.y } : null,
       vine,
       vines,
       ledge: show ? { x: r.x, y: r.y, w: r.w, h: r.h } : undefined,
+      gap: show && this.hangGap > 0 ? { x: r.x + this.hangAt, y: r.y, half: HANG_HALF * this.hangGap } : undefined,
+      season: this.season,
+      festival: this.festival,
+      blink: this.blink,
+      cover: show && hasCover(this.season) ? { cell: COVER_CELL, depth: this.cover.packed } : undefined,
+      ice: show && this.season === 'winter' ? [this.ice[0], this.ice[1]] : undefined,
+      wet: this.wet || undefined,
+      fireflies: this.fireflies.length ? this.fireflies.map(({ x, y, glow }) => ({ x, y, glow })) : undefined,
     };
   }
 
+  /** 猫会盯着看的客人：蝴蝶、蜻蜓、小山雀，或者飞在最前面的萤火虫 */
   get butterflyPos(): Vec2 | null {
-    return this.butterfly ? { x: this.butterfly.x, y: this.butterfly.y } : null;
+    const guest = this.butterfly ?? this.fireflies[0];
+    return guest ? { x: guest.x, y: guest.y } : null;
   }
 
   rescale(ratio: number) {
+    this.fireflies = [];
     for (const q of this.particles) {
       q.x *= ratio;
       q.y *= ratio;

@@ -371,8 +371,9 @@ function samplePlayPoke(
   let gBubble: ActorSample['bubble'] = null;
   const gState = baseState(t, (-dir) as 1 | -1);
 
-  if (t < 1.85) {
-    const seg = strollSegment(t, 0, 1.85, dir * 268, dir * 96, 0, 0.36);
+  // 站定后留 0.8 秒坐下转正，再抬爪。
+  if (t < 1.15) {
+    const seg = strollSegment(t, 0, 1.15, dir * 212, dir * 96, 0, 0.36);
     gDx = seg.x;
     gState.activity = 'walk';
     gState.activityTime = t;
@@ -382,7 +383,7 @@ function samplePlayPoke(
   } else if (t < 4.1) {
     gDx = dir * 96;
     gState.activity = 'idle';
-    gState.activityTime = t - 1.85;
+    gState.activityTime = t - 1.15;
     gState.expression = 'playful' in gState ? 'happy' : 'happy';
     gState.lookAt = { x: PET_X - dir * 110, y: GROUND_Y - 74 };
     if (gPokeLift > 0 || gPokeReach > 0) {

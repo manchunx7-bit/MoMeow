@@ -6,7 +6,7 @@ import { createSumiVoice } from './voice';
 
 /**
  * 墨丸 Sumi
- * 琥珀眼的小黑猫，戴着红项圈和小金铃。
+ * 琥珀眼的小黑猫，戴着红项圈和小金铃，毛里藏着星光，胸前一弯月牙。
  * 人设：嘴硬心软的傲娇猫 —— 嫌你烦，但你一不理它，它就会自己溜达过来找你。
  */
 export const sumi: PetDefinition = {
@@ -14,7 +14,7 @@ export const sumi: PetDefinition = {
   name: '墨丸',
   nameEn: 'Sumi',
   species: '黑猫',
-  tagline: '戴红项圈的傲娇小黑猫，嘴上嫌弃，身体很诚实。',
+  tagline: '毛里藏着星星的傲娇小黑猫',
   accent: '#f6c94e',
   cardboardTheme: cardboardThemeFromCoat(SUMI_COAT),
   stridePixels,
@@ -47,6 +47,7 @@ export const sumi: PetDefinition = {
     dragged: ['放、放我下来！', '喵呜呜呜？！', '后颈…后颈不要拎啦'],
     dropped: ['哼，安全着陆。', '猫猫永远四脚落地喵', '吓死本喵了…'],
     sleep: ['困了…呼…', '本喵…就眯一会儿…', 'Zzz…'],
+    nest: ['哼…这窝，还行', '本喵踩踩看', '别看，本喵要铺床'],
     wake: ['哈啊～睡得真好', '嗯…本喵刚才没有睡着哦'],
     wakeGrumpy: ['谁吵醒本喵的！', '喵！做梦正抓到鱼呢！'],
     startled: ['！！', '吓、吓死猫了！', '什么东西飞过去了？！'],
@@ -91,6 +92,10 @@ export const sumi: PetDefinition = {
     heistCaught: ['呸！难吃。', '……本喵什么都没拿。', '谁稀罕你的光标。'],
     gardenPlant: ['种好了。……才不是为了你。', '本喵的花，不许摘。'],
     gardenPick: ['……好看吗？不许笑。', '戴上了，本喵本来就好看。'],
+    autumnPlant: ['种下了。秋天的东西，长得慢。', '……落叶有什么好玩的。（踩了一脚）'],
+    autumnPick: ['一片叶子而已，别大惊小怪。'],
+    snowPlant: ['堆好了。……才不像本喵。', '冷死了。本喵只是顺手堆的。'],
+    snowPick: ['……香的。勉强戴一会儿。'],
     agentStart: ['本喵替你盯着它。', '开工了？本喵监工。'],
     agentWaiting: ['喂，它在等你点头。', '……它卡住了，等你批准呢。', '再不理它，本喵就替你按了。'],
     agentDone: ['它干完了。……本喵也盯累了。', '活干完了，去看看吧。'],

@@ -11,6 +11,8 @@ import { DuoMirror, type DuoActor } from './core/duo-mirror';
 import { AWAY, frameRate, maxStep, PACE } from './core/pace';
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from './core/stage';
 import { drawDeskPlay } from './pets/sumi/desk-props';
+import { DEFAULT_BED, isBedId } from './core/bed';
+import { isSeasonSetting, type SeasonSetting } from './core/season';
 import { load, save } from './core/store';
 import { World } from './core/world';
 import { createPanelController } from './panel/controller';
@@ -20,7 +22,7 @@ import { CUSTOM_PET_ID } from './pets/custom/definition';
 import { getPet, storeCustomProfile } from './pets/registry';
 import type { HitZone, PetRenderer, PetState, PetVoice, Vec2 } from './pets/types';
 import { createPlatform, type CaretPoint, type MenuAction, type OverlayMode, type OverlayState } from './platform';
-import { autoSize, withZoom } from './platform/zoom';
+import { autoSize, SIZE_MAX, withZoom } from './platform/zoom';
 
 async function main() {
   const native = await createPlatform();
@@ -31,11 +33,16 @@ async function main() {
   // —— 桌宠大小：首次运行由系统按屏幕挑一个不打扰的尺寸，之后用菜单里的滑块调整 ——
   // 自检页面直接对比虚拟坐标与模拟桌面坐标，固定按原尺寸运行，也不改写存档里的大小。
   const selftest = location.pathname.endsWith('/selftest.html');
+  const seasonFlag = (fallback: SeasonSetting): SeasonSetting => {
+    const asked = import.meta.env.DEV || selftest ? new URLSearchParams(location.search).get('season') : null;
+    return isSeasonSetting(asked) ? asked : isSeasonSetting(fallback) ? fallback : 'auto';
+  };
   let size = selftest ? 1 : saved.settings?.size;
   if (!size) {
     const [monitors, at] = await Promise.all([native.getMonitors(), native.getWindowPos()]);
-    const here = monitors.find((m) => at.x >= m.x && at.x < m.x + m.w && at.y >= m.y && at.y < m.y + m.h);
-    size = autoSize((here ?? monitors[0])?.h ?? 1040);
+    const here = monitors.find((m) => at.x >= m.x && at.x < m.x + m.w && at.y >= m.y && at.y < m.y + m.h) ?? monitors[0];
+    // 按这块屏幕自己的缩放比例换回它的逻辑高度（Windows 上猫咪窗口的比例是固定的，见 platform/tauri.ts）
+    size = autoSize(here ? here.h / (here.petScale ?? 1) : 1040);
   }
   const zoom = withZoom(native, size);
   const platform = zoom.platform;
@@ -62,7 +69,9 @@ async function main() {
 
   // —— 组装 ——
   const world = new World(platform);
-  await world.init(saved.x ?? null);
+  // 存档记的是脚底的屏幕位置，与猫的大小无关；旧存档只有按当时大小换算的 world.x。
+  const savedFoot = saved.footX ?? (saved.x != null ? (saved.x + PET_X) * (saved.settings?.size ?? size) : null);
+  await world.init(savedFoot === null ? null : savedFoot / size - PET_X);
   let renderer = pet.createRenderer();
   const fx = new Fx();
   const bubble = new Bubble();
@@ -79,6 +88,9 @@ async function main() {
     hideInScreenshots: false,
     idleBeforeRoam: saved.settings?.idleBeforeRoam ?? 30,
     size: selftest ? saved.settings?.size : size,
+    // 自检固定在春天，结果不随真实日期变化；要看别的季节就加 ?season=
+    bed: isBedId(saved.settings?.bed) ? saved.settings.bed : DEFAULT_BED,
+    season: selftest ? seasonFlag('spring') : seasonFlag(saved.settings?.season ?? 'auto'),
   }, companion);
   // 在猫咪的第一帧之前恢复系统窗口的截图设置。
   let captureRestoreFailed = false;
@@ -102,7 +114,7 @@ async function main() {
 
   // —— 声音 ——
   bubble.onReply = () => {
-    if (brain.settings.sound && brain.settings.babble && !voice.vocalizing && !brain.state.purring) {
+    if (brain.settings.sound && brain.settings.babble && !brain.hibernating && !voice.vocalizing && !brain.state.purring) {
       void voice.play('babble');
     }
   };
@@ -128,6 +140,9 @@ async function main() {
     if (document.hidden) audio.suspend();
     else { audio.resume(); wakeLoop(); }
   });
+
+  // 脚下的窗口被关掉、前台换了窗口：猫马上往下掉、花草马上收，不等低帧率的下一帧。
+  world.onWindowsChanged = () => wakeLoop();
 
   // —— 全局输入（光标位置在屏幕坐标，转换到舞台坐标） ——
   /** 光标离舞台多近（逻辑像素）算是在猫附近。 */
@@ -198,8 +213,8 @@ async function main() {
     if (brain.fishingPoke(p.x, p.y)) return;
     const zone = brain.cardboardBoxHitTest(p.x, p.y) ? 'box' : petHit(p);
     if (!zone) return;
-    if (zone === 'gum') {
-      brain.poke(zone);
+    if (zone === 'gum' || zone === 'soul' || zone === 'slip' || zone === 'lift' || zone === 'pin' || zone === 'nudge') {
+      brain.poke(zone, p);
       return;
     }
     press = { zone, id: e.pointerId, x: e.screenX, y: e.screenY, at: performance.now() };
@@ -433,7 +448,8 @@ async function main() {
     return true;
   };
   const persist = () =>
-    save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, garden: brain.gardenSave, x: world.x, savedAt: Date.now() });
+    save({ petId, needs: brain.needs, settings: brain.settings, companion: brain.companionSnapshot, typing: brain.typingSave, garden: brain.gardenSave, x: world.x,
+      footX: (world.x + PET_X) * zoom.zoom, savedAt: Date.now() });
   /** 接过演出里的渲染器，或直接预热新猫并放在当前落脚点。 */
   const takePet = (id: string, facing: 1 | -1, adopted: PetRenderer | null, guestVoice: PetVoice | null) => {
     const nextPet = getPet(id);
@@ -582,16 +598,53 @@ async function main() {
     petUpdate = (await import('./pet-update')).mountPetUpdate();
   }
 
+  // 光标的速度与上一帧位置（主循环使用；改变大小时一起换算）
+  let cursorSpeed = 0;
+  let cursorIdle = 99;
+  let lastScreen: Vec2 | null = null;
+
+  /** 选好的大小 × 脚下这块屏幕的缩放比例（相对猫咪窗口固定的比例，见 platform/tauri.ts）。 */
+  const fittedZoom = (chosen: number) => Math.min(SIZE_MAX, chosen * (world.area.petScale ?? 1));
+  /**
+   * 改变猫的大小：整个虚拟桌面按比例换算，脚底在真实屏幕上的位置不动（见 World.rescale）。
+   * 光标的记录也一起换算，否则会被当成一次猛甩或挪动。
+   */
+  function applyZoom(next: number) {
+    if (Math.abs(next - zoom.zoom) < 1e-4) return;
+    const ratio = zoom.setZoom(next);
+    const scaled = (p: Vec2) => ({ x: p.x * ratio, y: p.y * ratio });
+    if (cursorKnown) cursorScreen = scaled(cursorScreen);
+    if (lastScreen) lastScreen = scaled(lastScreen);
+    if (pendingCaret) pendingCaret = { ...pendingCaret, ...scaled(pendingCaret) };
+    cursorSpeed *= ratio;
+    world.rescale(ratio);
+    brain.rescaleCup(ratio);
+    brain.rescaleCardboard(ratio);
+    bubble.scale = brain.settings.size ? Math.min(1, next / brain.settings.size) : 1;
+    overlayStale = true;
+  }
+  /** 只在猫歇着时才换：走动、扑跳、拖拽、道具和演出都记着旧单位的目标，半路换算会让它掉头或跳一下。 */
+  const RESIZE_AT_REST: ReadonlySet<string> = new Set(['idle', 'loaf', 'groom', 'sleep']);
+  /** 跨到缩放比例不同的屏幕后，等猫歇下来再一次调好大小。 */
+  const syncZoom = () => {
+    const chosen = brain.settings.size;
+    if (world.area.petScale === undefined || !chosen) return;
+    const next = fittedZoom(chosen);
+    if (Math.abs(next - zoom.zoom) < 1e-4 || duo || duoHold > 0 || handover || activeVisit || press || playPress !== null ||
+        armedSwat || world.dragging || world.inFlight || world.hanging || brain.deskPlay.visible ||
+        !RESIZE_AT_REST.has(brain.state.activity) || !brain.canApplyChatPet) return;
+    applyZoom(next);
+  };
+
+  // 只有用户拖了大小滑块才立刻换；跨屏后的调整仍等猫歇下来（syncZoom）。
+  let chosenSize = brain.settings.size;
   const control = createPanelController(() => petId, brain, world, platform, () => {
     bubble.muted = brain.settings.muteChat;
     applyAudio();
     const next = brain.settings.size;
-    if (next && next !== zoom.zoom) {
-      const ratio = zoom.setZoom(next);
-      world.rescale(ratio);
-      brain.rescaleCup(ratio);
-      brain.rescaleCardboard(ratio);
-      overlayStale = true;
+    if (next && next !== chosenSize) {
+      chosenSize = next;
+      applyZoom(fittedZoom(next));
     }
   }, persist, switchPet);
   const panel = await attachPanel(platform.kind, async (cmd) => {
@@ -625,12 +678,11 @@ async function main() {
   // —— 主循环 ——
   let last = performance.now();
   let lastLocal = { x: -9999, y: -9999 };
-  let cursorSpeed = 0;
-  let cursorIdle = 99;
-  let lastScreen: Vec2 | null = null;
+  let sentCursorRate: number = PACE.lively;
 
   /** 推进一帧：感知 → 决策 → 动画 → 绘制 */
   const tick = (dt: number, elapsed = dt) => {
+    syncZoom();
     // 空闲计时走真实时间，动画仍限制步长。两帧之间来回动鼠标或滚轮也会重置计时。
     userIdle = lastActivityAt === null ? userIdle + elapsed : Math.max(0, (performance.now() - lastActivityAt) / 1000);
     lastActivityAt = null;
@@ -787,12 +839,25 @@ async function main() {
     // 特效层上有激光、飞行道具，或花圃在浇水、下种子、跟着窗口挪动时才满帧；静止的花圃不占帧率
     const overlayBusy = mode === 'laser' || brain.overlayAnimating;
     const gesture = userIdle < AWAY.after && renderer.gestureInMotion;
-    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || hover || boxHover || brain.deskPlay.visible || box || nearCursor || fx.hasKeyGlyphs || fx.hasSeal || renderer.poseInMotion || gesture), userIdle);
+    const activeHover = !brain.hibernating && hover;
+    const activeBoxHover = !brain.hibernating && (boxHover || brain.deskPlay.visible);
+    pace = frameRate(brain.state, !!(world.dragging || press || mouseDown || overlayBusy || activeHover || activeBoxHover || box || nearCursor || fx.hasSeal || renderer.poseInMotion || gesture), userIdle);
     // 花草摇摆、飘花瓣、蝴蝶都很柔和：30 帧足够，铺满桌面的特效层只用合成一半的帧。
-    if (mode !== 'off' && brain.gardenAnimating) pace = Math.max(pace, PACE.calm);
+    if (mode !== 'off' && brain.gardenAnimating && !brain.hibernating) pace = Math.max(pace, PACE.gentle);
+    // 打字时飘出的字母慢慢上浮，30 帧就够顺滑；连着打字时字母一直都在，满帧会让 CPU 和显卡整段时间翻倍。
+    if (fx.hasKeyGlyphs) pace = Math.max(pace, PACE.gentle);
+    // 发呆时冒出的爱心、问号也按 30 帧飘；睡着时的呼噜泡和人走开以后不必。
+    if (pace === PACE.calm && fx.drifting && userIdle < AWAY.after) pace = PACE.gentle;
+    // 跟着光标快速运动的东西（拖拽、小鱼、毛线、追逐）才要满帧的光标；眨眼之类的满帧动作不算。
+    const tracking = world.dragging || !!press || overlayBusy || activeBoxHover || frameRate(brain.state, false) >= PACE.lively;
+    const cursorRate = tracking ? PACE.lively : Math.min(pace, PACE.gentle);
+    if (cursorRate !== sentCursorRate) {
+      sentCursorRate = cursorRate;
+      platform.setCursorRate?.(cursorRate);
+    }
   };
 
-  // —— 节奏：活跃时最多约 60 帧，平静 30 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——
+  // —— 节奏：活跃时最多约 60 帧，小动作 30 帧，发呆 20 帧，睡着 15 帧；没人在看时更低（见 core/pace.ts） ——
   // 低帧率时用定时器休眠到下一帧，而不是每个屏幕刷新周期都醒来；高刷屏上活跃帧率也不超过约 60 帧。
   let pace: number = PACE.lively;
   let due = last + 1000 / pace;
@@ -822,6 +887,8 @@ async function main() {
     if (pace !== previousPace || due <= now + 1) due = now + interval;
     schedule();
   }
+  // 第一帧之前就按脚下的屏幕定好大小。
+  if (world.area.petScale !== undefined && brain.settings.size) applyZoom(fittedZoom(brain.settings.size));
   wakeLoop = () => {
     pace = PACE.lively;
     due = Math.min(due, last + 1000 / pace);

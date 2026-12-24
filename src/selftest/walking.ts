@@ -1,6 +1,7 @@
 import type { Brain } from '../core/brain';
 import type { World } from '../core/world';
 import { PACE } from '../core/pace';
+import { PET_X } from '../core/stage';
 import { GAIT_OFFSET, legPose, STRIDE, SUMI_SCALE, type ProfileLeg } from '../pets/sumi/gait';
 import { SumiRenderer } from '../pets/sumi/renderer';
 import type { PetRenderer, PetState, Vec2 } from '../pets/types';
@@ -94,6 +95,100 @@ function checkGaitHandoffs(base: PetState, check: Check) {
   }
 }
 
+/** 停步坐下：前爪收到胸下，臀部落地后才转正面。举着爪子起身时，前腿仍要撑在地上。 */
+/** 动作被打断或直接相接时，姿势要从当前位置接着走，不突跳，也不提前做下一个动作。 */
+function checkInterruptions(base: PetState, check: Check) {
+  type Pose = Inspection & { bellyRoll: number; legUp: number; blanket: number; blanketAlpha: number; blanketSlide: number; standingTurn: boolean; pawR: { y: { value: number } } };
+  for (const fps of [30, 60, 120]) {
+    for (const dir of [-1, 1] as const) {
+      const r = new SumiRenderer() as unknown as Pose;
+      const state: PetState = { ...base, airborne: 0, skid: 0, spin: false, nuzzle: null, walkStretch: undefined, lookAt: null, facing: dir };
+      const run = (patch: Partial<PetState>, seconds: number, sample?: () => void) => {
+        Object.assign(state, patch);
+        for (let i = 0; i < Math.round(seconds * fps); i++) {
+          state.time += 1 / fps;
+          state.activityTime = i / fps;
+          r.update(1 / fps, state);
+          sample?.();
+        }
+      };
+      const who = `${fps} fps ${dir > 0 ? '向右' : '向左'}`;
+      run({ activity: 'idle', moveSpeed: 0 }, 1);
+
+      run({ activity: 'bellyUp', bellyTrap: { side: dir, roll: 1, phase: 'invite', baiting: false, peekEye: 0, rub: 0, kickT: 0, fakeCursor: null } }, 1);
+      const rolled = r.bellyRoll;
+      run({ activity: 'idle', bellyTrap: null }, 1 / fps);
+      const jerk = (rolled - r.bellyRoll) * fps / 60;
+      run({}, 1);
+      check(`${who}翻着肚皮被打断时缓缓翻回来`, rolled > 0.95 && jerk < 0.08 && r.bellyRoll < 0.01, `第一帧 ${jerk.toFixed(3)}，收尾 ${r.bellyRoll.toFixed(3)}`);
+
+      run({ activity: 'legLick', legLick: { side: dir, lift: 1, lickTime: 0, freeze: 0 } }, 1);
+      let turned = 0;
+      run({ activity: 'walk', legLick: null }, 1, () => { if (r.legUp > 0.4) turned = Math.max(turned, r.profile); });
+      check(`${who}举着的腿放下来以后才转身起步`, turned < 0.05 && r.profile > 0.9, `腿还举着时转了 ${turned.toFixed(2)}`);
+
+      let early = 0;
+      run({ activity: 'walk', moveSpeed: dir * 60 }, 1);
+      run({ activity: 'threatClose', moveSpeed: 0, closeThreatTip: { x: 210, y: 300 } }, 2.4, () => { if (r.profile > 0.2) early = Math.max(early, -r.pawR.y.value); });
+      check(`${who}走到关闭键旁，转正坐好才抬爪`, early < 14, `侧身时爪子抬到 ${early.toFixed(1)}`);
+
+      run({ activity: 'idle', closeThreatTip: undefined }, 1);
+      run({ activity: 'chase', moveSpeed: dir * 500 }, 1);
+      let seated = 0, front = 0;
+      run({ facing: -dir as 1 | -1, moveSpeed: -dir * 500 }, 0.8, () => { if (r.profile < 0.5) { front++; if (!r.standingTurn) seated++; } });
+      check(`${who}全速折返经过正面时仍站着`, front > 0 && seated === 0, `${front} 帧里坐下 ${seated} 帧`);
+      let slow = 0;
+      run({ moveSpeed: 0, lookAt: { x: PET_X - dir * 200, y: 200 } }, 0.3, () => { slow = Math.max(slow, 1 - r.profile); });
+      check(`${who}追逐中稍一停顿不立刻转正`, slow < 0.05, `转了 ${slow.toFixed(2)}`);
+
+      run({ activity: 'sleep', moveSpeed: 0, blanket: { cover: 1, color: 0, tucked: true } }, 2.5);
+      let sheer = 0;
+      run({ activity: 'yawn', blanket: null }, 0.3, () => { sheer = Math.max(sheer, 1 - r.blanketAlpha); });
+      run({}, 0.4);
+      check(`${who}掀开的毯子先滑落再消失`, sheer < 0.05 && r.blanketAlpha === 0, `滑落途中透明 ${sheer.toFixed(2)}`);
+    }
+  }
+}
+
+function checkSettling(base: PetState, check: Check) {
+  for (const fps of [30, 60, 120]) {
+    const r = new SumiRenderer() as unknown as Inspection;
+    const state = { ...base, airborne: 0, skid: 0, spin: false, nuzzle: null, walkStretch: undefined, lookAt: null };
+    const step = (activity: PetState['activity'], speed: number, facing: 1 | -1, seconds: number, sample?: () => void) => {
+      Object.assign(state, { activity, facing });
+      for (let i = 0; i < Math.round(seconds * fps); i++) {
+        state.moveSpeed = (r.sitting ?? 0) > 0 && speed ? 0 : speed;
+        state.time += 1 / fps;
+        state.activityTime = i / fps;
+        r.update(1 / fps, state);
+        sample?.();
+      }
+    };
+    for (const dir of [-1, 1] as const) {
+      step('idle', 0, dir, 1);
+      let reach = 0, early = 0;
+      // 从步态的不同相位停下，收脚的起点各不相同。
+      for (const seconds of [1.6, 1.75, 1.9, 2.05]) {
+        step('walk', dir * 62, dir, seconds);
+        step('idle', 0, dir, 1.6, () => {
+          const sit = r.sitting ?? 0;
+          if (sit < 0.7) early = Math.max(early, 1 - r.profile);
+          if (sit > 0.6 && r.profile > 0.3) for (const leg of r.g.legs) if (leg.fore) reach = Math.max(reach, leg.foot.x - leg.root.x);
+        });
+      }
+      check(`${fps} fps ${dir > 0 ? '向右' : '向左'}停步先收爪坐稳再转正，前爪不往前劈`, early < 0.1 && reach < 14 && r.profile === 0,
+        `坐稳前转身 ${early.toFixed(2)}，前爪最远伸出 ${reach.toFixed(1)}`);
+      step('facepaw', 0, dir, 1.2);
+      let lift = 0;
+      step('walk', dir * 62, dir, 1, () => {
+        const front = r.g.legs.filter(leg => leg.fore);
+        if (r.profile > 0.4 && (r.sitting ?? 0) > 0.25 && front.length) lift = Math.max(lift, Math.min(...front.map(leg => -leg.foot.y)));
+      });
+      check(`${fps} fps ${dir > 0 ? '向右' : '向左'}放下捂脸的爪子起身，至少一条前腿撑地`, lift < 4, `离地 ${lift.toFixed(1)}`);
+    }
+  }
+}
+
 function checkTailFlick(base: PetState, check: Check) {
   const r = new SumiRenderer();
   const state: PetState = { ...base, activity: 'idle', expression: 'neutral', facing: -1, moveSpeed: 0 };
@@ -125,6 +220,8 @@ export function checkWalking(brain: Brain, world: World, renderer: unknown, tick
   checkStrideRhythm(check);
   checkTailFlick(brain.state, check);
   checkGaitHandoffs(brain.state, check);
+  checkSettling(brain.state, check);
+  checkInterruptions(brain.state, check);
   const r = renderer as Inspection;
   const controller = brain as unknown as { go(a: 'walk' | 'idle'): void; duration: number; presetWalk: number; nextWalkPause: number; walkPause: number };
   Object.assign(brain.settings, { quiet: false, roam: true, perch: false, sound: false });

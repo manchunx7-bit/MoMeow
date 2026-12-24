@@ -12,7 +12,11 @@
 mod capture_windows;
 mod desktop;
 #[cfg(windows)]
+mod dpi_windows;
+#[cfg(windows)]
 mod legacy;
+#[cfg(windows)]
+mod memory_windows;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -40,6 +44,8 @@ const MAIN: &str = "main";
 const OVERLAY: &str = "overlay";
 
 static MAIN_SCALE_BITS: AtomicU64 = AtomicU64::new(f64::to_bits(1.0));
+/// Windows 上猫咪窗口的比例已固定（见 dpi_windows.rs），之后 MAIN_SCALE 不再跟着显示器变。
+static STAGE_PINNED: AtomicBool = AtomicBool::new(false);
 static PET_CENTER_X: AtomicI32 = AtomicI32::new(0);
 static PET_CENTER_Y: AtomicI32 = AtomicI32::new(0);
 static USER_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -89,6 +95,8 @@ struct Rect {
     y: i32,
     w: u32,
     h: u32,
+    /// 这块显示器自己的缩放比例
+    scale: f64,
 }
 
 /// 将显示器工作区转换为前端主窗口坐标系（macOS 统一按主窗口缩放倍率归一化，适配多屏/Retina）。
@@ -102,6 +110,7 @@ fn monitor_work_area(m: &tauri::Monitor) -> Rect {
             y: (wa.position.y as f64 * ratio).round() as i32,
             w: (wa.size.width as f64 * ratio).round().max(0.0) as u32,
             h: (wa.size.height as f64 * ratio).round().max(0.0) as u32,
+            scale: m.scale_factor(),
         };
     }
     #[cfg(not(target_os = "macos"))]
@@ -110,7 +119,14 @@ fn monitor_work_area(m: &tauri::Monitor) -> Rect {
         y: wa.position.y,
         w: wa.size.width,
         h: wa.size.height,
+        scale: m.scale_factor(),
     }
+}
+
+/// 猫咪窗口固定使用的比例（物理像素 / 前端坐标）；没有固定时返回 None，前端照旧跟随窗口所在显示器。
+#[tauri::command]
+fn stage_scale() -> Option<f64> {
+    STAGE_PINNED.load(Ordering::Relaxed).then(main_scale)
 }
 
 /// 返回包含该点（物理像素）的显示器工作区，即去掉任务栏后的区域
@@ -155,11 +171,18 @@ static DESKTOP_WATCH: Mutex<DesktopWatch> = Mutex::new(DesktopWatch {
 });
 static DESKTOP_CHANGED: Condvar = Condvar::new();
 
+/// 叫醒窗口观察线程：它可能睡在条件变量上，Windows 上也可能睡在消息循环里。
+fn wake_desktop_watch() {
+    DESKTOP_CHANGED.notify_all();
+    #[cfg(windows)]
+    perch_events::wake();
+}
+
 fn desktop_visibility_changed(visible: bool) {
     let mut watch = DESKTOP_WATCH.lock().unwrap();
     watch.visible = visible;
     watch.refresh = true;
-    DESKTOP_CHANGED.notify_all();
+    wake_desktop_watch();
 }
 
 fn next_desktop_request(observed: PerchTarget) -> (PerchTarget, bool, bool) {
@@ -219,7 +242,7 @@ fn set_perch_target(hwnd: Option<i64>) {
         watch.target.generation = watch.target.generation.wrapping_add(1);
     }
     watch.refresh = true;
-    DESKTOP_CHANGED.notify_all();
+    wake_desktop_watch();
 }
 
 #[derive(Serialize, Clone, PartialEq)]
@@ -237,7 +260,7 @@ struct DesktopWindows {
 #[tauri::command]
 fn refresh_desktop() {
     DESKTOP_WATCH.lock().unwrap().refresh = true;
-    DESKTOP_CHANGED.notify_all();
+    wake_desktop_watch();
 }
 
 /// 系统多久没有键鼠输入了；拿不到时按“有人在用”处理（返回零）。
@@ -276,7 +299,7 @@ fn quiet_poll(idle_polls: u32) -> Duration {
 }
 
 /// 拖动时以 8ms 间隔读窗沿，停止后回到普通扫描。静止时的心跳也重发失效状态。
-/// 键鼠空闲几秒后前台窗口基本不会再变，扫描放慢；窗口被关、隐藏、最小化仍由系统事件即时唤醒。
+/// 键鼠空闲几秒后前台窗口基本不会再变，扫描放慢；脚下窗口被关、隐藏、最小化，以及前台切换（Windows）由系统事件即时唤醒。
 fn spawn_window_poller(app: AppHandle) {
     thread::spawn(move || {
         const SCAN: Duration = Duration::from_millis(33);
@@ -285,6 +308,9 @@ fn spawn_window_poller(app: AppHandle) {
         const IDLE_AFTER: Duration = Duration::from_secs(3);
         const IDLE_SCAN: Duration = Duration::from_millis(250);
         const IDLE_PERCH_SCAN: Duration = Duration::from_millis(100);
+        /// 前台刚切换时新窗口可能还没摆好，这段时间内不放慢扫描。
+        #[cfg(windows)]
+        const SETTLE: Duration = Duration::from_millis(500);
         let mut input_idle = InputIdle::default();
         let mut last_fg: Option<desktop::WinInfo> = None;
         let mut last_sent: Option<DesktopWindows> = None;
@@ -297,6 +323,8 @@ fn spawn_window_poller(app: AppHandle) {
         let mut next_foreground = Instant::now();
         let mut fast_until = next_foreground;
         let mut last_emit = next_foreground;
+        #[cfg(windows)]
+        let mut settle_until = next_foreground;
         loop {
             let (requested, visible, refresh) = next_desktop_request(target);
             let now = Instant::now();
@@ -306,10 +334,18 @@ fn spawn_window_poller(app: AppHandle) {
                 #[cfg(windows)]
                 events.observe(target.hwnd);
             }
+            #[cfg(windows)]
+            events.follow_foreground(visible || target.hwnd.is_some());
             if !visible && target.hwnd.is_none() {
                 continue;
             }
-            let sampled_foreground = now >= next_foreground || refresh;
+            #[cfg(windows)]
+            let switched = events.take_foreground_changed();
+            #[cfg(not(windows))]
+            let switched = false;
+            #[cfg(windows)]
+            if switched { settle_until = now + SETTLE; }
+            let sampled_foreground = now >= next_foreground || refresh || switched;
             if sampled_foreground {
                 // 前台是自己（刚点了猫）时复核上一次的前台窗口。
                 last_fg = match desktop::foreground_window() {
@@ -345,20 +381,25 @@ fn spawn_window_poller(app: AppHandle) {
                 last_sent = Some(msg);
                 last_emit = now;
             }
+            #[cfg(windows)]
+            let settling = now < settle_until;
+            #[cfg(not(windows))]
+            let settling = false;
             let period = if perch.is_some() && now < fast_until {
                 DRAG_SCAN
-            } else if input_idle.get(now) >= IDLE_AFTER {
+            } else if !settling && input_idle.get(now) >= IDLE_AFTER {
                 if target.hwnd.is_some() { IDLE_PERCH_SCAN } else { IDLE_SCAN }
             } else {
                 SCAN
             };
+            // 条件变量等待时收不到系统事件，所以 Windows 上一律睡在消息循环里。
             #[cfg(windows)]
-            if events.is_observing() {
-                events.wait(period);
-                continue;
+            events.wait(period);
+            #[cfg(not(windows))]
+            {
+                let watch = DESKTOP_WATCH.lock().unwrap();
+                drop(DESKTOP_CHANGED.wait_timeout_while(watch, period, |w| !w.refresh).unwrap());
             }
-            let watch = DESKTOP_WATCH.lock().unwrap();
-            drop(DESKTOP_CHANGED.wait_timeout_while(watch, period, |w| !w.refresh).unwrap());
         }
     });
 }
@@ -370,8 +411,8 @@ fn quit_app(app: AppHandle) {
 
 /// 显示 / 隐藏窗口时连同里面的 WebView2 一起切换。只隐藏外层窗口的话，网页仍以为自己可见，
 /// 动画帧和定时器会在后台照常空转；设为不可见后浏览器会暂停出帧并节流定时器。
-fn set_shown<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) -> tauri::Result<()> {
-    let webview: &tauri::Webview<R> = w.as_ref();
+fn set_shown(w: &tauri::WebviewWindow, visible: bool) -> tauri::Result<()> {
+    let webview: &tauri::Webview = w.as_ref();
     if visible {
         w.show()?;
         webview.show()?;
@@ -379,6 +420,8 @@ fn set_shown<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>, visible: bool) -> t
         webview.hide()?;
         w.hide()?;
     }
+    #[cfg(windows)]
+    memory_windows::set_low(webview, !visible || w.label() == MAIN);
     if w.label() == MAIN {
         desktop_visibility_changed(visible);
     }
@@ -537,6 +580,45 @@ fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
+/// 光标离猫较远时，两次上报之间至少隔这么久（毫秒）：网页平静时本来就只画 30 帧，睡着时 15 帧，
+/// 报得更勤也用不上，而每次上报都要经过主线程送进网页。
+static CURSOR_INTERVAL_MS: AtomicU64 = AtomicU64::new(16);
+
+/// 前端换了出帧节奏（帧/秒）时告诉这里，光标不必报得比画面还勤。
+#[tauri::command]
+fn set_cursor_rate(fps: f64) {
+    if fps.is_finite() && fps > 0.0 {
+        CURSOR_INTERVAL_MS.store(cursor_interval(fps), Ordering::Relaxed);
+    }
+}
+
+/// 比一帧略短，保证每帧都有新位置；最慢约 15 次/秒，猫睁眼看过来时不会迟钝。
+fn cursor_interval(fps: f64) -> u64 {
+    (900.0 / fps).clamp(16.0, 60.0) as u64
+}
+
+/// 光标在猫的窗口附近：悬停、抚摸和点击穿透都要立刻反应，始终按 60Hz 上报。
+/// 余量比前端判断“靠近”的范围（main.ts 的 NEAR）大一圈，快速移过来时提前切回来。
+fn near_pet(x: i32, y: i32) -> bool {
+    let scale = main_scale();
+    let dx = f64::from(x - PET_CENTER_X.load(Ordering::Relaxed)) / scale;
+    let dy = f64::from(y - PET_CENTER_Y.load(Ordering::Relaxed)) / scale;
+    dx.abs() < 400.0 && dy.abs() < 520.0
+}
+
+#[cfg(test)]
+mod cursor_rate_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_reports_keep_up_with_frames_without_outrunning_them() {
+        assert_eq!(cursor_interval(60.0), 16);
+        assert_eq!(cursor_interval(30.0), 30);
+        assert_eq!(cursor_interval(15.0), 60);
+        assert_eq!(cursor_interval(5.0), 60);
+    }
+}
+
 /// 60Hz 轮询全局鼠标和键盘状态，只在有变化时通知前端；空闲时降频
 #[cfg(not(target_os = "macos"))]
 fn spawn_input_poller(app: AppHandle) {
@@ -548,12 +630,15 @@ fn spawn_input_poller(app: AppHandle) {
         let mut prev_keys: HashSet<Keycode> = HashSet::new();
         let mut last: (i32, i32, bool) = (i32::MIN, i32::MIN, false);
         let mut idle_polls: u32 = 0;
+        // 有活动但还没上报：等到间隔够了再一起报，不会丢。
+        let mut owed = false;
+        let mut reported = Instant::now();
         loop {
             // 键鼠都没动过（系统的最后输入时间没变、没有按住的键或鼠标键、光标也没被程序挪动）时，
             // 不必逐个查询 256 个按键。持续空闲后逐步放慢（见 quiet_poll），一有输入立刻恢复。
             let tick = last_input_tick();
             let position = cursor_pos();
-            let quiet = tick.is_some() && tick == last_input && prev_keys.is_empty() && !last.2
+            let quiet = tick.is_some() && tick == last_input && prev_keys.is_empty() && !last.2 && !owed
                 && position == Some((last.0, last.1));
             if quiet {
                 idle_polls = idle_polls.saturating_add(1);
@@ -603,7 +688,13 @@ fn spawn_input_poller(app: AppHandle) {
             let active = tick.zip(last_input).is_some_and(|(now, prev)| now != prev)
                 || !pressed.is_empty() || (last.0 != i32::MIN && (x, y, down) != last);
             last_input = tick;
-            if active || (x, y, down) != last {
+            owed |= active || (x, y, down) != last;
+            let urgent = !pressed.is_empty() || down || last.2 || LASER.load(Ordering::Relaxed) || near_pet(x, y);
+            if owed && (urgent || reported.elapsed() >= Duration::from_millis(CURSOR_INTERVAL_MS.load(Ordering::Relaxed))) {
+                // 第一份坐标只是初始位置，不算活动。
+                let active = active || last.0 != i32::MIN;
+                owed = false;
+                reported = Instant::now();
                 last = (x, y, down);
                 // 猫的窗口总要；特效层只在激光笔模式下画红点时才用得到光标，其余时间不去唤醒它。
                 let caret = if typed > 0 { desktop::foreground_caret() } else { None };
@@ -632,6 +723,9 @@ fn spawn_input_poller(app: AppHandle) {
         let mut prev_keys: HashSet<Keycode> = HashSet::new();
         let mut last: (i32, i32, bool) = (i32::MIN, i32::MIN, false);
         let mut idle_polls: u32 = 0;
+        // 有活动但还没上报：等到间隔够了再一起报，不会丢。
+        let mut owed = false;
+        let mut reported = Instant::now();
         loop {
             if state.is_none() && last_ax_check.elapsed() >= Duration::from_secs(2) {
                 last_ax_check = Instant::now();
@@ -645,7 +739,7 @@ fn spawn_input_poller(app: AppHandle) {
             let (x, y) = ((lx * scale).round() as i32, (ly * scale).round() as i32);
             let down = macos::left_button_down();
             let idle_secs = macos::seconds_since_last_input();
-            let quiet = idle_secs > 0.25 && prev_keys.is_empty() && !down && (x, y, down) == last;
+            let quiet = idle_secs > 0.25 && prev_keys.is_empty() && !down && !owed && (x, y, down) == last;
             if quiet {
                 idle_polls = idle_polls.saturating_add(1);
                 thread::sleep(quiet_poll(idle_polls));
@@ -687,7 +781,13 @@ fn spawn_input_poller(app: AppHandle) {
             let active = idle_secs < 0.08
                 || !pressed.is_empty()
                 || (last.0 != i32::MIN && (x, y, down) != last);
-            if active || (x, y, down) != last {
+            owed |= active || (x, y, down) != last;
+            let urgent = !pressed.is_empty() || down || last.2 || LASER.load(Ordering::Relaxed) || near_pet(x, y);
+            if owed && (urgent || reported.elapsed() >= Duration::from_millis(CURSOR_INTERVAL_MS.load(Ordering::Relaxed))) {
+                // 第一份坐标只是初始位置，不算活动。
+                let active = active || last.0 != i32::MIN;
+                owed = false;
+                reported = Instant::now();
                 last = (x, y, down);
                 let caret = if typed > 0 { desktop::foreground_caret() } else { None };
                 let input = GlobalInput {
@@ -871,7 +971,8 @@ fn cardboard_swat(app: AppHandle, x: f64, y: f64, right: bool) -> Result<(), Str
         if !main.is_visible().unwrap_or(false) {
             return Ok(());
         }
-        let scale = main.scale_factor().unwrap_or(1.0);
+        // 窗口内的网页像素 = 物理像素 / 猫咪窗口的比例（固定后不再等于窗口所在显示器的比例）
+        let scale = main_scale();
         let Ok(outer) = main.outer_position() else {
             return Ok(());
         };
@@ -1031,6 +1132,11 @@ const PANEL: &str = "panel";
 const PANEL_W: f64 = 304.0;
 // 初始高度只用于首次定位，前端画好卡片后会按实际尺寸调用 fit_panel 校正。
 const PANEL_H: f64 = 440.0;
+/// 舞台（猫咪窗口）尺寸，与前端 core/stage.ts 一致。
+#[cfg(windows)]
+const STAGE_W: f64 = 300.0;
+#[cfg(windows)]
+const STAGE_H: f64 = 400.0;
 /// 舞台里猫的水平中心与脚底（与前端 core/stage.ts 一致）。
 const PET_X: f64 = 150.0;
 const GROUND_Y: f64 = 284.0;
@@ -1083,10 +1189,38 @@ fn autohide_taskbar_insets(_: (i32, i32, i32, i32)) -> [i32; 4] {
     [0; 4]
 }
 
+/// 菜单窗口的落点：逻辑坐标，以及落点所在显示器的缩放比例。
+#[derive(Clone, Copy)]
+struct PanelSpot {
+    x: f64,
+    y: f64,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    scale: f64,
+}
+
+impl PanelSpot {
+    /// Windows 上用物理坐标：逻辑坐标会按菜单窗口当前所在显示器换算，
+    /// 菜单上次留在另一块缩放比例不同的屏幕上时就会放错地方。
+    fn position(self) -> tauri::Position {
+        #[cfg(windows)]
+        return tauri::Position::Physical(PhysicalPosition::new(
+            (self.x * self.scale).round() as i32,
+            (self.y * self.scale).round() as i32,
+        ));
+        #[cfg(not(windows))]
+        tauri::Position::Logical(tauri::LogicalPosition::new(self.x, self.y))
+    }
+}
+
 /// 按菜单窗口的实际尺寸（逻辑像素）定位：卡片底边贴着猫脚，整张卡片留在工作区内。
-fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f64, f64)> {
+fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<PanelSpot> {
     let main = app.get_webview_window(MAIN)?;
     let pet_shown = main.is_visible().unwrap_or(false);
+    // 猫脚底的物理坐标：窗口物理尺寸 = 舞台 × main_scale()，Windows 上固定比例后它不一定等于所在显示器的比例。
+    let foot = main.outer_position().ok().filter(|_| pet_shown).map(|pos| {
+        let s = main_scale();
+        (pos.x as f64 + PET_X * s, pos.y as f64 + GROUND_Y * s)
+    });
     let near_cursor = || {
         #[cfg(target_os = "macos")]
         {
@@ -1096,7 +1230,12 @@ fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f6
         #[cfg(not(target_os = "macos"))]
         app.cursor_position().ok().and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
     };
-    let monitor = if pet_shown { main.current_monitor().ok().flatten() } else { near_cursor() }
+    // 窗口可能大半压在隔壁屏幕上，按脚下那块屏幕算（脚底正好在屏幕下沿，往上取一个像素）。
+    #[cfg(windows)]
+    let under_pet = || foot.and_then(|(x, y)| app.monitor_from_point(x, y - 1.0).ok().flatten());
+    #[cfg(not(windows))]
+    let under_pet = || main.current_monitor().ok().flatten();
+    let monitor = if pet_shown { under_pet() } else { near_cursor() }
         .or_else(|| main.current_monitor().ok().flatten())
         .or_else(|| main.primary_monitor().ok().flatten())?;
     let scale = monitor.scale_factor();
@@ -1115,11 +1254,9 @@ fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f6
     let inset = 10.0 - 6.0;
     let (min_x, max_x) = (ax - inset, ax + aw - panel_w + inset);
     let (min_y, max_y) = (ay - inset, ay + ah - panel_h + inset);
-    let main_scale_factor = main.scale_factor().unwrap_or(scale);
-    let (x, y) = match main.outer_position() {
-        Ok(pos) if pet_shown => {
-            let pos = pos.to_logical::<f64>(main_scale_factor);
-            let (cx, feet) = (pos.x + PET_X, pos.y + GROUND_Y);
+    let (x, y) = match foot {
+        Some((fx, fy)) => {
+            let (cx, feet) = (fx / scale, fy / scale);
             let right = cx + 64.0;
             let x = if right + panel_w <= ax + aw + inset { right } else { cx - 64.0 - panel_w };
             (x, feet - panel_h + 10.0)
@@ -1131,15 +1268,15 @@ fn panel_position(app: &AppHandle, (panel_w, panel_h): (f64, f64)) -> Option<(f6
             { (max_x - 6.0, max_y - 6.0) }
         }
     };
-    Some((x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y))))
+    Some(PanelSpot { x: x.clamp(min_x, max_x.max(min_x)), y: y.clamp(min_y, max_y.max(min_y)), scale })
 }
 
 /// 菜单按卡片实际高度调整窗口时，一并重新定位。窗口从顶部往下长，不重新定位的话底部会越过任务栏。
 #[tauri::command]
 fn fit_panel(app: AppHandle, window: tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     window.set_size(tauri::LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
-    if let Some((x, y)) = panel_position(&app, (width, height)) {
-        window.set_position(tauri::LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    if let Some(spot) = panel_position(&app, (width, height)) {
+        window.set_position(spot.position()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -1170,8 +1307,8 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
         if toggle && just_closed {
             return Ok(());
         }
-        if let Some((x, y)) = spot {
-            let _ = panel.set_position(tauri::LogicalPosition::new(x, y));
+        if let Some(spot) = spot {
+            let _ = panel.set_position(spot.position());
         }
         set_shown(&panel, true).map_err(|e| e.to_string())?;
         return panel.set_focus().map_err(|e| e.to_string());
@@ -1191,10 +1328,15 @@ async fn present_panel(app: AppHandle, toggle: bool) -> Result<(), String> {
         .skip_taskbar(true)
         .visible(false);
     builder = match spot {
-        Some((x, y)) => builder.position(x, y),
+        Some(spot) => builder.position(spot.x, spot.y),
         None => builder.center(),
     };
     let panel = builder.build().map_err(|e| e.to_string())?;
+    // 创建时的逻辑坐标按哪块屏幕换算由系统决定；显示前再按物理坐标摆正。
+    #[cfg(windows)]
+    if let Some(spot) = spot {
+        let _ = panel.set_position(spot.position());
+    }
     let handle = panel.clone();
     panel.on_window_event(move |event| {
         if let tauri::WindowEvent::Focused(false) = event {
@@ -1252,6 +1394,36 @@ fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
     launcher.is_enabled().map_err(|e| e.to_string())
 }
 
+/// Windows：猫咪窗口和特效层固定按各显示器中最高的缩放比例工作，跨屏时不再缩放、挪动（见 dpi_windows.rs）。
+/// 只在启动时决定一次；之后插上更高缩放比例的显示器，猫在那块屏幕上最大只画到这个比例。
+#[cfg(windows)]
+fn pin_stage_scale(app: &AppHandle, main: &tauri::WebviewWindow) {
+    let Some(scale) = app
+        .available_monitors()
+        .ok()
+        .and_then(|list| list.iter().map(|m| m.scale_factor()).reduce(f64::max))
+        .filter(|s| s.is_finite() && *s > 0.0)
+    else {
+        return;
+    };
+    // 特效层铺满所有显示器：一定不能让系统再缩放、挪动它。网页比例固定不了时，前端按 devicePixelRatio 换算。
+    if let Some(overlay) = app.get_webview_window(OVERLAY) {
+        if dpi_windows::hold_size(&overlay) {
+            dpi_windows::pin_page_scale(&overlay, scale);
+        }
+    }
+    if !dpi_windows::pin(main, scale) {
+        eprintln!("[deskpals] 无法固定猫咪窗口的缩放比例，将跟随所在显示器缩放");
+        return;
+    }
+    set_main_scale(scale);
+    STAGE_PINNED.store(true, Ordering::Relaxed);
+    let size = PhysicalSize::new((STAGE_W * scale).round() as u32, (STAGE_H * scale).round() as u32);
+    if let Err(e) = main.set_size(size) {
+        eprintln!("[deskpals] 无法调整猫咪窗口大小：{e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// AI 客户端调用的钩子入口：`MoMeow --momeow-hook <client>`，不启动界面。
 pub fn hook_main(client: Option<&str>) {
@@ -1266,6 +1438,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             work_area_at,
             monitors,
+            stage_scale,
+            set_cursor_rate,
             set_perch_target,
             refresh_desktop,
             overlay_set,
@@ -1299,18 +1473,30 @@ pub fn run() {
                 if let Ok(scale) = main.scale_factor() {
                     set_main_scale(scale);
                 }
+                #[cfg(windows)]
+                pin_stage_scale(app.handle(), &main);
                 if let Ok(pos) = main.outer_position() {
                     update_pet_center(pos);
                 }
                 main.on_window_event(|event| match event {
                     tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                        set_main_scale(*scale_factor);
+                        if !STAGE_PINNED.load(Ordering::Relaxed) {
+                            set_main_scale(*scale_factor);
+                        }
                     }
                     tauri::WindowEvent::Moved(pos) => {
                         update_pet_center(*pos);
                     }
                     _ => {}
                 });
+            }
+
+            // 特效层一开始就是收起的，不经过 set_shown；猫的窗口常驻桌面，一直保持低内存（见 memory_windows.rs）。
+            #[cfg(windows)]
+            for label in [MAIN, OVERLAY] {
+                if let Some(w) = app.get_webview_window(label) {
+                    memory_windows::set_low(w.as_ref(), true);
+                }
             }
 
             build_tray(app)?;

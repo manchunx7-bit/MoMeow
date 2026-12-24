@@ -187,6 +187,21 @@ html.native-panel body {
 html.native-panel .den {
   padding: 10px;
 }
+/* 小屏幕放不下整张卡片时，中间的内容自己滚动，底部按钮不会掉到任务栏下面 */
+html.native-panel .card {
+  max-height: calc(var(--room, 100000px) - 20px);
+}
+html.native-panel .view-main {
+  min-height: 0;
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(140 120 100 / 0.28) transparent;
+}
+html.native-panel .view-main > * {
+  flex-shrink: 0;
+}
 /* 浏览器预览：浮在模拟桌面右下角，就像真的从托盘弹出来 */
 .den.floating {
   position: fixed;
@@ -689,16 +704,19 @@ html.native-panel .den {
   background: var(--glass);
   box-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 0.5px var(--glass-rim);
 }
-/* 日常和整活共用五列，花圃保留四列 */
-.daily, .prank {
+/* 日常六列，窗沿五列，整活和花圃四列 */
+.daily {
+  grid-template-columns: 15px repeat(6, minmax(0, 1fr));
+}
+.ledge {
   grid-template-columns: 15px repeat(5, minmax(0, 1fr));
 }
 .prank {
-  grid-template-rows: auto auto;
+  grid-template-rows: repeat(3, auto);
 }
 .prank .group-tag {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
 }
 .prank .tile {
   padding: 5px 0 4px;
@@ -805,6 +823,7 @@ html.native-panel .den {
   --tb: var(--t-laser-bg);
 }
 .tile.sleep,
+.tile.nest,
 .tile.wake {
   --tc: var(--t-sleep);
   --tb: var(--t-sleep-bg);
@@ -820,7 +839,20 @@ html.native-panel .den {
   color: var(--t-garden);
   background: var(--t-garden-bg);
 }
+.tile.soulOut {
+  --tc: var(--t-cup);
+  --tb: var(--t-cup-bg);
+}
+.tile.tableFlip {
+  --tc: var(--t-laser);
+  --tb: var(--t-laser-bg);
+}
+.tile.hairballFortune {
+  --tc: var(--t-stroke);
+  --tb: var(--t-stroke-bg);
+}
 .tile.groove,
+.tile.tightrope,
 .tile.legLick {
   --tc: var(--t-leg);
   --tb: var(--t-leg-bg);
@@ -836,6 +868,7 @@ html.native-panel .den {
   --tb: var(--t-yarn-bg);
 }
 .tile.knead,
+.tile.airDry,
 .tile.cupPush {
   --tc: var(--t-cup);
   --tb: var(--t-cup-bg);
@@ -844,6 +877,8 @@ html.native-panel .den {
   --tc: var(--t-fish);
   --tb: var(--t-fish-bg);
 }
+.tile.woodenFish,
+.tile.chinUp,
 .tile.cardboardBox {
   --tc: var(--t-box);
   --tb: var(--t-box-bg);
@@ -894,6 +929,45 @@ html.native-panel .den {
 }
 .row:has(.volume) .row-name {
   flex: none;
+}
+
+/* 窗沿季节：五选一的小胶囊 */
+.season-row {
+  cursor: default;
+}
+.season-picks {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+.season-picks button {
+  min-width: 25px;
+  height: 21px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.season-picks button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.season-picks button[aria-checked='true'] {
+  background: var(--t-garden-bg);
+  color: var(--t-garden);
+  font-weight: 600;
+}
+.season-picks button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.season-picks button:disabled {
+  cursor: default;
 }
 
 /* 角色：胶囊分段选择 */
@@ -1563,7 +1637,7 @@ html.native-panel .den {
 }
 .pocket-tabs {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   padding: 2px;
   border-radius: 9px;
@@ -1654,6 +1728,11 @@ html.native-panel .den {
   color: var(--faint);
   font-size: 10px;
   line-height: 1.25;
+}
+.bed-card canvas {
+  width: 104px;
+  height: 58px;
+  margin: 0 auto 2px;
 }
 .wardrobe-bar {
   position: relative;

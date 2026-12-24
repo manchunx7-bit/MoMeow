@@ -61,6 +61,8 @@ jobs:
           app=("$bundle_dir"/macos/*.app)
           test -f "${dmg[0]}"
           lipo -info "${app[0]}/Contents/MacOS/MoMeow"
+          # 没有完整签名的 .app 从浏览器下载后会被 macOS 报「已损坏」，这里两个架构都要验过
+          codesign --verify --strict --all-architectures --verbose=2 "${app[0]}"
 
       - uses: actions/upload-artifact@v4
         with:

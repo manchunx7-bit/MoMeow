@@ -14,6 +14,18 @@ def check(page, base):
     reopen = lambda: page.get_by_role('button', name='打开菜单', exact=True).click()
 
     expect(tile('摸摸')).to_be_enabled()
+    season = lambda name: page.get_by_role('radio', name=name, exact=True)
+    expect(season('自动')).to_have_attribute('aria-checked', 'true')
+    for pick, names in (('冬', ('堆雪景', '飘雪', '摘一枝', '扫雪')), ('秋', ('种一棵', '吹秋风', '摘一朵', '扫落叶')),
+                        ('夏', ('种花', '雷阵雨', '摘一朵', '清扫')), ('春', ('种花', '浇水', '摘一朵', '清扫'))):
+        season(pick).click()
+        expect(season(pick)).to_have_attribute('aria-checked', 'true')
+        for name in names:
+            expect(tile(name)).to_be_visible()
+    assert saved()['season'] == 'spring', saved()
+    page.reload(wait_until='networkidle')
+    expect(season('春')).to_have_attribute('aria-checked', 'true')
+    print('PASS  窗沿季节：切换、按钮改名、即时存档与重载')
     for name in ('种花', '浇水', '摘一朵', '清扫'):
         expect(tile(name)).to_be_visible()
     initial = page.locator('#g-affection').evaluate('(meter) => meter.value')
@@ -25,6 +37,20 @@ def check(page, base):
     tile('叫醒').click()
     expect(tile('睡觉')).to_be_visible()
     print('PASS  摸头、亲密度、哄睡和叫醒')
+    page.wait_for_function("() => ['idle', 'loaf'].includes(__pet.brain.state.activity)", timeout=15000)
+    menu.get_by_role('button', name='衣橱、猫窝与钓鱼图鉴').click()
+    page.get_by_role('tab', name='猫窝').click()
+    bed = lambda name: page.get_by_role('radio', name=name)
+    expect(bed('云朵绒窝')).to_have_attribute('aria-checked', 'true')
+    bed('西瓜窝').click()
+    expect(bed('西瓜窝')).to_have_attribute('aria-checked', 'true')
+    assert saved()['bed'] == 'melon', saved()
+    page.wait_for_function("() => __pet.brain.state.nest?.bed === 'melon'")
+    menu.get_by_role('button', name='返回主菜单').click()
+    expect(page.locator('#activity')).to_have_text('窝在猫窝里做梦', timeout=15000)
+    tile('叫醒').click()
+    page.wait_for_function('() => !__pet.brain.state.nest', timeout=15000)
+    print('PASS  猫窝：换窝即试睡、存档、叫醒')
 
     switch('专注时安静').uncheck()
     assert saved()['quiet'] is False

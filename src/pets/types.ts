@@ -9,6 +9,7 @@
  */
 
 import type { AudioEngine } from '../core/audio/engine';
+import type { BedId } from '../core/bed';
 
 export interface Vec2 {
   x: number;
@@ -22,6 +23,7 @@ export type Activity =
   | 'walk' // 在任务栏上散步
   | 'loaf' // 揣手手趴着
   | 'sleep' // 睡觉
+  | 'nest' // 猫窝撑开，踩踩奶、打个哈欠，再蜷下去睡
   | 'groom' // 舔爪洗脸
   | 'legLick' // 坐着把一条后腿举过头顶舔毛；被你撞见会僵住
   | 'garden' // 在窗沿上种花、浇水、摘花
@@ -146,15 +148,39 @@ export interface FishingState {
   splash: Vec2;
 }
 
-export type TrickId = 'bubblegum' | 'knead' | 'groove' | 'starMagic';
+export type TrickId = 'bubblegum' | 'knead' | 'groove' | 'starMagic' | 'woodenFish' | 'soulOut' | 'tableFlip' | 'hairballFortune' |
+  'chinUp' | 'airDry' | 'tightrope';
 
 export interface PetState {
   time: number;
+  /** 正待在猫窝里。side 为 1 时头朝左；time 是当前阶段已过的秒数。 */
+  nest?: { bed: BedId; side: 1 | -1; phase: 'enter' | 'asleep' | 'wake'; time: number };
   activity: Activity;
   /** 当前行为已持续的秒数 */
   activityTime: number;
-  /** 收脚和回正不占用表演时间。 */
-  trick?: { id: TrickId; time: number; poppedAt?: number; headroom?: number } | null;
+  /** 收脚和回正不占用表演时间。wall 是脚底中心到较近一侧屏幕边的舞台像素。 */
+  trick?: {
+    id: TrickId;
+    time: number;
+    /** 泡泡被戳破、灵魂被点到、引体向上被托一把、夹子被点开的时刻 */
+    poppedAt?: number;
+    headroom?: number;
+    wall?: number;
+    /** 朝向这一侧还能放多宽的道具（舞台像素） */
+    room?: number;
+    /** 毛球签抽到第几条，以及重抽的次数和时刻 */
+    fortune?: number;
+    redraws?: number;
+    redrawnAt?: number;
+    /** 晾猫时窗口带出的摆角，或走钢丝时身体歪的角度。向右歪为正（弧度）。 */
+    sway?: number;
+    /** 先崩开的是哪一侧的夹子 */
+    pin?: 1 | -1;
+    /** 走钢丝：走了多少步（一个整数是左右各一步）、往哪边走、摔下去的时刻 */
+    step?: number;
+    heading?: 1 | -1;
+    fellAt?: number;
+  } | null;
   deskGesture?: import('../core/desk-play').DeskGesture | null;
   expression: Expression;
   /** 朝向：1 右，-1 左 */
@@ -245,7 +271,7 @@ export interface PetState {
   } | null;
 }
 
-export type HitZone = 'head' | 'body' | 'tail' | 'belly' | 'gum';
+export type HitZone = 'head' | 'body' | 'tail' | 'belly' | 'gum' | 'soul' | 'slip' | 'lift' | 'pin' | 'nudge';
 
 export interface PetAnchors {
   /** 头顶（气泡、Zzz 的起点） */
@@ -265,6 +291,8 @@ export interface PetRenderer {
   readonly closePawGap?: number;
   /** 0 站着 ~ 1 坐着。从坐姿起步时，大脑等它侧过身站起来再迈步，免得坐着滑出去。 */
   readonly sitting?: number;
+  /** 已经转到正面。从走路接坐着用爪子的动作时，等它转正再出爪。 */
+  readonly facingFront?: boolean;
   /** 身体仍在转向、收脚或卧下时，主循环继续按动作帧率绘制。 */
   readonly poseInMotion?: boolean;
   /** 短暂的眨眼、抖耳、甩尾等，离座时允许降帧。 */
@@ -317,6 +345,7 @@ export type LineKey =
   | 'dragged'
   | 'dropped'
   | 'sleep'
+  | 'nest' // 踩着窝准备睡
   | 'wake'
   | 'wakeGrumpy'
   | 'startled'
@@ -361,6 +390,10 @@ export type LineKey =
   | 'heistCaught' // 偷光标被抓包，呸地吐出来
   | 'gardenPlant' // 种下一棵小嫩芽
   | 'gardenPick' // 摘一朵花别在耳边
+  | 'autumnPlant' // 秋天种下一棵（菊花、南瓜或枫树苗）
+  | 'autumnPick' // 秋天摘一朵菊花或一片枫叶
+  | 'snowPlant' // 冬天在窗沿上堆雪
+  | 'snowPick' // 冬天摘一枝蜡梅或红果
   | 'agentStart' // AI 陪写代码：你刚把任务交给 AI
   | 'agentWaiting' // AI 停下来等你批准
   | 'agentDone' // AI 干完了一段较长的活
@@ -406,6 +439,10 @@ export type SoundKey =
   | 'sparkle'
   | 'babble' // 说话时的"喵语"
   | 'pop'
+  | 'woodfish' // 敲木鱼
+  | 'soul' // 灵魂飘出来的「呜～」
+  | 'clatter' // 小木桌砸在地上
+  | 'hack' // 咳毛球
   | 'cupTap' // 轻推陶瓷水杯
   | 'shatter'; // 水杯落地碎裂
 

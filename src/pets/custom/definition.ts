@@ -52,6 +52,7 @@ export function createCustomPet(profile: PetProfile): PetDefinition {
     torso: [shade(fur, -0.18), fur, shade(fur, 0.22)],
     underside: ['rgba(255,255,255,0.03)', 'rgba(255,255,255,0.30)', 'rgba(255,255,255,0.08)'],
     crownSheen: 'rgba(255,255,255,0.18)',
+    build: { ...SUMI_COAT.build, eyeSparkle: 'soft' },
     legs: {
       foreNear: [fur, shade(fur, -0.08), shade(paw, -0.12)],
       hindNear: [shade(fur, -0.06), shade(fur, -0.14), shade(paw, -0.15)],

@@ -2,12 +2,15 @@ import './panel.css';
 import { getPet } from '../pets/registry';
 import { createCustomPet } from '../pets/custom/definition';
 import { parsePetProfile } from '../pets/custom/profile';
+import { DEFAULT_BED, type BedId } from '../core/bed';
+import { drawBedPreview } from '../pets/sumi/beds';
+import type { Season, SeasonSetting } from '../core/season';
 import { ACCESSORY_META, FOCUS_BREAK, TREASURE_META } from '../core/companion';
 import type { AccessoryId, Activity, TreasureId } from '../pets/types';
 import { makeAvatar, paintStill } from './avatar';
 import { mountCustomEditor } from './custom-editor';
 import { mountAgentBuddy } from './agent-buddy';
-import { icon } from './icons';
+import { icon, type Icon } from './icons';
 import {
   resting,
   type BooleanSetting,
@@ -27,11 +30,12 @@ const activityLabels: Record<Activity, string> = {
   walk: '正在散步',
   loaf: '揣着小爪休息',
   sleep: '正在做梦',
+  nest: '正在铺窝踩奶',
   groom: '正在洗脸',
   legLick: '举着腿认真舔毛',
   trick: '正在表演拿手绝活',
   heist: '鬼鬼祟祟的，不知道在搬什么',
-  garden: '在窗沿上侍弄花草',
+  garden: '在窗沿上忙活',
   stretch: '正在伸懒腰',
   yawn: '打了个哈欠',
   petted: '正在呼噜',
@@ -58,8 +62,38 @@ const activityLabels: Record<Activity, string> = {
   bellyUp: '翻过来露出肚皮',
 };
 
+type GardenTile = readonly [string, Icon, string];
+/** 小花圃的四个按钮跟着季节换名字：种花 / 堆雪景，浇水 / 飘雪…… */
+const GARDEN_TILES: Record<Season, Record<'gardenPlant' | 'gardenWater' | 'gardenPick' | 'gardenClear', GardenTile>> = {
+  spring: {
+    gardenPlant: ['种花', 'sprout', '跳上窗口上沿，刨土、放种子、浇水，种下一棵小嫩芽'],
+    gardenWater: ['浇水', 'waterCan', '拍一朵小雨云飘过窗沿下阵小雨，让花草长得快一点'],
+    gardenPick: ['摘一朵', 'flower', '摘一朵开好的花，别在它耳边'],
+    gardenClear: ['清扫', 'broom', '轻轻一扫，把窗沿上的花化作花瓣雨收起'],
+  },
+  summer: {
+    gardenPlant: ['种花', 'sprout', '跳上窗口上沿，刨土、放种子、浇水，种下一棵小嫩芽'],
+    gardenWater: ['雷阵雨', 'storm', '拍一朵乌云飘过窗沿，下一场带闪电的雷阵雨，草间会留下小水洼'],
+    gardenPick: ['摘一朵', 'flower', '摘一朵开好的花，别在它耳边'],
+    gardenClear: ['清扫', 'broom', '轻轻一扫，把窗沿上的花化作花瓣雨收起'],
+  },
+  autumn: {
+    gardenPlant: ['种一棵', 'sprout', '跳上窗沿种一棵：小菊花、小南瓜或枫树苗。开春以后会开成它原来的花'],
+    gardenWater: ['吹秋风', 'wind', '招来一阵秋风吹过窗沿，带来一地落叶，也让它们长得快一点'],
+    gardenPick: ['摘一朵', 'mapleLeaf', '摘一朵菊花或一片枫叶，别在它耳边'],
+    gardenClear: ['扫落叶', 'broom', '用尾巴把落叶扫下窗沿；没有落叶时，会把种着的收走'],
+  },
+  winter: {
+    gardenPlant: ['堆雪景', 'snowCat', '跳上窗沿堆一只像它自己的雪猫，有时是一枝蜡梅或一丛红果。开春以后会开成它原来的花'],
+    gardenWater: ['飘雪', 'snowfall', '拍一朵雪云飘过窗沿，积雪厚一点，雪猫也长得快一点'],
+    gardenPick: ['摘一枝', 'berries', '摘一枝蜡梅或一颗红果，别在它耳边'],
+    gardenClear: ['扫雪', 'broom', '用尾巴把积雪扫下窗沿；没有积雪时，会把堆着的收走'],
+  },
+};
+const SEASON_NAMES: Record<Season, string> = { spring: '春天', summer: '夏天', autumn: '秋天', winter: '冬天' };
+
 type ActiveView = 'main' | 'pocket' | 'ticket' | 'custom' | 'agent';
-type PocketTab = 'wardrobe' | 'treasure';
+type PocketTab = 'wardrobe' | 'bed' | 'treasure';
 
 function formatClock(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
@@ -96,7 +130,10 @@ export function mountPanel(
   const sizer = find<HTMLInputElement>('#den-size'),
     sizeWord = find<HTMLOutputElement>('.size-word');
   const settings = [...root.querySelectorAll<HTMLInputElement>('input[data-setting]')];
+  const seasonPicks = [...root.querySelectorAll<HTMLButtonElement>('button[data-season]')];
   const wardrobeCards = [...root.querySelectorAll<HTMLButtonElement>('button[data-accessory]')];
+  const bedCards = [...root.querySelectorAll<HTMLButtonElement>('button[data-bed]')];
+  let bedsPainted = false;
   const treasureRows = [...root.querySelectorAll<HTMLElement>('.treasure-row[data-treasure]')];
   const treasureLead = find('#treasure-lead');
   const pocketTabs = [...root.querySelectorAll<HTMLButtonElement>('[data-pocket-tab]')];
@@ -261,6 +298,7 @@ export function mountPanel(
 
     if (nextView === 'pocket') {
       if (state) updatePocket(state);
+      if (tab === 'bed') paintBeds();
       available();
       viewPocket.classList.remove('pocket-enter');
       void viewPocket.offsetWidth;
@@ -307,7 +345,9 @@ export function mountPanel(
     pickers.forEach((button) => (button.disabled = !ready));
     if (list) switcher.disabled = !ready;
     settings.forEach((input) => (input.disabled = !ready));
+    seasonPicks.forEach((button) => (button.disabled = !ready));
     if (activeView === 'pocket') {
+      bedCards.forEach((button) => (button.disabled = !ready));
       wardrobeCards.forEach((button) => (button.disabled = !ready || button.dataset.locked === 'true'));
       root.querySelectorAll<HTMLButtonElement>('[data-pin-treasure]').forEach((button) => {
         button.disabled = !ready;
@@ -345,7 +385,29 @@ export function mountPanel(
     return { ratio: 0, text: meta.hint };
   }
 
+  function paintBeds() {
+    if (bedsPainted) return;
+    bedsPainted = true;
+    const k = window.devicePixelRatio || 1;
+    for (const card of bedCards) {
+      const canvas = card.querySelector('canvas')!, w = 104, h = 58;
+      canvas.width = Math.round(w * k);
+      canvas.height = Math.round(h * k);
+      const ctx = canvas.getContext('2d')!;
+      ctx.scale(k * 0.54, k * 0.54);
+      ctx.translate(w / 0.54 / 2, h / 0.54 - 7);
+      drawBedPreview(ctx, card.dataset.bed as BedId);
+    }
+  }
+
   function updatePocket(next: PanelState) {
+    const bed = next.settings.bed ?? DEFAULT_BED;
+    for (const card of bedCards) {
+      const chosen = card.dataset.bed === bed;
+      card.setAttribute('aria-checked', String(chosen));
+      card.classList.toggle('equipped', chosen);
+      card.querySelector('.wardrobe-state')!.textContent = chosen ? '在用' : '换上';
+    }
     const avail = new Set(next.companion.availableAccessories);
     const activeAuto = !next.companion.equippedAccessory && !next.companion.seasonalDismissed ? next.companion.autoAccessory : null;
 
@@ -441,13 +503,26 @@ export function mountPanel(
         ? '正在追光'
         : next.focusMode
           ? `陪学中 · 剩 ${Math.ceil(next.focusRemaining / 60)} 分钟`
-          : activityLabels[next.activity];
+          : next.nested && next.activity === 'sleep' ? '窝在猫窝里做梦' : activityLabels[next.activity];
     card.dataset.mood = !next.visible ? 'away' : resting(next.activity) ? 'rest' : 'awake';
 
     if (next.visible) setTile(stroke, 'stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠');
     else setTile(stroke, 'show', '叫回来', 'eye', `让${name}回到桌面`);
     const asleep = next.activity === 'sleep';
     setTile(rest, asleep ? 'wake' : 'sleep', asleep ? '叫醒' : '睡觉', asleep ? 'sunrise' : 'moon', asleep ? `轻轻叫醒${name}` : '哄它睡觉；睡着后从身下往上拖鼠标，给它盖小毯子');
+    if (previous?.season !== next.season) {
+      for (const [act, [label, glyph, hint]] of Object.entries(GARDEN_TILES[next.season])) {
+        const button = find<HTMLButtonElement>(`.tile.${act}`);
+        button.title = hint;
+        button.querySelector('.tile-icon')!.innerHTML = icon(glyph);
+        button.querySelector('.tile-name')!.textContent = label;
+      }
+    }
+    const pickedSeason = next.settings.season ?? 'auto';
+    for (const button of seasonPicks) {
+      button.setAttribute('aria-checked', String(button.dataset.season === pickedSeason));
+      if (button.dataset.season === 'auto') button.title = `按日期换季，今天是${SEASON_NAMES[next.today]}`;
+    }
     const chasing = next.mode === 'laser';
     laser.setAttribute('aria-pressed', String(chasing));
     laser.querySelector('.tile-name')!.textContent = chasing ? '结束追光' : '激光笔';
@@ -621,6 +696,16 @@ export function mountPanel(
       const activeAuto = !state.companion.equippedAccessory && !state.companion.seasonalDismissed ? state.companion.autoAccessory : null;
       const currentlyEquipped = state.companion.equippedAccessory === id || activeAuto === id;
       void send({ type: 'equip', id: currentlyEquipped ? null : id });
+      return;
+    }
+    const bedCard = target.closest<HTMLButtonElement>('button[data-bed]');
+    if (bedCard) {
+      void send({ type: 'set', key: 'bed', value: bedCard.dataset.bed as BedId });
+      return;
+    }
+    const seasonPick = target.closest<HTMLButtonElement>('button[data-season]');
+    if (seasonPick) {
+      void send({ type: 'set', key: 'season', value: seasonPick.dataset.season as SeasonSetting });
       return;
     }
     const button = target.closest<HTMLButtonElement>('button[data-act]');

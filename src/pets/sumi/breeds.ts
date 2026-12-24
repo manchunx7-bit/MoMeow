@@ -5,7 +5,7 @@ import type { Coat } from './coat';
  * 橘猫、狸花猫、美短、三花、奶牛猫、正八字布偶、加白橘猫。
  */
 
-/** 1. 橘猫（大橘 Mikan）：大宽包子脸 + 泰迪圆小耳 + 惬意半眯暖眼 + ω胖嘴套 + 梨形肥肚 + 头顶小橘子 */
+/** 1. 橘猫（大橘 Mikan）：大宽包子脸 + 泰迪圆小耳 + 惬意半眯暖眼 + ω胖嘴套 + 奶油肥肚 + 头顶小橘子 + 小鱼饭兜 + 嘴角一粒米 */
 export const ORANGE_TABBY_COAT: Coat = {
   build: {
     headScale: 1.08,
@@ -19,10 +19,9 @@ export const ORANGE_TABBY_COAT: Coat = {
     eyeSpread: 0.50,
     eyeY: 2.5,
     eyeStyle: 'cozy',
-    lidBias: 0.21,
+    lidBias: 0.15,
     slantBias: 0,
-    pupilBias: 0.16,
-    glossyEyes: false,
+    pupilBias: 0.24,
     eyeSparkle: 'soft',
     cheekFluff: 0.52,
     earScale: 0.82,
@@ -33,6 +32,7 @@ export const ORANGE_TABBY_COAT: Coat = {
     lidRest: 0.08,
     mouthRest: 'smile',
     breathRate: 0.72,
+    glossyEyes: true,
     seat: 'lines',
     pawScale: 1.14,
     muzzleScale: 1.08,
@@ -74,7 +74,9 @@ export const ORANGE_TABBY_COAT: Coat = {
   bean: '#f69eb0',
   edgeShade: 0.12,
   markings: {
+    charms: { belly: 'rgba(255,240,214,0.92)', riceGrain: true },
     tabby: {
+      strength: 0.80,
       color: '#b65214',
       crown: 'petals',
       softColor: 'rgba(182,82,20,0.68)',
@@ -87,14 +89,14 @@ export const ORANGE_TABBY_COAT: Coat = {
     tail: { kind: 'rings', color: '#b24f14' },
   },
   accessory: {
-    kind: 'none',
-    band: '#3e9660',
+    kind: 'riceBib',
+    band: '#4a9f6c',
     bandShade: 'rgba(28,84,50,1)',
-    trim: ['#fff1b0', '#f6c94e', '#b8862a', '#6e4a10'],
+    trim: ['#4a9f6c', '#4fa873', '#e08a4c', '#2c6b45'],
   },
 };
 
-/** 2. 狸花猫（虎仔 Tora）：修长英气瘦脸 + 尖高耳带聪明毛 + 杏仁竖瞳翡翠眼 + 细长鞭尾 + 侠客红三角巾 */
+/** 2. 狸花猫（虎仔 Tora）：修长英气瘦脸 + 尖高耳带聪明毛 + 杏仁竖瞳翡翠眼 + 细长鞭尾 + 随风飘的侠客长红巾 + 脸上创可贴 */
 export const LIHUA_COAT: Coat = {
   build: {
     headScale: 1.0,
@@ -130,14 +132,14 @@ export const LIHUA_COAT: Coat = {
   crownSheen: 'rgba(255,244,220,0.22)',
   crease: 'rgba(55,40,26,0.40)',
   legLine: 'rgba(62,46,32,0.52)',
-  body: { front: [0xe6cfad, 0xb89668, 0x7b5e3e], side: [0xdcc39d, 0xb08f63, 0x795e3e] },
-  torso: ['#8d704c', '#b59468', '#e0c7a2'],
+  body: { front: [0xf0d3a4, 0xc4975c, 0x82592f], side: [0xe6c794, 0xbb9057, 0x7e5930] },
+  torso: ['#946d3e', '#bf955c', '#ebcd9c'],
   underside: ['rgba(246,236,216,0.06)', 'rgba(246,236,216,0.56)', 'rgba(246,236,216,0.18)'],
   sheen: 'rgba(255,248,232,0.18)',
   legs: {
-    foreNear: ['#bd9c70', '#9a7950', '#5a432b'],
-    hindNear: ['#b59468', '#93734b', '#564029'],
-    far: ['#8b6e4a', '#705637', '#42311f'],
+    foreNear: ['#c99e62', '#a47b45', '#5e4226'],
+    hindNear: ['#c1965b', '#9d7541', '#5a3f24'],
+    far: ['#92703f', '#76572f', '#45301b'],
   },
   toeLine: { near: 'rgba(32,22,14,0.56)', far: 'rgba(28,20,12,0.36)' },
   pawLine: 'rgba(40,28,18,0.42)',
@@ -145,7 +147,7 @@ export const LIHUA_COAT: Coat = {
   feet: { front: [0x92734c, 0x5c452d, 0x3b2b1b], side: [0x856844, 0x58422b, 0x382819] },
   earRim: 'rgba(225,204,174,0.28)',
   innerEar: ['#d68f8c', 'rgba(182,115,112,0.45)'],
-  lid: '#b29164',
+  lid: '#be9259',
   lidEdge: '#2b1e16',
   eyeLine: '#2b1e16',
   iris: ['#f6ffa8', '#80d45a', '#146342'],
@@ -160,10 +162,12 @@ export const LIHUA_COAT: Coat = {
   bean: '#8a6266',
   edgeShade: 0.08,
   markings: {
+    charms: { bandAid: true },
     tabby: {
-      color: '#2d1f16',
+      strength: 0.92,
+      color: '#2a1a10',
       crown: 'tiger',
-      softColor: 'rgba(45,31,22,0.78)',
+      softColor: 'rgba(42,26,16,0.92)',
       style: 'mackerel',
       forehead: 1.05,
       eyeliner: true,
@@ -174,14 +178,14 @@ export const LIHUA_COAT: Coat = {
     tail: { kind: 'rings', color: '#2b2017', tipColor: '#2a2018' },
   },
   accessory: {
-    kind: 'bandana',
-    band: '#b84334',
-    bandShade: 'rgba(110,32,24,1)',
-    trim: ['#ef7e6b', '#d95a46', '#a63628', '#7d261c'],
+    kind: 'heroScarf',
+    band: '#cf3a2c',
+    bandShade: 'rgba(120,24,18,1)',
+    trim: ['#f4765f', '#e04a38', '#b02c22', '#821c16'],
   },
 };
 
-/** 3. 美短（银豆 Milo）：饱满苹果圆脸 + 圆小耳 + 白眼圈橄榄眼 + ω嘴套 + 经典靶心纹 + 学院条纹针织围巾 */
+/** 3. 美短（银豆 Milo）：饱满苹果圆脸 + 圆小耳 + 白眼圈橄榄眼 + ω嘴套 + 浓黑大理石旋纹 + 学院条纹针织围巾与铜校徽 */
 export const SHORTHAIR_SILVER_COAT: Coat = {
   build: {
     headScale: 1.08,
@@ -214,8 +218,8 @@ export const SHORTHAIR_SILVER_COAT: Coat = {
   crownSheen: 'rgba(255,255,255,0.46)',
   crease: 'rgba(65,75,92,0.32)',
   legLine: 'rgba(78,88,108,0.45)',
-  body: { front: [0xf5f7fb, 0xd8dde7, 0xa8b1c0], side: [0xeff2f7, 0xd2d8e3, 0xa6afbe] },
-  torso: ['#b4bdcc', '#d4dae4', '#f2f5fa'],
+  body: { front: [0xfafbfe, 0xdadfe9, 0x9ea9bb], side: [0xf3f5fa, 0xd2d9e5, 0x9ca6b8] },
+  torso: ['#a9b4c6', '#d2d9e5', '#f8fafd'],
   underside: ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0.68)', 'rgba(255,255,255,0.22)'],
   sheen: 'rgba(255,255,255,0.36)',
   legs: {
@@ -245,27 +249,28 @@ export const SHORTHAIR_SILVER_COAT: Coat = {
   edgeShade: 0.18,
   markings: {
     tabby: {
-      color: '#343a47',
+      strength: 0.90,
+      color: '#262b38',
       crown: 'marble',
-      softColor: 'rgba(52,58,71,0.78)',
+      softColor: 'rgba(38,43,56,0.92)',
       style: 'classic',
       forehead: 1,
       eyeliner: false,
       eyeRings: '#ffffff',
       muzzlePad: '#fafcff',
     },
-    legs: { kind: 'bands', color: '#383f4d' },
-    tail: { kind: 'rings', color: '#343a47', tipColor: '#343a47' },
+    legs: { kind: 'bands', color: '#2b303e' },
+    tail: { kind: 'rings', color: '#262b38', tipColor: '#262b38' },
   },
   accessory: {
     kind: 'scarf',
-    band: '#3d5a80',
-    bandShade: 'rgba(32,50,76,1)',
-    trim: ['#eef4fb', '#3d5a80', '#2b4263', '#1e304a'],
+    band: '#2f4d7c',
+    bandShade: 'rgba(24,40,68,1)',
+    trim: ['#fbf3e2', '#3a5c92', '#223a60', '#a3304a'],
   },
 };
 
-/** 4. 三花（花卷 Hana）：秀气娇俏 + 灵动长睫毛蜂蜜眼 + 左橘右炭黑异色双耳 + 耳畔粉樱花 + 招财小判金币 */
+/** 4. 三花（花卷 Hana）：秀气娇俏 + 灵动长睫毛蜂蜜眼 + 左橘右炭黑异色双耳 + 樱花流苏簪 + 红白拧绳挂招财小判金币 */
 export const CALICO_COAT: Coat = {
   build: {
     headScale: 1.06,
@@ -344,6 +349,7 @@ export const CALICO_COAT: Coat = {
       rightShade: '#1d1b24',
       calicoTabby: 'rgba(196,98,26,0.42)',
     },
+    haunch: ['#ef9341', '#dc7a28'],
     body: { kind: 'calico', orange: '#ef9341', dark: '#302c3a', calicoTabby: 'rgba(196,98,26,0.42)' },
     tail: { kind: 'calico', orange: '#ec8f3d', dark: '#302c3a' },
   },
@@ -355,7 +361,7 @@ export const CALICO_COAT: Coat = {
   },
 };
 
-/** 5. 奶牛猫（奥利奥 Oreo）：狂野三叉呆毛 + 微歪耳朵 + 搞怪睿智豆眼 + 不对称斜刘海与鼻旁小黑痣 + 歪红领结 */
+/** 5. 奶牛猫（奥利奥 Oreo）：狂野三叉呆毛 + 微歪耳朵 + 搞怪睿智豆眼 + 不对称斜刘海与鼻旁小黑痣 + 歪戴的波点大领结 */
 export const TUXEDO_COAT: Coat = {
   build: {
     headScale: 1.05,
@@ -438,7 +444,7 @@ export const TUXEDO_COAT: Coat = {
   },
 };
 
-/** 6. 正八字布偶（泡芙 Puff）：云朵蓬松轮廓 + 超大长毛围脖 + 星光宝石蓝眼 + 巨型羽毛大尾 + 珍珠宝石项圈 */
+/** 6. 正八字布偶（泡芙 Puff）：云朵蓬松轮廓 + 超大长毛围脖 + 星光宝石蓝眼 + 巨型羽毛大尾 + 珍珠额饰与宝石项圈 */
 export const RAGDOLL_BICOLOR_COAT: Coat = {
   build: {
     headScale: 1.13,
@@ -511,6 +517,7 @@ export const RAGDOLL_BICOLOR_COAT: Coat = {
   edgeShade: 0.17,
   collarStyle: 'velvet',
   markings: {
+    charms: { browGem: true },
     face: {
       kind: 'bicolor',
       mode: 'colorCap',
@@ -531,7 +538,7 @@ export const RAGDOLL_BICOLOR_COAT: Coat = {
   },
 };
 
-/** 7. 加白橘猫（布丁 Pudding）：元气心形双弧杏橘刘海 + 橘呆毛 + ω软嘴套 + 环尾白尖 + 薄荷项圈小金鱼牌 */
+/** 7. 加白橘猫（布丁 Pudding）：淌着焦糖的心形杏橘刘海 + 橘呆毛 + ω软嘴套 + 臀侧一颗心 + 环尾白尖 + 薄荷项圈小金鱼牌 */
 export const ORANGE_WHITE_COAT: Coat = {
   build: {
     headScale: 1.10,
@@ -548,7 +555,7 @@ export const ORANGE_WHITE_COAT: Coat = {
     eyeStyle: 'round',
     pupilBias: 0.30,
     glossyEyes: true,
-    eyeSparkle: 'star',
+    eyeSparkle: 'heart',
     cheekFluff: 0.76,
     chestTuft: true,
     earTufts: true,
@@ -605,7 +612,9 @@ export const ORANGE_WHITE_COAT: Coat = {
   edgeShade: 0.17,
   collarStyle: 'stitched',
   markings: {
+    charms: { heart: ['#f39a42', '#d06f1e'] },
     face: {
+      drips: true,
       kind: 'bicolor',
       mode: 'colorCap',
       bangs: 'heart',

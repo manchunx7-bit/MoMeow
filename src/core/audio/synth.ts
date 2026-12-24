@@ -452,6 +452,80 @@ export function snore(o: Out, t: number, gain = 0.18) {
   n.connect(lp).connect(bp).connect(g).connect(o.dest);
 }
 
+/** 敲木鱼的「笃」：空腔的低音先沉一下，叠一层很短的木头泛音和槌头触面的脆响 */
+export function woodblock(o: Out, t: number, gain = 0.3) {
+  const root = 415 * r(0.985, 1.015);
+  const partials: [number, number, number][] = [
+    [1, 1, 0.15],
+    [2.38, 0.34, 0.06],
+    [4.15, 0.13, 0.025],
+  ];
+  for (const [ratio, amp, decay] of partials) {
+    const osc = o.ctx.createOscillator();
+    osc.frequency.setValueAtTime(root * ratio * 1.16, t);
+    osc.frequency.exponentialRampToValueAtTime(root * ratio, t + 0.018);
+    osc.connect(envGain(o, t, 0.0015, 0.004, decay, gain * amp)).connect(o.dest);
+    osc.start(t);
+    osc.stop(t + decay + 0.03);
+  }
+  const n = noise(o, t, 0.03);
+  n.connect(filter(o, 'bandpass', 1900, 1.4)).connect(envGain(o, t, 0.0008, 0.002, 0.014, gain * 0.5)).connect(o.dest);
+}
+
+/** 灵魂飘出来：一声往上滑、微微发颤的「呜～」，裹着一点气声 */
+export function spook(o: Out, t: number, gain = 0.2) {
+  const dur = 0.95;
+  const out = envGain(o, t, 0.14, dur * 0.35, dur * 0.52, gain, 'lin');
+  out.connect(o.dest);
+  const wobble = o.ctx.createOscillator();
+  wobble.frequency.value = 6;
+  wobble.start(t);
+  wobble.stop(t + dur + 0.1);
+  for (const [ratio, amp] of [[1, 0.8], [2.01, 0.16]]) {
+    const osc = o.ctx.createOscillator();
+    automate(osc.frequency, t, dur, [[0, 520 * ratio], [0.55, 1120 * ratio], [1, 1250 * ratio]]);
+    const depth = o.ctx.createGain();
+    depth.gain.value = 26 * ratio;
+    wobble.connect(depth).connect(osc.frequency);
+    const g = o.ctx.createGain();
+    g.gain.value = amp;
+    osc.connect(g).connect(out);
+    osc.start(t);
+    osc.stop(t + dur + 0.1);
+  }
+  const breath = o.ctx.createGain();
+  breath.gain.value = 0.3;
+  noise(o, t, dur).connect(filter(o, 'bandpass', 1500, 1.6)).connect(breath).connect(out);
+}
+
+/** 小木桌砸在地上：闷响之后，桌腿磕出三下短促的木头声 */
+export function clatter(o: Out, t: number, gain = 0.4) {
+  thump(o, t, gain * 1.1);
+  [0, 0.075, 0.17].forEach((delay, i) => {
+    const at = t + delay, level = gain * (1 - i * 0.27);
+    const osc = o.ctx.createOscillator();
+    const root = [760, 930, 705][i] * r(0.97, 1.03);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(root * 1.12, at);
+    osc.frequency.exponentialRampToValueAtTime(root, at + 0.02);
+    osc.connect(envGain(o, at, 0.001, 0.004, 0.07, level * 0.6)).connect(o.dest);
+    osc.start(at);
+    osc.stop(at + 0.12);
+    noise(o, at, 0.05).connect(filter(o, 'bandpass', 1300, 1.1)).connect(envGain(o, at, 0.001, 0.004, 0.035, level * 0.7)).connect(o.dest);
+  });
+}
+
+/** 咳毛球：喉咙里短短一声「咔」 */
+export function hack(o: Out, t: number, gain = 0.3) {
+  noise(o, t, 0.1).connect(filter(o, 'bandpass', 900, 3)).connect(envGain(o, t, 0.004, 0.03, 0.05, gain * 1.6)).connect(o.dest);
+  const osc = o.ctx.createOscillator();
+  osc.type = 'triangle';
+  automate(osc.frequency, t, 0.09, [[0, 210], [1, 140]]);
+  osc.connect(envGain(o, t, 0.003, 0.025, 0.06, gain * 0.8)).connect(o.dest);
+  osc.start(t);
+  osc.stop(t + 0.13);
+}
+
 /** 轻推陶瓷杯：一声清脆短敲 + 极轻的杯底摩擦声 */
 export function ceramicTap(o: Out, t: number, gain = 0.24) {
   const partials: [number, number, number][] = [

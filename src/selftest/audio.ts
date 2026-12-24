@@ -1,4 +1,5 @@
 import { AudioEngine } from '../core/audio/engine';
+import { KNOCK_AT } from '../core/tricks';
 import { createSumiVoice } from '../pets/sumi/voice';
 
 type Check = (name: string, ok: boolean, details?: string) => void;
@@ -69,6 +70,31 @@ export async function checkAudio(check: Check) {
   check('一帧十二次脚步请求只触发一次', started.length === 1);
   const foot = await ctx.startRendering();
   check('肉垫有可听的起音，收尾处静默', rms(foot, 0, 0.16) > 0.002 && rms(foot, 0.4, 1.9) < 0.00005);
+
+  const knocks = new OfflineAudioContext(1, SR * 6, SR);
+  const fish = createSumiVoice(new AudioEngine(knocks));
+  const queued = KNOCK_AT.map(at => knocks.suspend(at).then(async () => {
+    void fish.play('woodfish');
+    await new Promise(resolve => setTimeout(resolve));
+    await knocks.resume();
+  }));
+  const [wood] = await Promise.all([knocks.startRendering(), ...queued]);
+  check('木鱼连敲时每一下都有起音，敲完安静下来', KNOCK_AT.every(at =>
+    rms(wood, at, at + 0.05) > 0.01 && rms(wood, at, at + 0.05) > 1.5 * rms(wood, at - 0.05, at)) && rms(wood, 5.7, 6) < 0.00005,
+    KNOCK_AT.map(at => rms(wood, at, at + 0.05).toFixed(3)).join(' '));
+
+  for (const [key, dur] of [['soul', 1.1], ['clatter', 0.35], ['hack', 0.15]] as const) {
+    const booth = new OfflineAudioContext(1, SR * 2, SR);
+    const queued = booth.suspend(0.2).then(async () => {
+      void createSumiVoice(new AudioEngine(booth)).play(key);
+      await new Promise(resolve => setTimeout(resolve));
+      await booth.resume();
+    });
+    const [sound] = await Promise.all([booth.startRendering(), queued]);
+    const peak = sound.getChannelData(0).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    check(key + ' 有声、不过响，结束后安静', rms(sound, 0.2, 0.2 + dur) > 0.004 && peak < 0.5 && rms(sound, 1.7, 2) < 0.00005,
+      `rms ${rms(sound, 0.2, 0.2 + dur).toFixed(3)} 峰值 ${peak.toFixed(3)}`);
+  }
 
   const [full, fading] = await Promise.all([renderPurr(false), renderPurr(true)]);
   const ratio = rms(fading, 1.15, 1.65) / rms(full, 1.15, 1.65);

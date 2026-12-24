@@ -1,5 +1,7 @@
 import { cupStroke } from '../../core/cup';
 import { FLOWER_META, type FlowerSpecies } from '../../core/garden';
+import { isLook } from '../../core/season';
+import { drawSeasonSprig } from './season-sprig';
 import { CAST_RELEASE, FISHING_SECONDS, SETTLE_END, TOSS_CONTACT, isTreasurePrize } from '../../core/fishing';
 import { drawFishShape, MOUTH_FISH } from '../../core/fx';
 import { CHEW_SPEED, GROOM_SPEED } from '../../core/rhythm';
@@ -7,9 +9,15 @@ import { clamp, damp, easeInOut, invLerp, lerp, noise1, rand, chance, Spring, Sp
 import { GROUND_Y, PET_X, STAGE_H, STAGE_W } from '../../core/stage';
 import { WalkContacts } from './contacts';
 import { SmallGestures } from './gestures';
+import { BED_HALF, drawBedLayer, rimAt } from './beds';
+import { NestPose, type RimPaw } from './nest';
 import { trickPose, type TrickPose } from './tricks';
-import { bubbleAt, drawDough, drawGum, drawNotes, drawStar } from './trick-props';
-import { POP_AT } from '../../core/tricks';
+import {
+  bubbleAt, drawDough, drawGum, drawHairball, drawMallet, drawMerit, drawMeritGlow, drawNotes, drawSlip, drawSoul, drawSoulThread,
+  drawStar, drawTable, drawTableFx, drawWoodenFish, slipHit, soulTarget, tableAloft,
+  drawBreeze, drawChinUp, drawDrips, drawParasol, drawPins, drawRopeFx, pinHit,
+} from './trick-props';
+import { DRY_SPAN, MAX_REDRAWS, POP_AT, ROPE_SPAN, STUCK_SPAN } from '../../core/tricks';
 import { Emotion } from './emotion';
 import { actionLeg, drawProfileLeg, drawProfileTail, GAIT_OFFSET, legLoad, legPose, placeWalkSole, strideLeg, runAmount, RUN_STRIDE, STRIDE, SUMI_SCALE as S, walkingCarriage, walkingTail } from './gait';
 import type { ProfileLeg } from './gait';
@@ -18,6 +26,10 @@ import { leapCarriage, leapLeg, leapTail } from './leap';
 import { stretchPawMark, stretchPose } from './stretch';
 import { clipEarAccessory, HEAD_RX, HEAD_RY, makeEar, type CatEars } from './ear';
 import { crownHeight, makeSkull } from './head';
+import {
+  BODY_STARS, SIDE_STARS, caramelDrips, drawBandAid, drawBrowGem, drawHairpinStrands, drawHeadStars, drawMarbleSwirl, drawMoonMark,
+  drawRiceBib, drawRiceGrain, drawScarfBadge, drawScarfTails, drawSilkBow, drawSparkle, drawTassels, furRuff, heartPath, strokeTwistedCord, type NeckLine,
+} from './signature';
 import { coversHeadTop, drawStarCharm, drawWardrobe, drawWorkBadge, wearsSoftCap, type WardrobeEye, type WardrobeItem } from './wardrobe';
 import { mixColor, mixPoint, onProfile, torsoOutline, torsoProfile, turnToward, type Cubic } from './turn';
 import { DEFAULT_BUILD, SUMI_COAT } from './coat';
@@ -58,7 +70,26 @@ function resetPaintState(ctx: CanvasRenderingContext2D) {
  *  · 招牌特征 —— 琥珀色大眼睛、红项圈小金铃
  */
 
+const ovalPath = (x: number, y: number, rx: number, ry: number) => {
+  const p = new Path2D();
+  p.ellipse(x, y, rx, ry, 0, 0, TAU);
+  return p;
+};
+
 /** 脚掌椭圆的下沿略低于原点，整体上抬让脚底正好踩在地面线上 */
+/** 同一个颜色的全透明版本。画布渐变不预乘透明度，直接渐变到「透明黑」会在浅色毛上拖出一圈灰。 */
+const cleared = new Map<string, string>();
+function clearOf(color: string): string {
+  let out = cleared.get(color);
+  if (out === undefined) {
+    const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color);
+    const rgb = hex ? hex.slice(1, 4).map((v) => parseInt(v, 16)) : (color.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3);
+    out = `rgba(${rgb.join(',')},0)`;
+    cleared.set(color, out);
+  }
+  return out;
+}
+
 const FOOT_LIFT = 4;
 const TAIL_POINTS = 11;
 const STRIPE_SAMPLES = Array.from({ length: 9 }, (_, i) => {
@@ -86,6 +117,8 @@ const SIT = {
   head: { x: 11, y: 12 },
 };
 /** 这些动作要立刻转身，不先坐稳（受惊、追逐、扑、被拎……） */
+/** 站着转身的动作：经过正面时仍由四条腿站着，不闪成坐姿 */
+const STANDING_TURN: ReadonlySet<string> = new Set(['chase', 'prepLeap', 'leap']);
 const SIT_URGENT = new Set<PetState['activity']>([
   'chase', 'dragged', 'falling', 'pounce', 'leap', 'startled', 'angry', 'hunt', 'prepLeap', 'peek', 'cardboardBox', 'nuzzle', 'ledgeHang', 'bellyUp',
 ]);
@@ -173,6 +206,8 @@ export class SumiRenderer implements PetRenderer {
   private earR = new Spring(0, 280, 9);
   private pupil = new Spring2(0, 0, 580, 36);
   private bell = new Spring(0, 70, 3.2);
+  /** 迎风量 0~1：跑动时长巾尾被风拉直 */
+  private wind = 0;
   private swing = new Spring(0, 50, 7.6);
   private landing = 0;
   private brakeTime = 0;
@@ -214,6 +249,9 @@ export class SumiRenderer implements PetRenderer {
   private tuckTail = 0;
   /** 举腿舔毛：腿举起的程度、哪条腿、被撞见僵住的程度、埋头舔的那一下 */
   private legUp = 0;
+  /** 举腿和翻肚皮的进度。动作被打断后从当前位置匀速走回 0，姿势再做缓动。 */
+  private legOut = 0;
+  private bellyOut = 0;
   private legSide: 1 | -1 = 1;
   private legFreeze = 0;
   private legDip = 0;
@@ -256,7 +294,6 @@ export class SumiRenderer implements PetRenderer {
   private stretchTime = -1;
   private stretchWeight = 0;
   private legHandoff: { legs: ProfileLeg[]; side: number; t: number; dur: number } | null = null;
-  private gatherYaw = 0;
   /** 走路姿态混合度（平滑起步/停步） */
   private walkAmt = 0;
   private strollLoad = 0;
@@ -271,17 +308,23 @@ export class SumiRenderer implements PetRenderer {
   private sitSin = -Math.sin(SIT.angle);
   private tailFacing = -1;
   get sitting() { return this.sit; }
+  private readonly nest = new NestPose();
+  get facingFront() { return this.profile < 0.12; }
+  private threatT = 0;
+  /** 需要满帧才顺滑的小动作。敲键盘的爪子不算：打字时它几乎不停，平静帧率已经够看清起落。 */
   get gestureInMotion() {
     return (this.eyeFold < 0.98 && (this.blink >= 0 || (this.nextBlink > 0 && this.nextBlink < 0.06))) ||
       this.flick >= 0 || this.gestures.active || this.hop >= 0 || this.stampT >= 0 || this.swatT >= 0 ||
-      this.tapL > 0 || this.tapR > 0 || Math.max(Math.abs(this.earL.velocity), Math.abs(this.earR.velocity)) > 1.5;
+      Math.max(Math.abs(this.earL.velocity), Math.abs(this.earR.velocity)) > 1.5;
   }
   get poseInMotion() {
     // 忽略阻尼曲线末端的微动，猫放稳脚后便可切回静息帧率。
     const moving = (amount: number) => amount > 0.02 && amount < 0.98;
-    return this.landing > 0 || this.brakeTime > 0 || this.contacts.active || moving(this.profile) || moving(this.sit) || moving(this.lie) ||
+    return this.nest.moving || this.landing > 0 || this.brakeTime > 0 || this.contacts.active || moving(this.profile) || moving(this.sit) || moving(this.lie) ||
       moving(this.coverEyes) || moving(this.washPaw) ||
-      Math.abs(this.surfLean) > 0.03 || this.surfSlip > 0.03 || this.hangAmt > 0.02 || Math.abs(this.rightRoll) > 0.02 || this.bellyRoll > 0.02;
+      Math.abs(this.surfLean) > 0.03 || this.surfSlip > 0.03 || this.hangAmt > 0.02 || Math.abs(this.rightRoll) > 0.02 || this.bellyRoll > 0.02 ||
+      (this.blanketAlpha > 0 && this.blanketSlide > 0) || (!this.st?.legLick && this.legUp > 0.02) ||
+      (!this.trick && (this.sag.drop !== 0 || this.sag.swing !== 0));
   }
   private get bodySide() { return this.bodyYaw < 0 ? -1 : 1; }
   /** 探头程度：-1 躲在左边外、1 躲在右边外 */
@@ -294,11 +337,14 @@ export class SumiRenderer implements PetRenderer {
   private lastLeap: NonNullable<PetState['leap']> = { stage: 'land', t: 1, rise: 0 };
   private leapPose = leapCarriage(this.lastLeap);
   private skidAmt = 0;
+  private slowT = 0;
   /** 追逐中腾空（接鱼 / 扑高处） */
   private airAmt = 0;
   private surfLean = 0;
   private surfSlip = 0;
   private hangAmt = 0;
+  /** 窗沿动作：身体垂到窗沿下面多少、绕窗沿上哪一点摆了多少。中途打断时自己收回来。 */
+  private sag = { drop: 0, swing: 0, pivot: 0 };
   private hangSide: 1 | -1 = 1;
   private rightRoll = 0;
   private rightHeadLead = 0;
@@ -322,6 +368,7 @@ export class SumiRenderer implements PetRenderer {
   private gestures = new SmallGestures();
   private trick: TrickPose | null = null;
   private gum: ReturnType<typeof bubbleAt> | null = null;
+  private lips: Vec2 = { x: 0, y: 0 };
   private gazeX = 0;
   private gazeY = 0;
   private gazeFacing = -1;
@@ -472,10 +519,16 @@ export class SumiRenderer implements PetRenderer {
       : s.trick && s.trick.time > 0 ? trickPose(s.trick, s.facing, this.b.pawScale) : null;
     this.pawContact = null;
     this.landing = Math.max(0, this.landing - dt);
+    // 离开猫窝时轻轻一蹦跨出来；被拎走、掉下去这些有自己的动作。
+    const nest = this.nest;
+    if (nest.update(dt, s, this.breath) && !s.airborne && a !== 'dragged' && a !== 'falling' && a !== 'leap') this.hop = 0;
     const approaching = 1 - easeInOut(invLerp(0.025, 0.18, s.touchdownIn ?? Infinity));
     this.brace = damp(this.brace, this.landing > 0.21 ? 1 : approaching, 30, dt);
-    const yawn = a === 'yawn' ? Math.sin(Math.PI * clamp(at / 1.8, 0, 1)) ** 2 : 0;
+    const yawn = a === 'yawn' ? Math.sin(Math.PI * clamp(at / 1.8, 0, 1)) ** 2 : nest.yawn;
     const chew = a === 'eat' ? Math.cos(2 * at * CHEW_SPEED + 1.25) : 0;
+    // 从走路直接过来时，转正坐好才开始抬爪。
+    if (a !== 'threatClose') this.threatT = 0;
+    else if (this.threatT > 0 || this.facingFront) this.threatT += dt;
     this.threatLean = damp(this.threatLean, a === 'threatClose' ? 1 : 0, a === 'threatClose' ? 7 : 19, dt);
     const activeStretchTime = s.walkStretch !== undefined
       ? s.walkStretch
@@ -507,6 +560,15 @@ export class SumiRenderer implements PetRenderer {
     if (lh) this.hangSide = lh.side;
     const hangDrop = lh ? 1 - easeInOut(lh.climb) : 0;
     this.hangAmt = damp(this.hangAmt, hangDrop, lh ? 18 : 14, dt);
+    const sag = this.sag;
+    if (trick) {
+      sag.drop = trick.drop;
+      sag.swing = trick.swing;
+      sag.pivot = trick.pivot;
+    } else if (sag.drop || sag.swing) {
+      sag.drop = Math.abs(sag.drop) < 0.2 ? 0 : damp(sag.drop, 0, 15, dt);
+      sag.swing = Math.abs(sag.swing) < 0.002 ? 0 : damp(sag.swing, 0, 15, dt);
+    }
     const ar = a === 'falling' ? s.airRighting : null;
     let rollT = 0;
     let headLeadT = 0;
@@ -536,7 +598,9 @@ export class SumiRenderer implements PetRenderer {
     } else {
       this.bellyPeekEye = 0;
     }
-    this.bellyRoll = damp(this.bellyRoll, bt ? easeInOut(bt.roll) : 0, 14, dt);
+    // 被打断时也从静止慢慢翻回来，不在第一帧猛地弹正。
+    this.bellyOut = bt ? bt.roll : Math.max(0, this.bellyOut - dt / 0.34);
+    this.bellyRoll = damp(this.bellyRoll, easeInOut(this.bellyOut), bt ? 14 : 26, dt);
     this.bellyKick = damp(this.bellyKick, bt?.phase === 'kick' ? 1 : 0, 22, dt);
     this.bellyLick = damp(this.bellyLick, bt?.phase === 'lick' ? 1 : 0, 16, dt);
     this.bellyRub = damp(this.bellyRub, bt?.rub ?? 0, 14, dt);
@@ -549,6 +613,7 @@ export class SumiRenderer implements PetRenderer {
       (cupPrank.phase === 'push1' || cupPrank.phase === 'push2' || cupPrank.phase === 'push3') && !!cupPrank.tip;
     const showTreasure = !!(
       s.displayTreasure &&
+      !nest.visible &&
       !s.fishing &&
       s.airborne <= 0.5 &&
       Math.abs(s.moveSpeed) < 5 &&
@@ -569,7 +634,7 @@ export class SumiRenderer implements PetRenderer {
 
     // —— 全身姿态 ——
     const lieReady = clamp(1 - (this.profile - 0.12) / 0.42, 0, 1);
-    const lying = (a === 'sleep' || a === 'loaf') ? lieReady : 0;
+    const lying = nest.holding ? nest.curl : (a === 'sleep' || a === 'loaf') ? lieReady : 0;
     this.lie = damp(this.lie, lying, 4.5, dt);
     const chaseIdle = a === 'chase' && Math.abs(s.moveSpeed) < 25 && !s.spin && s.airborne < 1;
     const cupCrouch = a === 'cupPush' && cupPrank?.phase === 'peek' ? 0.72 * cupPrank.peek
@@ -599,11 +664,12 @@ export class SumiRenderer implements PetRenderer {
     const crouchT = Math.max(frontalCrouchT * frontCrouch, stretchCrouch);
     this.crouch = damp(this.crouch, crouchT, a === 'hunt' ? 4 : a === 'prepLeap' ? 9 : a === 'threatClose' ? 8 : 7, dt);
     // 站在窗口顶上时尾巴垂下去，不卷到身前；转身坐定后再顺势绕过来
-    this.wrap = damp(this.wrap, (a === 'sleep' || a === 'loaf') && !s.ledge ? lieReady : 0, 3, dt);
+    this.wrap = damp(this.wrap, (a === 'sleep' || a === 'loaf') && !s.ledge && !nest.holding ? lieReady : 0, 3, dt);
     this.updateBlanket(dt, s);
     const ll = a === 'legLick' ? s.legLick : null;
     if (ll) this.legSide = ll.side;
-    this.legUp = damp(this.legUp, ll ? easeInOut(ll.lift) : 0, 14, dt);
+    this.legOut = ll ? ll.lift : Math.max(0, this.legOut - dt / 0.36);
+    this.legUp = damp(this.legUp, easeInOut(this.legOut), ll ? 14 : 26, dt);
     this.legFreeze = damp(this.legFreeze, ll?.freeze ?? 0, 12, dt);
     this.legDip = damp(this.legDip, ll && ll.freeze < 0.3 && ll.lift >= 1 ? Math.max(0, -Math.sin(ll.lickTime * GROOM_SPEED)) ** 2 : 0, 18, dt);
     // 舌头碰到腿的那一拍，舔痕亮一下
@@ -668,6 +734,7 @@ export class SumiRenderer implements PetRenderer {
       mouthT = Math.max(mouthT, Math.max(0, Math.sin(bt.kickT * 9)) * 0.45);
     }
     if (a === 'yawn') mouthT = Math.sin(Math.PI * clamp(at / 1.8, 0, 1)) * 1.1;
+    if (nest.yawn > 0) mouthT = nest.yawn * 1.1;
     if (a === 'stretch') {
       // 先让身体进入弓背阶段，再让嘴巴跟着哈欠峰值打开，收尾时一起合上。
       mouthT = this.stretch.yawn * 0.78;
@@ -747,33 +814,31 @@ export class SumiRenderer implements PetRenderer {
     if (this.gallopWeight < 0.0001) this.gallopWeight = 0;
     if (this.gallopWeight > 0) this.gallopPose = gallopCarriage(this.walkPhase);
     // 进入散步就转成侧身（途中停下张望也保持侧身，结束散步才转回正面）
+    // 追着追着慢下来时，先侧身等一拍。目标多半又会动，立刻坐正会来回闪。
+    // 目标就在头顶时不等，坐正仰头，嘴才接得到掉下来的鱼。
+    this.slowT = a === 'chase' && speed <= 25 ? this.slowT + dt : 0;
+    const lingering = a === 'chase' && this.slowT < 0.5 && this.profile > 0.5 && !!s.lookAt && Math.abs(s.lookAt.x - PET_X) > 60;
     const profileT = this.brakeTime > 0 ? 1 : s.nuzzle ? (speed > 1 || s.nuzzle.turn > 0 ? 1 - Math.max(press, s.nuzzle.turn) : 0)
-      : a === 'walk' || a === 'stretch' || cupWalking || boxWalking || boxLeaping || lp || heistMoving || (a === 'chase' && !s.spin && (speed > 25 || s.skid > 0 || s.airborne > 2)) ? 1 : 0;
+      : a === 'walk' || a === 'stretch' || cupWalking || boxWalking || boxLeaping || lp || heistMoving || s.spin || lingering || (a === 'chase' && (speed > 25 || s.skid > 0 || s.airborne > 2)) ? 1 : 0;
     const fishingGather = a === 'fishing' && s.fishing?.phase === 'ready' && this.rodReveal(s.fishing) <= 0.01;
     const calmSeated = a === 'idle' || a === 'trick' || a === 'loaf' || a === 'sleep' || a === 'groom' || a === 'legLick' || a === 'yawn'
       || a === 'typing' || a === 'petted' || a === 'eat' || a === 'sulk' || a === 'facepaw' || fishingGather;
-    // Keep the flank over a wide supporting paw while the opposite diagonal gathers under the body.
-    const gatheringFeet = calmSeated && this.contacts.active;
-    let yawTarget = gatheringFeet ? this.bodySide * Math.min(this.profile, this.gatherYaw) : s.facing * profileT;
+    let yawTarget = s.facing * profileT;
     // 走 → 坐：侧身收拢脚、坐下的同时平滑转回正面。坐 → 走：转身过程中提前自然起身，不停顿成两段。
     const urgent = SIT_URGENT.has(a) || s.spin || s.airborne > 2;
     if (profileT === 0) {
-      const ready = urgent || !gatheringFeet || this.sit > 0 || (this.contacts.grounded && this.gatherYaw < 0.22) || at > 1.2;
-      if (ready && speed <= 3) this.sit = Math.min(1, this.sit + dt / (urgent ? 0.20 : 0.38));
-      if (!urgent && this.profile > 0) {
-        if (this.sit > 0.22) {
-          const sitTurn = easeInOut(clamp((this.sit - 0.22) / 0.62, 0, 1));
-          yawTarget = this.bodySide * Math.min(this.profile, 1 - sitTurn);
-        } else {
-          yawTarget = this.bodyYaw;
-        }
-      } else if (!urgent) {
-        yawTarget = 0;
-      }
+      // 前爪往胸下收的同时臀部就开始往下落。迈到一半停下时，前爪还远就落得慢些，等它收回来再坐实。
+      const ahead = urgent || !this.contacts.active ? 0 : Math.max(0, ...this.g.legs.map(leg => leg.fore ? leg.foot.x - leg.root.x : 0));
+      const settle = lerp(1, 0.12, clamp((ahead - 6) / 14, 0, 1));
+      if (speed <= 3) this.sit = Math.min(1, this.sit + dt * settle / (urgent ? 0.20 : 0.42));
+      // 臀部快着地才转正面。侧身坐稳之前先转，躯干会缩成一团，前爪还留在前方，看着像劈叉。
+      if (!urgent) yawTarget = this.sit > 0.72 ? 0 : this.bodyYaw;
     } else if (urgent || this.profile > 0.45 || profileT < 1) {
       const riseRate = urgent ? 1 / 0.18 : clamp((this.profile - 0.45) / 0.40, 0.35, 1) / 0.36;
       this.sit = Math.max(0, this.sit - dt * riseRate);
     }
+    // 腿还举着或肚皮还朝上时先收回来，再转身站起。
+    if (profileT > 0 && !urgent && Math.max(this.legUp, this.bellyRoll) > 0.3) yawTarget = this.bodyYaw;
     const previousSide = this.bodySide;
     this.bodyYaw = turnToward(this.bodyYaw, yawTarget, dt, this.turnRate);
     this.profile = Math.abs(this.bodyYaw);
@@ -862,6 +927,7 @@ export class SumiRenderer implements PetRenderer {
     if (a === 'peek') turnT = s.facing * 0.55 + lx * 0.3;
     if (a === 'sulk') turnT = s.facing * (0.95 - 1.21 * mood.turnBack);
     if (a === 'sleep') turnT = s.facing * 0.15;
+    if (nest.holding) turnT = lerp(turnT, -0.3 * nest.side, nest.curl);
     if (a === 'dragged') turnT = lx * 0.3;
     // 举腿舔毛：脸转向大腿；被撞见时转过来盯着你
     // 舔：转成 3/4 侧脸对着腿；被撞见：转过来正对着你
@@ -895,7 +961,7 @@ export class SumiRenderer implements PetRenderer {
     // —— 身体尺寸 ——
     const g = this.g;
     g.psi = psi;
-    g.bodyH = lerp(74 * this.b.bodyH, 46, this.lie) - this.crouch * 16 + this.dangle * 8 - walkAmt * 5 + bob + comfort * 3 - this.snug * 3 - this.bellyRoll * 10;
+    g.bodyH = lerp(74 * this.b.bodyH, 46, this.lie) - this.crouch * 16 * (1 - this.leapAmt) + this.dangle * 8 - walkAmt * 5 + gaitBob * (1 - this.leapAmt) + comfort * 3 - this.snug * 3 - this.bellyRoll * 10;
     g.botW = lerp(37, 47, this.lie) * this.b.bodyW * (1 + this.b.bodyPear * 0.45) + this.crouch * 5 - this.dangle * 5 - this.snug * 1.5 + this.bellyRoll * 8;
     g.topW = lerp(23, 31, this.lie) * this.b.bodyW * (1 - this.b.bodyPear * 0.14) + this.bellyRoll * 4;
     const wiggle = a === 'hunt' && at > 0.7 ? Math.sin(t * 19) * 3.2 * (1 - this.leapAmt) : 0;
@@ -1020,6 +1086,11 @@ export class SumiRenderer implements PetRenderer {
       headTX += trick.headX;
       headTY += trick.headY;
     }
+    if (nest.holding) {
+      const rest = nest.headRest(HEAD_RY * this.b.headScale);
+      headTX = lerp(headTX, rest.x, nest.curl);
+      headTY = lerp(headTY + 3 * Math.max(nest.press.l, nest.press.r), rest.y + nest.lift, nest.curl);
+    }
     this.head.setTarget(headTX, headTY);
     this.head.update(dt);
     g.headX = this.head.x.value + this.bodyYaw * this.carriageValue('headX') + 4.5 * gesture.head;
@@ -1038,6 +1109,7 @@ export class SumiRenderer implements PetRenderer {
     if (headPet) tiltT = comfort * (headPet.side * 0.39 + 0.115 * headPet.sweep + 0.055 * Math.sin(at * 2.1));
     else if (a === 'petted') tiltT = Math.sin(t * 2.3) * 0.2;
     if (a === 'sleep') tiltT = 0.22 * s.facing;
+    if (nest.holding) tiltT = lerp(tiltT + 0.05 * (nest.press.r - nest.press.l), -0.13 * nest.side, nest.curl);
     if (s.boxSniff !== undefined) tiltT = s.facing * (0.12 + 0.24 * sniff);
     if (a === 'groom') tiltT = 0.18 * s.facing + Math.sin(at * GROOM_SPEED) * 0.05;
     // 下巴往腿上贴、头顶往外歪；僵住时只剩一点点歪
@@ -1107,6 +1179,7 @@ export class SumiRenderer implements PetRenderer {
     }
     if (trick) this.bell.target += trick.bell;
     this.bell.update(dt);
+    this.wind = damp(this.wind, clamp((Math.abs(s.moveSpeed) - 30) / 260 + Math.abs(s.airborne) / 90, 0, 1), 5, dt);
 
     // —— 耳朵 ——
     let earT = ex.ear + (calmExpr ? this.b.earRestBias : 0);
@@ -1189,13 +1262,13 @@ export class SumiRenderer implements PetRenderer {
 
     // —— 锚点（画布坐标） ——
     const anchorX = PET_X + this.hangSide * 10 * this.hangAmt * S;
-    const baseY = GROUND_Y - s.airborne + 64 * this.hangAmt * S + (g.hopY - FOOT_LIFT) * S;
+    const baseY = GROUND_Y - s.airborne + (64 * this.hangAmt + this.sag.drop) * S + (g.hopY - FOOT_LIFT) * S;
     const scaleX = S / Math.sqrt(this.squash.value);
     const hx = anchorX + g.headX * scaleX;
     const hy = baseY + g.headY * S * this.squash.value;
     this.anchors.head = { x: hx, y: hy };
     this.anchors.headTop = { x: hx, y: hy - 46 * S - 22 };
-    const mouth = this.headPoint(Math.sin(psi) * 46, 14 + g.faceY);
+    const mouth = this.lips = this.headPoint(Math.sin(psi) * 46, 14 + g.faceY);
     // 碎片留在最后一个完整泡泡的位置，不跟着缩头后退。
     if (trick?.id !== 'bubblegum') this.gum = null;
     else if (trick.t < POP_AT) this.gum = bubbleAt(mouth, trick.side, trick.gum);
@@ -1277,7 +1350,16 @@ export class SumiRenderer implements PetRenderer {
   }
 
   private get turnRate() {
-    return this.st.activity === 'walk' && this.sit === 0 && Math.abs(this.st.moveSpeed) <= 3 ? 2.9 : 3.7;
+    const walking = this.st.activity === 'walk' && this.sit === 0;
+    if (this.st.spin) return 11;
+    // 全速折返时身体要赶在脚步前面转过去
+    if (this.st.activity === 'chase' && Math.abs(this.st.moveSpeed) > 150) return 6;
+    if (!walking) return 3.7;
+    const rate = Math.abs(this.st.moveSpeed) <= 3 ? 2.9 : 3.7;
+    if (this.bodyYaw * this.st.facing >= 0) return rate;
+    // 行进中掉头：先把迈开的脚收到身下，身体再转过去，不会脚还劈着、脸已经朝前。
+    const spread = Math.max(0, ...this.g.legs.map(leg => Math.abs(leg.foot.x)));
+    return rate * lerp(1, 0.42, clamp((spread - 34) / 22, 0, 1));
   }
 
   private placeWalkingFeet(dt: number, groundDx: number) {
@@ -1296,36 +1378,36 @@ export class SumiRenderer implements PetRenderer {
     // the old side of the stride would already be behind the body on touchdown.
     const pivoting = walking && !cruising && !reaching && (Math.abs(this.st.moveSpeed) > 3 ||
       (this.sit === 0 && Math.abs(this.bodyYaw - this.st.facing) > 0.12));
-    const landingYaw = turnToward(this.bodyYaw, this.st.facing, 0.16, this.turnRate);
+    const landingYaw = turnToward(this.bodyYaw, walking ? this.st.facing : this.sit > 0.72 ? 0 : this.bodyYaw, walking ? 0.16 : 0.08, this.turnRate);
     const sittingDown = !walking && this.sit > 0;
     // Physical paw identity is independent of which pair is nearer to the viewer after a turn.
     const ordered = d > 0 ? legs : [legs[2], legs[3], legs[0], legs[1]];
     const goals = ordered.map(leg => {
       const { fore, near, foot } = leg;
       const seatPad = this.restPad(fore, near !== (d > 0));
-      const seat = { x: seatPad.x * scaleX, y: (seatPad.y + (fore ? 8.5 : 9)) * sq };
+      // 洗脸、捂脸时起身，举着的爪子先算落在胸前的地上，身体才有前腿撑着站起来。
+      const seat = { x: (seatPad.x - (sittingDown && fore ? d * 6 : 0)) * scaleX, y: Math.max(0, seatPad.y + (fore ? 8.5 : 9)) * sq };
       const key = fore ? (near ? 'foreR' : 'foreL') : (near ? 'hindR' : 'hindL');
       const stride = { x: d * foot.x * scaleX, y: foot.y * sq, angle: leg.pawAngle };
       const floor = (near ? 4 : 2.5) * sq;
       const lane = near ? 0 : fore ? 1.5 : -6.5;
       const sideRest = { x: d * ((fore ? 18 : -25) + lane) * scaleX, y: floor };
       const mark = reaching && fore ? stretchPawMark(near, stretchTime) : undefined;
-      const place = walking ? { x: stride.x, y: lerp(seat.y, floor, p) } : mixPoint(seat, sideRest, p);
+      // 坐下转正面时，脚往转到位以后的位置迈，落地时身体刚好跟上。
+      const place = walking ? { x: stride.x, y: lerp(seat.y, floor, p) } : mixPoint(seat, sideRest, Math.min(p, Math.abs(landingYaw)));
       if (pivoting) {
         place.x = seat.x * (1 - Math.abs(landingYaw)) + landingYaw * (fore ? 36 : -44) * scaleX
           + clamp(this.st.moveSpeed / S * 0.13, -16, 16);
       }
       if (mark !== undefined) place.x = d * mark * scaleX;
-      // 已经开始坐下：脚留在原地，不再迈收拢的步子。
-      const hold = (reaching && mark === undefined) || sittingDown;
+      // 坐下时后脚随臀部收到身下，只有前爪需要自己迈步收拢。
+      const hold = (reaching && mark === undefined) || (sittingDown && !fore);
       return { seat, stride, place, hold, socketX: d * leg.root.x * scaleX, swing: legPose(this.walkPhase, GAIT_OFFSET[key]).swing };
     });
     // A cat can pause with its feet staggered. It gathers them closer as it sits down.
     const tolerance = reaching ? 0.65 : !walking ? 4.5 : pivoting || p < 0.90 ? 6 : 29;
     const mode = cruising ? 'cruise' : pivoting ? 'pivot' : 'gather';
     const soles = this.contacts.update(dt, groundDx / S, goals, mode, tolerance, cruising && this.legHandoff !== null);
-    const gatherErr = Math.max(...soles.map((foot, i) => Math.hypot(foot.x - goals[i].place.x, foot.y - goals[i].place.y)));
-    this.gatherYaw = clamp((gatherErr - 2) / 20, 0, 0.94);
     ordered.forEach((leg, i) => {
       const sole = soles[i], foot = { x: sole.x * d / scaleX, y: sole.y / sq };
       placeWalkSole(leg, foot, sole.angle, sole.planted, walking && !reaching);
@@ -1379,6 +1461,7 @@ export class SumiRenderer implements PetRenderer {
     }
     if (a === 'threatClose' && s.closeThreatTip) {
       // 先从胸前把右爪自然抬高悬停一拍，再慢慢落到 × 正上方做试探点按。左爪稳稳踩住窗沿。
+      const at = this.threatT;
       const lift = easeInOut(invLerp(0.08, 0.48, at));
       const reach = easeInOut(invLerp(0.30, 0.82, at));
       const lower = easeInOut(invLerp(1.12, 1.62, at));
@@ -1402,8 +1485,10 @@ export class SumiRenderer implements PetRenderer {
       r.y = lerp(lerp(r.y, -30, lift), lerp(highY, aimY, lower), reach) - 3.5 * Math.sin(Math.PI * reach);
       g.beanR = 0.2 * lift; // 离开坐姿原位后让 lines 腿线干净让位给 drawThreatLimb
     }
-    this.coverEyes = turnToward(this.coverEyes, a === 'facepaw' ? 1 : 0, dt, 2.4);
-    this.washPaw = turnToward(this.washPaw, a === 'groom' ? 1 : 0, dt, 2.8);
+    // 转正坐稳后才抬爪，否则爪子会先浮在还侧着的胸口上。
+    const seated = this.profile < 0.10;
+    this.coverEyes = turnToward(this.coverEyes, a === 'facepaw' && seated ? 1 : 0, dt, 2.4);
+    this.washPaw = turnToward(this.washPaw, a === 'groom' && seated ? 1 : 0, dt, 2.8);
     // 收爪时保留最后一次舔毛的相位，新动作的计时从零开始。
     if (a === 'groom') {
       this.washSide = s.facing;
@@ -1674,7 +1759,12 @@ export class SumiRenderer implements PetRenderer {
     this.pawL.update(dt);
     this.pawR.update(dt);
     if (this.trick) {
-      const { left, right } = this.trick;
+      const { left, right, hush, palm: cover } = this.trick;
+      if (hush) {
+        const palm = cover > 0 ? right : left;
+        palm.x = lerp(palm.x, this.lips.x, hush);
+        palm.y = lerp(palm.y, this.lips.y, hush);
+      }
       const pose = (paw: Spring2, rest: Vec2, to: typeof left) => {
         if (!to.weight) return;
         paw.x.snap(lerp(rest.x, to.x, to.weight));
@@ -1682,6 +1772,13 @@ export class SumiRenderer implements PetRenderer {
       };
       pose(this.pawL, l, left);
       pose(this.pawR, r, right);
+      const { gripL, gripR } = this.trick;
+      for (const [paw, grip] of [[this.pawL, gripL], [this.pawR, gripR]] as const) {
+        if (!grip.weight) continue;
+        const at = this.fromLedge(grip.x, grip.y);
+        paw.x.snap(lerp(paw.x.value, at.x, grip.weight));
+        paw.y.snap(lerp(paw.y.value, at.y, grip.weight));
+      }
       g.beanL = left.bean * left.weight;
       g.beanR = right.bean * right.weight;
     }
@@ -1725,6 +1822,13 @@ export class SumiRenderer implements PetRenderer {
         g.footR = mixPoint(g.footR, { x: 16 - Math.cos(t * kickFreq) * 6, y: 18 - kick * 14 }, this.hangAmt);
       }
     }
+    const trick = this.trick;
+    if (trick) {
+      for (const [foot, step] of [[g.footL, trick.stepL], [g.footR, trick.stepR]] as const) {
+        foot.x += step.x;
+        foot.y += step.y;
+      }
+    }
     if (this.bellyRoll > 0.02) {
       const curlFL = { x: -28, y: -12 };
       const curlFR = { x: 28, y: -12 };
@@ -1735,6 +1839,14 @@ export class SumiRenderer implements PetRenderer {
       g.footL = mixPoint(g.footL, mixPoint(curlFL, kickFL, this.bellyKick), this.bellyRoll);
       g.footR = mixPoint(g.footR, mixPoint(curlFR, kickFR, this.bellyKick), this.bellyRoll);
     }
+  }
+
+  /** 窗沿上的一点 → 猫身坐标。爪子抓着窗沿不动，身体在下面晃。 */
+  private fromLedge(x: number, y: number): Vec2 {
+    const { drop, swing, pivot } = this.sag, sq = this.squash.value;
+    const c = Math.cos(swing), sn = Math.sin(swing);
+    const dx = x - pivot;
+    return { x: (dx * c + y * sn + pivot) * Math.sqrt(sq), y: (y * c - dx * sn - drop) / sq };
   }
 
   /** 接触动作有明确的落点，按轨迹直接放置，避免再过一次爪子弹簧产生滞后。 */
@@ -1831,6 +1943,8 @@ export class SumiRenderer implements PetRenderer {
       }
     }
 
+    if (this.sag.drop > 20) st = { base: 1.4, curl: 0.03, hook: -0.4, amp: 0.26, freq: 1.1 };
+    else if (this.trick?.id === 'tightrope') st = { base: -0.85 + this.trick.tail, curl: -0.05, hook: -0.35, amp: 0.3, freq: 1.8 };
     if (this.trick && !s.ledge) {
       st.base = -0.49 + this.trick.tail;
       st.curl = -0.135;
@@ -1936,6 +2050,16 @@ export class SumiRenderer implements PetRenderer {
         point.y = this.profile === 1 ? sideY : lerp(point.y, sideY, this.profile);
       }
     }
+    if (this.nest.holding && this.nest.curl > 0) {
+      // 搭在窝沿外的尾巴，只有尾尖慢悠悠地晃。
+      const sway = Math.sin(this.breath * 0.62) + this.gestures.twitch * 0.8;
+      const w = easeInOut(clamp(this.nest.curl / 0.85, 0, 1));
+      for (let i = 0; i < N; i++) {
+        const p = points[i], at = this.nest.tailAt(i / (N - 1), sway);
+        p.x = lerp(p.x, at.x, w);
+        p.y = lerp(p.y, at.y, w);
+      }
+    }
     // 先合成完整姿势，再让尾尖滞后约 45ms。尾根始终贴住臀部。
     for (let i = 1; i < N; i++) {
       const p = points[i], prev = this.tailFollow[i];
@@ -2022,8 +2146,8 @@ export class SumiRenderer implements PetRenderer {
     const topY = headBaseY - HEAD_RY * hs * 0.95;
     const reach = (topY - knee.y) / Math.min(-1, passY - knee.y);
     const top = { x: knee.x + (passX - knee.x) * reach + d * 4, y: topY };
-    const folded = { x: knee.x + d * 8, y: knee.y - 6 };
-    const foot = { x: lerp(folded.x, top.x, k), y: lerp(folded.y, top.y, k) };
+    const folded = { x: knee.x + d * 7, y: -7 };
+    const foot = { x: lerp(folded.x, top.x, k) + d * 26 * Math.sin(Math.PI * k) * (1 - k), y: lerp(folded.y, top.y, k) };
     const bend = { x: lerp(knee.x, foot.x, 0.5) + d * 3 * k, y: lerp(knee.y, foot.y, 0.5) };
     const at = (u: number) => ({
       x: (1 - u) ** 2 * knee.x + 2 * (1 - u) * u * bend.x + u * u * foot.x,
@@ -2057,7 +2181,7 @@ export class SumiRenderer implements PetRenderer {
       return path;
     };
     const leg = band(0);
-    const alpha = clamp(k * 3, 0, 1);
+    const alpha = clamp(k * 7, 0, 1);
     const shade = this.coat.crease ? 0.22 : 0.42;
     const bodyFur = (target = ctx) => this.furFill(target, g.bodyX, -g.bodyH * 0.5, Math.max(g.botW, g.bodyH * 0.6) * 1.6);
 
@@ -2185,9 +2309,10 @@ export class SumiRenderer implements PetRenderer {
       this.blanketSlide = 0;
       this.blanketColor = bl.color;
     } else if (this.blanketAlpha > 0) {
-      this.blanketSlide += dt;
-      this.blanketAlpha = Math.max(0, this.blanketAlpha - dt / 0.5);
-      if (this.blanketAlpha <= 0) this.blanket = 0;
+      // 先整块滑到脚边堆成一条，再淡出。半透明的毯子会把身体透出来。
+      this.blanketSlide = Math.min(1, this.blanketSlide + dt / 0.5);
+      this.blanketAlpha = 1 - easeInOut(clamp((this.blanketSlide - 0.66) / 0.34, 0, 1));
+      if (this.blanketSlide >= 1) this.blanket = this.blanketAlpha = 0;
     }
     this.snug = damp(this.snug, bl?.tucked ? 1 : 0, bl?.tucked ? 1.8 : 5, dt);
     this.tuckTail = damp(this.tuckTail, bl && bl.cover > 0.45 ? 1 : 0, 3.2, dt);
@@ -2201,7 +2326,7 @@ export class SumiRenderer implements PetRenderer {
 
   blanketReach(point: Vec2): number | null {
     const s = this.st;
-    if (!s || this.lie < 0.8 || this.profile > 0.2) return null;
+    if (!s || this.lie < 0.8 || this.profile > 0.2 || this.nest.visible) return null;
     const g = this.g;
     const lx = (point.x - PET_X) / S;
     const ly = (point.y - (GROUND_Y - s.airborne)) / S + FOOT_LIFT - g.hopY;
@@ -2213,15 +2338,15 @@ export class SumiRenderer implements PetRenderer {
   }
 
   private drawBlanket(ctx: CanvasRenderingContext2D) {
-    const k = this.blanket;
     const alpha = this.blanketAlpha;
-    if (k < 0.01 || alpha <= 0.01) return;
+    if (this.blanket < 0.01 || alpha <= 0.01) return;
+    const slide = this.blanketSlide;
+    const k = this.blanket * (1 - easeInOut(clamp(slide / 0.7, 0, 1)));
     const g = this.g;
     const pal = BLANKETS[this.blanketColor % BLANKETS.length];
-    const slide = this.blanketSlide;
-    const bottom = FOOT_LIFT;
-    // 猫醒来时毯子往下滑，同时淡出
-    const top = lerp(bottom - 7, this.blanketTop(), k) + slide * slide * 70;
+    // 被拎起来时毯子从脚下掉出去
+    const bottom = FOOT_LIFT + 44 * this.dangle * slide * slide;
+    const top = lerp(bottom - 7, this.blanketTop(), k);
     const cx = g.bodyX;
     const bw = (g.botW * 1.12 + 11) * (0.86 + 0.14 * k);
     const tw = lerp(bw * 0.92, g.topW + 15, k);
@@ -2373,11 +2498,27 @@ export class SumiRenderer implements PetRenderer {
   }
 
   hitTest(x: number, y: number): HitZone | null {
+    const zone = this.bodyHit(x, y), trick = this.trick;
+    if (!zone || !trick) return zone;
+    // 引体向上卡住时，点哪儿都算托它一把。走钢丝时点哪边，就从哪边扶。
+    if (trick.id === 'chinUp' && !trick.helped && trick.t >= STUCK_SPAN[0] && trick.t < STUCK_SPAN[1]) return 'lift';
+    if (trick.id === 'tightrope' && trick.t >= ROPE_SPAN[0] && trick.t < ROPE_SPAN[1]) return 'nudge';
+    return zone;
+  }
+
+  private bodyHit(x: number, y: number): HitZone | null {
     const s = this.st;
     if (!s) return null;
     const g = this.g;
     let lx = (x - PET_X) / S - this.hangSide * 10 * this.hangAmt;
     let ly = (y - (GROUND_Y - s.airborne)) / S + FOOT_LIFT - 64 * this.hangAmt;
+    if (this.trick?.id === 'airDry' && this.trick.t >= DRY_SPAN[0] && this.trick.t < DRY_SPAN[1] && pinHit(lx, ly)) return 'pin';
+    if (this.sag.drop || this.sag.swing) {
+      const { drop, swing, pivot } = this.sag;
+      const c = Math.cos(swing), sn = Math.sin(swing), dx = lx - pivot;
+      lx = dx * c + ly * sn + pivot;
+      ly = ly * c - dx * sn - drop;
+    }
     if (this.bellyRoll > 0.05) {
       const ang = -this.bellySide * 0.46 * this.bellyRoll;
       const ty = ly - 4 * this.bellyRoll;
@@ -2393,12 +2534,22 @@ export class SumiRenderer implements PetRenderer {
     const hs = this.b.headScale;
     if (this.gum && this.gum.radius > 3 && this.trick?.gum &&
         Math.hypot(lx * Math.sqrt(sq) - this.gum.x, (ly - g.hopY) / sq - this.gum.y) <= this.gum.radius) return 'gum';
+    if (this.trick) {
+      const px = lx * Math.sqrt(sq), py = (ly - g.hopY) / sq;
+      const soul = soulTarget(this.trick, this.lips);
+      if (soul && Math.hypot(px - soul.x, py - soul.y) <= 20) return 'soul';
+      if (slipHit(this.trick, px, py) && (s.trick?.redraws ?? 0) < MAX_REDRAWS) return 'slip';
+    }
     if (inEll(g.headX, hy - 6 * hs, 54 * hs, 52 * hs)) return 'head';
     if (this.bellyRoll > 0.65 && inEll(g.bodyX, -g.bodyH * 0.46 * sq + g.hopY, g.botW * 0.92, g.bodyH * 0.46 * sq)) {
       return 'belly';
     }
     if (this.trick && [this.pawL, this.pawR].some(paw =>
       inEll(paw.x.value / Math.sqrt(sq), paw.y.value * sq + g.hopY, 12 * this.b.pawScale, 10 * this.b.pawScale))) return 'body';
+    if (this.nest.holding) {
+      if (inEll(24 * this.nest.side * this.nest.curl, -34, 58, 52)) return 'body';
+      if (Math.abs(lx) < BED_HALF && ly > rimAt(lx) - 6 && ly < 8) return 'body';
+    }
     const p = this.profile, torso = PROFILE.torso;
     const cy = lerp(-g.bodyH * g.chestStretch / 2, torso.y + g.torsoY, p);
     const cx = lerp(g.bodyX - g.chestShear * g.bodyH / 2, torso.x * this.bodySide, p);
@@ -2764,6 +2915,8 @@ export class SumiRenderer implements PetRenderer {
         ctx.stroke();
       }
       const floating = f.phase === 'wait' || f.phase === 'bite' || (f.phase === 'cast' && u >= 0.999);
+      // 竿子刚掏出来时浮漂跟着渐显，不先贴在肚皮上冒出来。
+      if (f.phase === 'ready') ctx.globalAlpha *= clamp((this.rodReveal(f) - 0.3) / 0.3, 0, 1);
       if (!underwater) drawFloat(ctx, end, floating ? water.y : null);
     }
     ctx.restore();
@@ -2821,18 +2974,21 @@ export class SumiRenderer implements PetRenderer {
     }
   }
 
+  private stageFrame: DOMMatrix | null = null;
+
   private drawCat(ctx: CanvasRenderingContext2D) {
+    this.stageFrame = ctx.getTransform();
     const s = this.st;
     const g = this.g;
     const a = s.activity;
 
     // 地面阴影（不随身体缩放）
     if (a !== 'dragged' && a !== 'falling' && a !== 'leap' && a !== 'ledgeHang') {
-      const k = clamp(1 - s.airborne / 160, 0.35, 1);
+      const k = clamp(1 - s.airborne / 160, 0.35, 1) * clamp(1 - this.sag.drop / 34, 0, 1);
       ctx.save();
       ctx.translate(PET_X, GROUND_Y + 1);
       // 柔和的地面阴影：外圈一层很淡的环境阴影，脚下再压一小块接触阴影，边缘全部渐隐
-      const w = lerp(50 * (1 + this.lie * 0.2), 84, this.profile) * S * k;
+      const w = lerp(lerp(50 * (1 + this.lie * 0.2), 84, this.profile), BED_HALF * 1.02, clamp(this.nest.pop.value, 0, 1)) * S * k;
       const h = lerp(8, 5, this.profile) * k;
       const a = lerp(0.22, 0.16, this.profile) * k;
       const pool = (sx: number, sy: number, alpha: number, mid: number) => {
@@ -2879,6 +3035,18 @@ export class SumiRenderer implements PetRenderer {
       ctx.translate(0, 64 * this.hangAmt);
     }
 
+    if (this.nest.visible) this.drawBed(ctx, 'back');
+    const ledgeAct = this.trick;
+    if (ledgeAct?.id === 'airDry') drawBreeze(ctx, ledgeAct);
+    if (ledgeAct?.id === 'tightrope' && ledgeAct.fell) drawParasol(ctx, ledgeAct);
+    ctx.save();
+    if (this.sag.drop || this.sag.swing) {
+      const { drop, swing, pivot } = this.sag;
+      ctx.translate(pivot, 0);
+      ctx.rotate(swing);
+      ctx.translate(-pivot, drop);
+    }
+
     // 空中翻正反射：绕躯干质心翻滚 + 扭身期轻微收窄模拟立体透视
     if (Math.abs(this.rightRoll) > 0.005) {
       const cy = -g.bodyH * 0.55 - 12;
@@ -2899,6 +3067,14 @@ export class SumiRenderer implements PetRenderer {
       ctx.rotate(this.bellySide * 0.46 * this.bellyRoll);
     }
 
+    if (ledgeAct?.id === 'tightrope' && !ledgeAct.fell) drawParasol(ctx, ledgeAct);
+    if (this.trick?.id === 'woodenFish') drawMeritGlow(ctx, this.trick, { x: g.headX, y: g.headY });
+    if (this.nest.holding) {
+      this.drawNestled(ctx);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
     if (g.tailFront < 1) this.drawTail(ctx);
     // 转身初段近侧腿仍收在身体下方：先以实色画在躯干后方避免胸口透出半透明腿影，侧身展开后再平滑叠到前方。
     const pf = this.profile;
@@ -2925,12 +3101,22 @@ export class SumiRenderer implements PetRenderer {
     // 线条腿：大腿画在身体后面，让轮廓下部自然向两侧鼓出
     if (!this.standingTurn && this.b.seat === 'lines') this.drawThighs(ctx);
     const contour = pf > 0 ? this.profileContour() : null;
+    const neck = this.neckLine(contour);
+    if (this.coat.accessory.kind === 'heroScarf') {
+      drawScarfTails(ctx, neck, this.coat.accessory.trim, this.t, this.wind, clamp(this.bell.value + this.swing.value, -0.6, 0.6), this.lie, this.tailFacing);
+    }
     const torso = this.drawTorso(ctx, contour);
     this.drawBellyPatch(ctx);
+    // 正坐时饭兜贴着胸口，道具和举起的爪子都压在它上面；一开始侧身就改到近侧前腿外面画
+    const bib = this.coat.accessory.kind === 'riceBib';
+    if (bib && pf <= 0.04) this.drawBibCloth(ctx, neck);
     if (this.trick?.id === 'knead') drawDough(ctx, this.trick);
     if (this.trick?.id === 'starMagic' && !this.trick.flight) drawStar(ctx, this.trick);
+    if (this.trick?.id === 'woodenFish') drawWoodenFish(ctx, this.trick);
+    if (this.trick?.id === 'tableFlip' && !tableAloft(this.trick)) drawTable(ctx, this.trick);
     if (this.profile > 0.5) this.drawRod(ctx);
     this.drawLegs(ctx, true, nearFront * legsBack);
+    if (bib && pf > 0.04) this.drawBibCloth(ctx, neck);
     if ((this.b.seat === 'pads' || this.b.seat === 'mochi') && this.cupLean > 0.01) {
       this.drawArms(ctx, this.cupArmSide);
     }
@@ -2961,19 +3147,270 @@ export class SumiRenderer implements PetRenderer {
     }
     if (this.b.mane) this.drawMane(ctx);
     this.drawBlanket(ctx);
-    this.drawCollar(ctx, contour, torso);
+    this.drawCollar(ctx, contour, torso, neck);
+    if (this.nest.visible) this.drawBed(ctx, 'front');
     this.drawHead(ctx);
     // 举起的腿压在头的外侧（脸颊、那边的耳朵），嘴贴在腿的内侧边上，舌头再盖在腿上
     if (this.legUp > 0.02) {
       this.drawRaisedLeg(ctx);
       this.drawLegTongue(ctx);
     } else this.legAnchor = null;
-    if (!this.standingTurn) this.drawPads(ctx, true);
     const p = this.trick;
+    if (p?.id === 'soulOut') drawSoulThread(ctx, p, this.lips, this.restPad(true, p.side > 0));
+    if (!this.standingTurn) this.drawPads(ctx, true);
     if (p?.id === 'bubblegum' && this.gum) drawGum(ctx, p, this.gum);
     if (p?.id === 'starMagic' && p.flight) drawStar(ctx, p);
     if (p?.id === 'groove') drawNotes(ctx, p);
+    if (p?.id === 'woodenFish') drawMerit(ctx, p, this.lips);
+    if (p?.id === 'soulOut') drawSoul(ctx, p, this.lips);
+    if (p?.id === 'tableFlip') {
+      if (tableAloft(p)) drawTable(ctx, p);
+      drawTableFx(ctx, p, { x: g.headX, y: g.headY });
+    }
+    if (p?.id === 'hairballFortune') {
+      const [, light, shade] = this.coat.body.front;
+      drawHairball(ctx, p, this.lips, mixColor(shade, 0xc4a078, 0.4), mixColor(light, 0xffffff, 0.5));
+      drawSlip(ctx, p);
+    }
+    if (p?.id === 'airDry') drawDrips(ctx, p, { x: g.bodyX, y: -g.bodyH * 0.5 }, [this.restPad(false, false), this.restPad(false, true)]);
+    ctx.restore();
+    // 夹子、计数和欢呼贴着窗沿，不跟着身体晃。
+    if (p?.id === 'airDry') drawPins(ctx, p);
+    if (p?.id === 'chinUp') drawChinUp(ctx, p);
+    if (p?.id === 'tightrope') drawRopeFx(ctx, p);
 
+    ctx.restore();
+  }
+
+  // ═════════════════════════════ 猫窝 ═════════════════════════════
+
+  /** 窝自己站在地上，不跟着猫蹦、呼吸和摇晃。 */
+  private drawBed(ctx: CanvasRenderingContext2D, layer: 'back' | 'front') {
+    const { pop, squish, bed } = this.nest;
+    if (!this.stageFrame || pop.value <= 0.02) return;
+    ctx.save();
+    ctx.setTransform(this.stageFrame);
+    ctx.translate(PET_X, GROUND_Y);
+    ctx.scale(S, S);
+    // 撑开时先扁后鼓，压下去时往两边胀。
+    const k = pop.value, q = squish.value;
+    ctx.scale(k * (1 + 0.02 * q), Math.max(0.02, k * (1 - 0.045 * q)));
+    ctx.translate(0, -FOOT_LIFT);
+    drawBedLayer(ctx, bed, layer);
+    ctx.restore();
+  }
+
+  /** 窝里的猫：身子在窝沿后面，下巴、爪子和尾巴搭在窝沿前面。 */
+  private drawNestled(ctx: CanvasRenderingContext2D) {
+    const n = this.nest, c = n.curl;
+    const paws: { paw: RimPaw; hind: boolean }[] = n.forePaws().map(paw => ({ paw, hind: false }));
+    const hind = n.hindPaw();
+    if (hind) paws.push({ paw: hind, hind: true });
+
+    ctx.save();
+    // 沉进窝里的下半身不能从窝底漏出来。
+    ctx.beginPath();
+    ctx.rect(-170, -260, 340, 258);
+    ctx.clip();
+    this.drawTail(ctx);
+    ctx.save();
+    ctx.translate(0, 30 * c - n.lift);
+    const neck = this.neckLine(null), wear = this.coat.accessory;
+    const worn = 1 - easeInOut(clamp((c - 0.45) / 0.4, 0, 1));
+    if (wear.kind === 'heroScarf' && worn > 0) {
+      ctx.save();
+      ctx.globalAlpha *= worn;
+      drawScarfTails(ctx, neck, wear.trim, this.t, this.wind, clamp(this.bell.value, -0.6, 0.6), c, this.tailFacing);
+      ctx.restore();
+    }
+    const torso = this.drawTorso(ctx, null);
+    ctx.restore();
+    if (c > 0) this.drawLoafBack(ctx);
+    if (c < 0.98) {
+      ctx.save();
+      ctx.translate(0, -n.lift);
+      ctx.globalAlpha *= worn;
+      if (wear.kind === 'riceBib') this.drawBibCloth(ctx, neck);
+      this.drawCollar(ctx, null, torso, neck);
+      ctx.restore();
+    }
+    ctx.restore();
+    for (const { paw, hind } of paws) if (!paw.over && paw.show > 0) this.drawRimPaw(ctx, paw, hind);
+    this.drawBed(ctx, 'front');
+    // 尾巴翻过窝沿垂下来：窝沿以下的这一段画在窝前面。
+    if (c > 0.6) {
+      ctx.save();
+      ctx.beginPath();
+      const out = Math.sign(n.side) || 1;
+      ctx.moveTo(out * 82, 20);
+      for (let x = 82; x <= BED_HALF; x += 5) ctx.lineTo(out * x, rimAt(x) - 4);
+      ctx.lineTo(out * BED_HALF, -90);
+      ctx.lineTo(out * 160, -90);
+      ctx.lineTo(out * 160, 20);
+      ctx.closePath();
+      ctx.clip();
+      this.softShadow(ctx, 3, 0.25, 1.5);
+      this.drawTail(ctx);
+      ctx.restore();
+    }
+    for (const { paw, hind } of paws) if (paw.over) this.drawRimPaw(ctx, paw, hind);
+    ctx.save();
+    ctx.translate(0, -n.lift);
+    this.drawHead(ctx);
+    if (n.bubble > 0.02) this.drawNoseBubble(ctx);
+    ctx.restore();
+  }
+
+  /** 蜷起来的后背：从坐姿的身体里慢慢鼓出来，圆成一座小丘。 */
+  private drawLoafBack(ctx: CanvasRenderingContext2D) {
+    const g = this.g, n = this.nest, c = n.curl, d = n.side;
+    const w = Math.sqrt(this.b.bodyW), puffed = this.b.mane || this.b.chestTuft ? 1.05 : 1;
+    const breath = Math.sin(this.breath) * c;
+    const half = lerp(28, 62 * w * puffed, c);
+    const top = lerp(-36, -79 * puffed, c) - 1.8 * breath;
+    const cx = lerp(g.bodyX, 23 * d, c);
+    // 靠头那边是肩，另一边是圆滚滚的屁股。
+    const at = (u: number, y: number) => ({ x: cx + u * half, y });
+    const shape = smoothClosed([
+      at(-0.96, -16), at(-1, lerp(-24, -38, c)), at(-0.86, lerp(-30, -57, c)), at(-0.5, lerp(top, top * 0.95, c)), at(0, top),
+      at(0.5, lerp(top, top * 0.95, c)), at(0.86, lerp(-30, -57, c)), at(1, lerp(-24, -38, c)), at(0.96, -16), at(0, -4),
+    ]);
+    this.edgeShade(ctx, shape);
+    ctx.save();
+    ctx.clip(shape);
+    ctx.fillStyle = this.furFill(ctx, cx, top * 0.52, half * 1.02);
+    ctx.fillRect(-170, -120, 340, 130);
+    // 花纹借用侧身那一套：头朝哪边，前肩就在哪边。
+    const flat = Math.abs(d);
+    if (flat > 0.05) {
+      ctx.save();
+      ctx.globalAlpha *= c * flat;
+      ctx.translate(cx, top + 87 + 1);
+      ctx.scale(-d * half / 58, 1);
+      ctx.translate(5, 0);
+      this.drawSideTorsoMarkings(ctx);
+      ctx.restore();
+    }
+    // 毛尖受光的背脊，和蜷起来的大腿那道弧。
+    const light = ctx.createRadialGradient(cx + 10 * d, top + 6, 2, cx + 6 * d, top + 16, 40);
+    light.addColorStop(0, this.coat.sheen);
+    light.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = light;
+    ctx.globalAlpha *= c;
+    ctx.fillRect(-170, -120, 340, 130);
+    ctx.restore();
+    ctx.save();
+    ctx.clip(shape);
+    ctx.globalAlpha *= c * flat;
+    ctx.strokeStyle = this.coat.crease ?? 'rgba(0,0,0,0.22)';
+    ctx.lineCap = 'round';
+    const hx = cx + 27 * d, hip = new Path2D();
+    hip.moveTo(hx - 25 * d, -24);
+    hip.bezierCurveTo(hx - 27 * d, -48, hx - 10 * d, -58, hx + 6 * d, -56);
+    for (const [width, alpha] of [[7, 0.16], [3.6, 0.3], [1.4, 0.55]] as const) {
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.lineWidth = width;
+      ctx.stroke(hip);
+      ctx.restore();
+    }
+    ctx.restore();
+    // 贴着窝里那一圈的影子，身子才像陷进去的。
+    ctx.save();
+    ctx.clip(shape);
+    const sink = ctx.createLinearGradient(0, -42, 0, -16);
+    sink.addColorStop(0, 'rgba(40,20,30,0)');
+    sink.addColorStop(1, `rgba(40,20,30,${0.3 * c})`);
+    ctx.fillStyle = sink;
+    ctx.fillRect(-170, -42, 340, 40);
+    ctx.restore();
+  }
+
+  /** 搭在窝沿上的爪子；后脚朝外露着肉垫，做梦时蹬两下 */
+  private drawRimPaw(ctx: CanvasRenderingContext2D, paw: RimPaw, hind: boolean) {
+    const k = this.b.pawScale;
+    ctx.save();
+    ctx.translate(paw.x, paw.y);
+    if (hind) {
+      const d = Math.sign(this.nest.side) || 1, kick = this.gestures.toes;
+      ctx.rotate(d * (0.2 + 0.3 * kick));
+      ctx.translate(d * 3 * kick, -3 * kick);
+      this.edgeShade(ctx, ovalPath(0, 0, 12.5 * k, 10.5 * k));
+      ctx.save();
+      this.softShadow(ctx, 3, 0.25, 1.2);
+      ctx.fillStyle = this.furFill(ctx, 0, 0, 13, this.feetTone);
+      ctx.fill(ovalPath(0, 0, 12.5 * k, 10.5 * k));
+      ctx.restore();
+      ctx.fillStyle = this.coat.bean;
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 5 * k, 3.9 * k, 0, 0, TAU);
+      for (const [x, y] of [[-6.4, -1.6], [-2.4, -4.8], [2.4, -4.8], [6.4, -1.6]]) {
+        ctx.moveTo(x * k + 1.9, y * k);
+        ctx.ellipse(x * k, y * k, 1.9 * k, 2.1 * k, 0, 0, TAU);
+      }
+      ctx.fill();
+    } else {
+      // 手臂从窝里伸出来，手腕软软地弯在窝沿上。
+      const arm = new Path2D();
+      arm.moveTo(-8.5 * k, -9);
+      arm.bezierCurveTo(-10.5 * k, -1, -11.5 * k, 9, 0, 9.4);
+      arm.bezierCurveTo(11.5 * k, 9, 10.5 * k, -1, 8.5 * k, -9);
+      arm.quadraticCurveTo(0, -14, -8.5 * k, -9);
+      arm.closePath();
+      this.edgeShade(ctx, arm);
+      ctx.save();
+      this.softShadow(ctx, 3.5, 0.28, 1.4);
+      ctx.fillStyle = this.furFill(ctx, 0, 0, 13, this.feetTone);
+      ctx.fill(arm);
+      ctx.restore();
+      ctx.strokeStyle = this.coat.pawLine;
+      ctx.lineWidth = 1.2;
+      ctx.lineCap = 'round';
+      for (const x of [-3.4, 3.4]) {
+        ctx.beginPath();
+        ctx.moveTo(x * k, 3.4);
+        ctx.lineTo(x * k * 1.04, 7.6);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** 睡熟了的鼻涕泡 */
+  private drawNoseBubble(ctx: CanvasRenderingContext2D) {
+    const n = this.nest, d = -(Math.sign(n.side) || 1);
+    const nose = this.headPoint(Math.sin(this.g.psi) * 46 + d * 3, 11);
+    const r = 9 * n.bubble, x = nose.x + d * (r * 0.86 + 1), y = nose.y + r * 0.5;
+    ctx.save();
+    ctx.lineCap = 'round';
+    if (n.burstAt > 0) {
+      ctx.globalAlpha *= 1 - n.burstAt;
+      ctx.strokeStyle = 'rgba(140,196,226,0.95)';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + 0.3, r0 = r * (0.9 + n.burstAt * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0);
+        ctx.lineTo(x + Math.cos(a) * (r0 + 3.5), y + Math.sin(a) * (r0 + 3.5));
+        ctx.stroke();
+      }
+    } else {
+      const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.75)');
+      g.addColorStop(0.6, 'rgba(196,229,246,0.42)');
+      g.addColorStop(1, 'rgba(120,184,220,0.72)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(96,160,200,0.6)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.beginPath();
+      ctx.ellipse(x - r * 0.38, y - r * 0.42, r * 0.2, r * 0.13, -0.7, 0, TAU);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -3105,7 +3542,7 @@ export class SumiRenderer implements PetRenderer {
   }
 
   private get standingTurn() {
-    return this.strollGait && this.sit === 0 && this.profile < 0.55;
+    return (this.strollGait || STANDING_TURN.has(this.st.activity)) && this.sit === 0 && this.profile < 0.55;
   }
 
   private profileContour() {
@@ -3155,7 +3592,10 @@ export class SumiRenderer implements PetRenderer {
       const clearance = this.standingTurn ? 29 * easeInOut(1 - p / 0.55) : 0;
       body = smoothClosed(torsoOutline(g.bodyH, g.topW, g.botW, this.puff, curves, (seat, side) => {
         const front = this.seatPoint(d * seat.x, seat.y);
-        front.y -= clearance * invLerp(-g.bodyH, 0, seat.y);
+        const low = invLerp(-g.bodyH, 0, seat.y);
+        front.y -= clearance * low;
+        // 站着时臀部不再摊开，收窄些，腿才像长在身体下面。
+        front.x = lerp(front.x, g.bodyX, 0.26 * clearance / 29 * low);
         if (!side) return front;
         const at = this.sidePoint(side.x, side.y);
         if (floorPull > 0) at.y += (2 - at.y) * floorPull * clamp((at.y + 36) / 28, 0, 1);
@@ -3183,6 +3623,7 @@ export class SumiRenderer implements PetRenderer {
       ctx.restore();
       ctx.save();
       ctx.globalAlpha *= 1 - easeInOut(clamp((p - 0.08) / 0.26, 0, 1));
+      this.drawSeatedCharms(ctx);
       this.drawSeatedTorsoMarkings(ctx);
       this.drawStockings(ctx);
       if (this.b.seat !== 'pads' && this.b.seat !== 'lines') this.drawHaunches(ctx);
@@ -3191,9 +3632,10 @@ export class SumiRenderer implements PetRenderer {
       // 下巴下方投在胸口的柔和环境闭塞阴影，跟随颈部拉伸与倾斜移动
       const ao = this.seatPoint(this.turn.value * 4, -g.bodyH + 5);
       const chinAo = ctx.createRadialGradient(ao.x, ao.y - 4, 2, ao.x, ao.y, g.topW * 1.25);
-      chinAo.addColorStop(0, this.coat.crease ?? 'rgba(0,0,0,0.28)');
-      chinAo.addColorStop(0.65, 'rgba(0,0,0,0.06)');
-      chinAo.addColorStop(1, 'rgba(0,0,0,0)');
+      const chinTone = this.coat.crease ?? 'rgba(0,0,0,0.28)';
+      chinAo.addColorStop(0, chinTone);
+      chinAo.addColorStop(0.65, clearOf(chinTone).replace(/0\)$/, '0.07)'));
+      chinAo.addColorStop(1, clearOf(chinTone));
       ctx.fillStyle = chinAo;
       ctx.beginPath();
       ctx.ellipse(ao.x, ao.y, g.topW * 1.25, 16, 0, 0, TAU);
@@ -3244,10 +3686,16 @@ export class SumiRenderer implements PetRenderer {
     if (!fore) {
       const hind = right ? this.g.footR : this.g.footL;
       if (this.b.seat !== 'lines') return hind;
-      const suspended = Math.max(this.dangle, this.spread);
+      const loose = this.trick?.feet ?? 0;
+      const suspended = Math.max(this.dangle, this.spread, loose);
       // 悬空时从臀下露出的脚尖也作为侧身腿的收脚目标，两个视角共用同一个着力点。
       const tucked = { x: this.g.bodyX * 0.5 + (right ? 1 : -1) * this.g.botW * 0.62, y: -4 };
       const pad = mixPoint(hind, tucked, suspended);
+      if (loose && this.trick) {
+        const step = right ? this.trick.stepR : this.trick.stepL;
+        pad.x += step.x + (right ? 9 : -9) * loose;
+        pad.y += step.y;
+      }
       pad.x += this.dangle * clamp(this.swing.velocity * 3, -8, 8);
       pad.y += this.dangle * (right ? 1 : -1) * this.swing.value * 7;
       return pad;
@@ -3260,11 +3708,14 @@ export class SumiRenderer implements PetRenderer {
   private turnLeg(leg: ProfileLeg): ProfileLeg {
     const p = this.profile, d = this.bodySide;
     if (p === 1) return leg;
-    const pad = this.restPad(leg.fore, leg.near !== (d > 0));
+    let pad = this.restPad(leg.fore, leg.near !== (d > 0));
+    if (leg.fore && this.contacts.active) pad = { x: pad.x, y: Math.max(-8.5, pad.y) };
     // 侧身腿淡出的同时把脚掌收进正面坐姿的身体轮廓里，不在地面上留下半透明的脚。
     const tuck = 4 * (1 - easeInOut(clamp((p - 0.08) / 0.22, 0, 1)));
-    const sole = { x: d * pad.x, y: pad.y + (leg.fore ? 8.5 : 9) - tuck };
-    const hip = { x: d * this.g.bodyX + sole.x * 0.60, y: -this.g.bodyH * 0.59 };
+    // 坐着转身时，后腿的根部和脚尖都收在躯干轮廓以内，淡出时不会从腰侧或身边露出来。
+    const fold = leg.fore ? 0 : this.sitK;
+    const sole = { x: d * pad.x * (1 - 0.34 * fold), y: pad.y + (leg.fore ? 8.5 : 9) - tuck };
+    const hip = { x: d * this.g.bodyX + sole.x * 0.60, y: -this.g.bodyH * lerp(0.59, 0.34, fold) };
     // Leave clearance above the hind toe box as the hock turns into the seated view.
     const wb = leg.walkBlend ?? (leg.walking ? 1 : 0);
     const ankleHeight = !leg.fore ? lerp(12, 16, wb) : 12;
@@ -3280,6 +3731,12 @@ export class SumiRenderer implements PetRenderer {
     if (alpha <= 0.005 || !this.g.legs.length) return;
     const edgeFade = easeInOut(clamp((this.profile - 0.24) / 0.40, 0, 1));
     ctx.save();
+    // 坐着转到接近正面时，腿全在躯干后面，只留脚边一截，肩胯不从腰侧透出来。
+    if (this.sitK > 0.5 && this.profile < 0.28) {
+      ctx.beginPath();
+      ctx.rect(-160, -this.g.bodyH * 0.30, 320, 120);
+      ctx.clip();
+    }
     ctx.scale(this.bodySide, 1);
     ctx.globalAlpha *= alpha;
     for (const leg of this.g.legs) if (leg.near === near) drawProfileLeg(ctx, leg, this.coat, edgeFade);
@@ -3299,7 +3756,9 @@ export class SumiRenderer implements PetRenderer {
       if (only && fore !== (only === 'fore')) continue;
       if (fore && right && this.threatLimbActive) continue;
       const pad = this.restPad(fore, right);
-      const raised = fore && (g.groomPaw === 2 || g.groomPaw === (right ? 1 : -1) || pad.y < g.headY + HEAD_RY + 10);
+      const act = fore && this.trick?.front ? this.trick : null;
+      const mallet = act?.id === 'woodenFish' && act.side === (right ? 1 : -1) ? act : null;
+      const raised = fore && (!!act || g.groomPaw === 2 || g.groomPaw === (right ? 1 : -1) || pad.y < g.headY + HEAD_RY + 10);
       if (raised !== aboveHead) continue;
       const leg = g.legs.find(l => l.fore === fore && l.near === (right !== (d > 0)));
       const center = leg ? mixPoint(pad, { x: d * leg.foot.x, y: leg.foot.y - (fore ? 8.5 : 9) }, clamp(p / 0.35, 0, 1)) : pad;
@@ -3311,9 +3770,10 @@ export class SumiRenderer implements PetRenderer {
         ctx.globalAlpha *= lift;
         if (aboveHead) {
           const side = right ? 1 : -1;
-          const gesture = Math.max(this.coverEyes, side === this.washSide ? this.washPaw : 0);
+          const gesture = Math.max(this.coverEyes, side === this.washSide ? this.washPaw : 0, act ? (right ? act.reachR : act.reachL) : 0);
           if (gesture > 0 && !this.st.handoverSwat && this.st.activity !== 'cupPush') this.drawCheekForearm(ctx, center, side, gesture);
         }
+        if (mallet) drawMallet(ctx, mallet, center);
         this.drawPaw(ctx, center.x, center.y, right ? g.beanR : g.beanL);
         ctx.restore();
       } else this.drawFoot(ctx, center);
@@ -3326,21 +3786,23 @@ export class SumiRenderer implements PetRenderer {
     const g = this.g;
     const lift = easeInOut(clamp((-paw.y - g.bodyH * 0.48) / 16, 0, 1));
     if (lift === 0) return;
-    const elbow = this.seatPoint(side * (g.topW * 0.72 + 7), -g.bodyH * 0.63);
+    // 爪子伸到脸外侧时，前臂从胸口斜着抬出来，慢慢接上后面那截上臂，不露肘部的切口。
+    const out = easeInOut(clamp((side * paw.x - 34) / 14, 0, 1));
+    const elbow = this.seatPoint(side * (g.topW * 0.72 + 7 - 9 * out), -g.bodyH * 0.63);
     const ex = lerp(paw.x, elbow.x, lift);
-    const ey = Math.min(elbow.y, paw.y + 40 * this.b.bodyH);
+    const ey = lerp(Math.min(elbow.y, paw.y + 40 * this.b.bodyH), elbow.y + 4, out);
     const k = this.b.pawScale;
     const fur = ctx.createLinearGradient(ex, ey, paw.x, paw.y - 1);
-    fur.addColorStop(0, 'rgba(0,0,0,0)');
-    fur.addColorStop(0.17, mixColor(this.coat.body.front[1], this.coat.body.side[1], this.profile));
-    fur.addColorStop(0.74, mixColor(this.feetTone.front[1], this.feetTone.side[1], this.profile));
+    fur.addColorStop(0, mixColor(0, this.coat.body.front[1], out).replace('rgb(', 'rgba(').replace(')', ',0)'));
+    fur.addColorStop(lerp(0.5, 0.6, out), mixColor(this.coat.body.front[1], this.coat.body.side[1], this.profile));
+    fur.addColorStop(lerp(0.74, 0.86, out), mixColor(this.feetTone.front[1], this.feetTone.side[1], this.profile));
     fur.addColorStop(1, mixColor(this.feetTone.front[0], this.feetTone.side[0], this.profile));
     ctx.save();
     ctx.globalAlpha *= lift * easeInOut(gesture);
     ctx.strokeStyle = fur;
     ctx.lineWidth = 13.5 * k;
     ctx.lineCap = 'round';
-    this.softShadow(ctx, 3.4, 0.25, 1);
+    if (out < 1) this.softShadow(ctx, 3.4, 0.25 * (1 - out), 1);
     ctx.beginPath();
     ctx.moveTo(ex, ey);
     ctx.quadraticCurveTo(ex + side * 3, (ey + paw.y) * 0.5, paw.x, paw.y);
@@ -3352,7 +3814,7 @@ export class SumiRenderer implements PetRenderer {
     if (this.lie > 0.85) return;
     const seat = this.b.seat;
     // 团子坐、线条腿：坐着时后脚藏在大腿下面，只有被拎起或张开爪子时才露出来
-    const shown = seat === 'mochi' || seat === 'lines' ? clamp(Math.max(this.dangle, this.spread) * 1.5, 0, 1) : 1;
+    const shown = seat === 'mochi' || seat === 'lines' ? clamp(Math.max(this.dangle, this.spread, this.trick?.feet ?? 0) * 1.5, 0, 1) : 1;
     if (!shown) return;
     ctx.save();
     ctx.globalAlpha *= (1 - clamp((this.lie - 0.6) / 0.25, 0, 1)) * shown;
@@ -3465,15 +3927,15 @@ export class SumiRenderer implements PetRenderer {
   private drawTail(ctx: CanvasRenderingContext2D) {
     const pts = this.g.tailPts;
     if (pts.length < 2) return;
-    drawProfileTail(ctx, pts, this.runAmt, 1 + this.puff * 0.9, this.profile, this.coat);
+    drawProfileTail(ctx, pts, this.runAmt, 1 + this.puff * 0.9, this.profile, this.coat, this.t);
+  }
+
+  private drawBibCloth(ctx: CanvasRenderingContext2D, neck: NeckLine) {
+    drawRiceBib(ctx, neck, this.coat.accessory.trim, this.bell.value, 1 - 0.34 * this.lie);
   }
 
   /** 项圈两端始终按画面从左到右排列，铃铛与它一起从胸前绕向下巴。 */
-  private drawCollar(ctx: CanvasRenderingContext2D, contour: Cubic[] | null, torso: Path2D) {
-    const kind = this.coat.accessory.kind;
-    const star = this.st.wardrobe?.item === 'starCharm';
-    const badge = this.st.wardrobe?.item === 'workBadge';
-    if (kind === 'none' && !star && !badge) return;
+  private neckLine(contour: Cubic[] | null): NeckLine {
     const g = this.g, d = this.bodySide, p = this.profile;
     const depth = 4, y = -g.bodyH + depth;
     const w = lerp(g.topW, g.botW, Math.sin(depth / g.bodyH * Math.PI / 2) ** 0.75);
@@ -3490,12 +3952,23 @@ export class SumiRenderer implements PetRenderer {
     const turn = Math.sin(g.psi);
     // 项坠和副挂环各占项圈曲线上的一个点，低头时随项圈一起被下巴遮住。
     const u = 0.5 + turn * 0.23 + this.bodyYaw * 0.12;
+    return { left, mid, right, d, p, u, hook: mixPoint(mixPoint(left, mid, u), mixPoint(mid, right, u), u) };
+  }
+
+  private drawCollar(ctx: CanvasRenderingContext2D, contour: Cubic[] | null, torso: Path2D, neck = this.neckLine(contour)) {
+    const kind = this.coat.accessory.kind;
+    const star = this.st.wardrobe?.item === 'starCharm';
+    const badge = this.st.wardrobe?.item === 'workBadge';
+    if (kind === 'none' && !star && !badge) return;
+    const { left, mid, right, d, p, u, hook } = neck;
     const at = (t: number) => mixPoint(mixPoint(left, mid, t), mixPoint(mid, right, t), t);
-    const hook = at(u);
     const pendants = () => {
       // 工牌挂在铃铛后面：铃铛正好盖住挂扣。
-      if (badge) drawWorkBadge(ctx, at(lerp(u, 0, 0.42)), at(lerp(u, 1, 0.42)), hook.x, hook.y, this.bell.value);
-      this.drawBell(ctx, hook.x, hook.y);
+      const covered = kind === 'silkBow' || kind === 'heroScarf';
+      if (badge && !covered) drawWorkBadge(ctx, at(lerp(u, 0, 0.42)), at(lerp(u, 1, 0.42)), hook.x, hook.y, this.bell.value);
+      this.drawBell(ctx, hook.x, hook.y, neck);
+      // 大蝴蝶结和三角巾会把工牌整个盖住，这时工牌挂到它们外面、略低一点
+      if (badge && covered) drawWorkBadge(ctx, at(lerp(u, 0, 0.42)), at(lerp(u, 1, 0.42)), hook.x, hook.y + 9, this.bell.value);
       if (star) {
         const charm = kind === 'none' ? hook : at(lerp(u, 1, 0.46));
         drawStarCharm(ctx, charm.x, charm.y, this.bell.value);
@@ -3508,7 +3981,7 @@ export class SumiRenderer implements PetRenderer {
       ctx.save();
       ctx.clip(torso);
       // 显式构造绕颈围巾闭合轮廓，以便安全裁剪并绘制细腻斜织条纹
-      const rHalf = lerp(5.8, 5.5, p);
+      const rHalf = lerp(8.6, 6.8, p);
       const wrapTop: Vec2[] = [], wrapBot: Vec2[] = [];
       const steps = 14;
       for (let i = 0; i <= steps; i++) {
@@ -3526,9 +3999,12 @@ export class SumiRenderer implements PetRenderer {
       const wrapBand = new Path2D();
       wrapBand.moveTo(wrapTop[0].x, wrapTop[0].y);
       for (let i = 1; i <= steps; i++) wrapBand.lineTo(wrapTop[i].x, wrapTop[i].y);
-      wrapBand.arc(right.x, right.y, rHalf, Math.atan2(wrapTop[steps].y - right.y, wrapTop[steps].x - right.x), Math.atan2(wrapBot[steps].y - right.y, wrapBot[steps].x - right.x), false);
-      for (let i = steps - 1; i >= 0; i--) wrapBand.lineTo(wrapBot[i].x, wrapBot[i].y);
-      wrapBand.arc(left.x, left.y, rHalf, Math.atan2(wrapBot[0].y - left.y, wrapBot[0].x - left.x), Math.atan2(wrapTop[0].y - left.y, wrapTop[0].x - left.x), false);
+      // 两端多画出去一截，由躯干轮廓裁掉，绕到颈后的地方不露缺角
+      wrapBand.lineTo(wrapTop[steps].x + 9, wrapTop[steps].y - 5);
+      wrapBand.lineTo(wrapBot[steps].x + 9, wrapBot[steps].y - 5);
+      for (let i = steps; i >= 0; i--) wrapBand.lineTo(wrapBot[i].x, wrapBot[i].y);
+      wrapBand.lineTo(wrapBot[0].x - 9, wrapBot[0].y - 5);
+      wrapBand.lineTo(wrapTop[0].x - 9, wrapTop[0].y - 5);
       wrapBand.closePath();
 
       this.softShadow(ctx, 3.5, 0.24, 1.5);
@@ -3545,15 +4021,20 @@ export class SumiRenderer implements PetRenderer {
       // 柔和的斜织学院风米白条纹
       ctx.strokeStyle = hi;
       ctx.lineCap = 'round';
-      for (const u of [0.18, 0.36, 0.54, 0.72, 0.88]) {
+      for (const u of [0.10, 0.31, 0.52, 0.73, 0.93]) {
         const m = 1 - u;
         const px = m * m * left.x + 2 * m * u * mid.x + u * u * right.x;
         const py = m * m * left.y + 2 * m * u * (mid.y + 1) + u * u * right.y;
-        ctx.globalAlpha = 0.86;
-        ctx.lineWidth = 2.6;
+        ctx.globalAlpha = 0.94;
+        ctx.strokeStyle = hi;
+        ctx.lineWidth = 3.8;
         ctx.beginPath();
-        ctx.moveTo(px - 2.4, py - 7);
-        ctx.lineTo(px + 2.4, py + 7);
+        ctx.moveTo(px - 2.8, py - 11);
+        ctx.lineTo(px + 2.8, py + 11);
+        ctx.stroke();
+        // 米白宽条正中压一道酒红细线
+        ctx.strokeStyle = this.coat.accessory.trim[3];
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
       // 围巾上缘一层浅柔高光
@@ -3571,7 +4052,8 @@ export class SumiRenderer implements PetRenderer {
       ctx.globalAlpha = 1;
       ctx.translate(hook.x + (p > 0.3 ? d * 5 : 4), hook.y + 1);
       ctx.rotate(this.bell.value * 0.32);
-      for (const [ang, len, col] of [[-0.24, 21, midC], [0.16, 17, dark]] as const) {
+      ctx.scale(1.26, 1.26 * (1 - 0.3 * this.lie));
+      for (const [ang, len, col] of [[-0.24, 22, midC], [0.16, 17, dark]] as const) {
         ctx.save();
         ctx.rotate(ang);
         const tail = new Path2D();
@@ -3592,8 +4074,11 @@ export class SumiRenderer implements PetRenderer {
         ctx.clip(tail);
         ctx.fillStyle = hi;
         ctx.globalAlpha *= 0.9;
-        ctx.fillRect(-6, len - 8.2, 12, 2.2);
-        ctx.fillRect(-6, len - 12.6, 12, 1.4);
+        ctx.fillRect(-6, len - 8.2, 12, 2.4);
+        ctx.fillRect(-6, len - 14.4, 12, 2.4);
+        ctx.fillStyle = this.coat.accessory.trim[3];
+        ctx.fillRect(-6, len - 5.4, 12, 0.9);
+        ctx.fillRect(-6, len - 11.6, 12, 0.9);
         ctx.restore();
         // 底部毛线小流苏穗
         ctx.strokeStyle = col;
@@ -3608,6 +4093,7 @@ export class SumiRenderer implements PetRenderer {
         ctx.restore();
       }
       ctx.restore();
+      drawScarfBadge(ctx, hook.x + (p > 0.3 ? d * 5 : 4), hook.y + 1);
       pendants();
       return;
     }
@@ -3633,6 +4119,13 @@ export class SumiRenderer implements PetRenderer {
       pendants();
       return;
     }
+    if (kind === 'koban') {
+      strokeTwistedCord(ctx, neck, this.coat.accessory.band, this.coat.accessory.bandShade);
+      ctx.restore();
+      drawTassels(ctx, neck, u, this.coat.accessory.band, '#9c1f2e', this.bell.value, this.t);
+      pendants();
+      return;
+    }
     if (p > 0) {
       ctx.save();
       ctx.translate(0, p);
@@ -3643,8 +4136,19 @@ export class SumiRenderer implements PetRenderer {
       ctx.restore();
     }
     ctx.strokeStyle = this.coat.accessory.band;
-    ctx.lineWidth = lerp(6, 6.8, p);
+    ctx.lineWidth = kind === 'heroScarf' ? lerp(12, 11, p) : lerp(6, 6.8, p);
     ctx.stroke(band);
+    if (kind === 'heroScarf') {
+      // 绕了两圈的布：一道压褶、一道受光边
+      ctx.strokeStyle = this.coat.accessory.bandShade;
+      ctx.globalAlpha *= 0.55;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y + 1.2);
+      ctx.quadraticCurveTo(mid.x - 3, mid.y - 1.4, right.x, right.y + 2);
+      ctx.stroke();
+      ctx.globalAlpha /= 0.55;
+    }
     // 项圈上缘丝缎反光 + 可选车缝线/绳纹质感
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.20)';
@@ -3692,12 +4196,14 @@ export class SumiRenderer implements PetRenderer {
     pendants();
   }
 
-  private drawBell(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  private drawBell(ctx: CanvasRenderingContext2D, x: number, y: number, neck: NeckLine) {
     const kind = this.coat.accessory.kind;
-    if (kind === 'none' || kind === 'scarf') return;
+    if (kind === 'none' || kind === 'scarf' || kind === 'riceBib') return;
     if (kind === 'bow') { this.drawBow(ctx, x, y, 0); return; }
-    if (kind === 'crookedBow') { this.drawBow(ctx, x, y, 0.24); return; }
+    if (kind === 'crookedBow') { this.drawBow(ctx, x + 1, y + lerp(4.5, 1.5, this.profile), 0.26, lerp(1.62, 1.34, this.profile), true); return; }
+    if (kind === 'silkBow') { drawSilkBow(ctx, neck, this.coat.accessory.trim, this.bell.value, this.t, this.lie); return; }
     if (kind === 'bandana') { this.drawBandana(ctx, x, y); return; }
+    if (kind === 'heroScarf') { this.drawBandana(ctx, x, y + 2, lerp(1.34, 1.1, this.profile)); return; }
     if (kind === 'koban') { this.drawKoban(ctx, x, y); return; }
     if (kind === 'pearl') { this.drawPearlDrop(ctx, x, y); return; }
     if (kind === 'fishTag') { this.drawFishTag(ctx, x, y); return; }
@@ -3745,52 +4251,35 @@ export class SumiRenderer implements PetRenderer {
   /** 长毛大围脖：双层云朵蓬松轮廓，环绕下巴下方与胸口 */
   private drawMane(ctx: CanvasRenderingContext2D) {
     const g = this.g, d = this.bodySide, p = this.profile;
-    const center = mixPoint(this.seatPoint(Math.sin(g.psi) * 6, -g.bodyH + 8), this.headPoint(d * 6, 40), p);
-    const rx = lerp(g.topW * 1.55, 25, p);
-    const ry = lerp(25, 19, p) * (1 - 0.28 * this.lie);
-    const buildCloud = (scaleX: number, scaleY: number, lobes: number, yShift: number) => {
-      const pts: Vec2[] = [];
-      for (let i = 0; i <= lobes; i++) {
-        const a = (i / lobes) * Math.PI;
-        const puff = i === 0 || i === lobes ? 1 : i % 2 ? 1.16 : 0.93;
-        pts.push({ x: center.x - Math.cos(a) * rx * scaleX * puff, y: center.y + Math.sin(a) * ry * scaleY * puff + yShift });
-      }
-      const path = new Path2D();
-      path.moveTo(pts[0].x, pts[0].y);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const mx = (pts[i].x + pts[i + 1].x) / 2;
-        const my = (pts[i].y + pts[i + 1].y) / 2;
-        path.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-      }
-      path.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-      path.quadraticCurveTo(center.x, center.y - 14, pts[0].x, pts[0].y);
-      path.closePath();
-      return path;
-    };
-    const outerCloud = buildCloud(1.0, 1.0, 14, -4);
-    const innerCloud = buildCloud(0.76, 0.72, 10, -5.5);
-
+    const center = mixPoint(this.seatPoint(Math.sin(g.psi) * 6, -g.bodyH + 4), this.headPoint(d * 5, 34), p);
+    const rx = lerp(g.topW * 1.20, 24, p);
+    const ry = lerp(27, 21, p) * (1 - 0.30 * this.lie);
     ctx.save();
     ctx.translate(center.x, center.y);
-    ctx.rotate(-g.chestShear * 0.35 * (1 - p));
-    ctx.translate(-center.x, -center.y);
-    this.softShadow(ctx, 4.5, 0.18, 1.8);
-    const grad = ctx.createRadialGradient(center.x, center.y - 4, 4, center.x, center.y, rx * 1.15);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.68, '#faf5ed');
-    grad.addColorStop(1, '#e8dccb');
-    ctx.fillStyle = grad;
-    ctx.fill(outerCloud);
+    ctx.rotate(-g.chestShear * 0.35 * (1 - p) + d * p * -0.16);
+    // 一整片垂到胸口的长毛，外缘挑出几缕毛尖；里面用几道软毛缝分层，不描整圈边
+    const ruff = furRuff(0, -2, rx, ry, 9, 0.21, 0.6, this.t * 1.6);
+    this.softShadow(ctx, 6, 0.13, 1.8);
+    const fur = ctx.createRadialGradient(0, -10, 4, 0, -2, rx * 1.2);
+    fur.addColorStop(0, '#ffffff');
+    fur.addColorStop(0.66, '#fffdf9');
+    fur.addColorStop(1, '#eee1d1');
+    ctx.fillStyle = fur;
+    ctx.fill(ruff);
     ctx.shadowColor = 'rgba(0,0,0,0)';
-
-    // 内层更蓬松的奶白领毛叠层，形成云朵纵深
-    this.softShadow(ctx, 2.5, 0.10, 1.0);
-    const innerGrad = ctx.createRadialGradient(center.x, center.y - 6, 2, center.x, center.y - 2, rx * 0.85);
-    innerGrad.addColorStop(0, '#ffffff');
-    innerGrad.addColorStop(0.75, '#fffcf7');
-    innerGrad.addColorStop(1, '#f3eadc');
-    ctx.fillStyle = innerGrad;
-    ctx.fill(innerCloud);
+    ctx.lineCap = 'round';
+    ctx.save();
+    ctx.clip(ruff);
+    for (const [u, k0, k1, w] of [
+      [0.16, 0.62, 1.04, 1.5], [0.30, 0.50, 0.98, 1.7], [0.43, 0.58, 1.06, 1.6], [0.57, 0.52, 1.00, 1.7], [0.71, 0.60, 1.04, 1.6], [0.85, 0.58, 1.02, 1.5],
+      [0.23, 0.36, 0.72, 1.2], [0.50, 0.34, 0.74, 1.3], [0.78, 0.38, 0.72, 1.2],
+    ]) {
+      const a = u * Math.PI, lean = (u - 0.5) * 0.10;
+      const x0 = -Math.cos(a) * rx * k0, y0 = Math.sin(a) * ry * k0 - 2;
+      const x1 = -Math.cos(a + lean) * rx * k1 * 0.97, y1 = Math.sin(a + lean) * ry * k1 + 1.5;
+      this.drawTaperedStroke(ctx, x0, y0, lerp(x0, x1, 0.5) - Math.cos(a) * 1.6, lerp(y0, y1, 0.5), x1, y1, w * 0.35, w * 0.75, '#cdb79f', 0.42);
+    }
+    ctx.restore();
     ctx.restore();
   }
 
@@ -3824,7 +4313,7 @@ export class SumiRenderer implements PetRenderer {
     const grad = ctx.createLinearGradient(x0, y0, x1, y1);
     grad.addColorStop(0, color);
     grad.addColorStop(0.75, color);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, clearOf(color));
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.restore();
@@ -3915,14 +4404,33 @@ export class SumiRenderer implements PetRenderer {
         ctx.fill();
       } else if (f.bangs === 'heart') {
         // 加白橘猫：双圆弧心形小橘帽，沿眉弓上方柔和分开，保留蓬松白颊
+        if (f.drips) {
+          // 焦糖从帽沿往下淌：两颊外侧各几滴，长短错开，避开眼睛
+          const drip = new Path2D();
+          const rows = [[-1.02, 12, 8], [-0.80, 10, 15], [-0.62, 6, 9], [0.62, 6, 11], [0.80, 10, 17], [1.02, 12, 9]];
+          caramelDrips(drip, rows.map(([a, y, len]) => [sx(a), y + oy, 3.3 * clamp(Math.cos(psi + a) * 1.5, 0.45, 1), len] as const));
+          // 糖浆滴边缘要利落，不跟着帽沿一起羽化
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0)';
+          ctx.fill(drip);
+          // 滴头上的一点糖浆反光
+          ctx.fillStyle = 'rgba(255,240,206,0.80)';
+          for (const [a, y, len] of rows) {
+            if (Math.cos(psi + a) < 0.3) continue;
+            ctx.beginPath();
+            ctx.ellipse(sx(a) - 1, y + len * 0.74 + oy, 0.75, 1.7, 0.1, 0, TAU);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
         ctx.beginPath();
         ctx.moveTo(cx, -88 + oy);
         ctx.lineTo(cx, peakY + 4);
         ctx.bezierCurveTo(sx(0.14 * sp), peakY - 12, sx(0.52 * sp), -8 + oy, sx(0.74 * sp), 8 + oy);
-        ctx.quadraticCurveTo(sx(0.92 * sp), 12 + oy, 120 + ox, 12 + oy);
+        ctx.quadraticCurveTo(sx(0.92 * sp), 12 + oy, 120 + ox, (f.drips ? 24 : 12) + oy);
         ctx.lineTo(120 + ox, -88 + oy);
         ctx.lineTo(-120 + ox, -88 + oy);
-        ctx.lineTo(-120 + ox, 12 + oy);
+        ctx.lineTo(-120 + ox, (f.drips ? 24 : 12) + oy);
         ctx.quadraticCurveTo(sx(-0.92 * sp), 12 + oy, sx(-0.74 * sp), 8 + oy);
         ctx.bezierCurveTo(sx(-0.52 * sp), -8 + oy, sx(-0.14 * sp), peakY - 12, cx, peakY + 4);
         ctx.lineTo(cx, -88 + oy);
@@ -4078,17 +4586,17 @@ export class SumiRenderer implements PetRenderer {
 
         const topY = capOnly ? -41 + oy : -38 + oy;
         const botY = capOnly ? -27 + oy : -21 + oy;
-        const fa = (capOnly ? 0.34 : 0.64) * Math.min(1.2, fh);
+        const fa = (capOnly ? 0.34 : tabby.strength ?? 0.64) * Math.min(1.2, fh);
         ctx.shadowColor = tabby.color;
         ctx.shadowBlur = 1.1 * k;
         // 柔和的头顶绒毛暗晕 + 优雅清晰的猫科额头「M」字虎斑
         const crown = ctx.createRadialGradient(sx(0), topY + 2, 2, sx(0), topY + 4, 22);
         crown.addColorStop(0, tabby.softColor ?? tabby.color);
-        crown.addColorStop(1, 'rgba(0,0,0,0)');
+        crown.addColorStop(1, clearOf(tabby.softColor ?? tabby.color));
         ctx.save();
         ctx.globalAlpha *= capOnly ? 0.12 : 0.16;
         ctx.fillStyle = crown;
-        ctx.fillRect(sx(0) - 24, topY - 12, 48, 28);
+        ctx.fillRect(sx(0) - 24, topY - 20, 48, 48);
         ctx.restore();
 
         // 橘猫的三瓣纹、狸花的山形纹和美短的两道卷纹随头骨转动。
@@ -4271,8 +4779,8 @@ export class SumiRenderer implements PetRenderer {
       ctx.save();
       const k = ctx.getTransform().d;
       const col = tabby.softColor ?? tabby.color;
-      const w = tabby.style === 'classic' ? 2.4 : 2.1;
-      const ribAlpha = 0.66 * (1 - 0.32 * this.lie);
+      const w = tabby.style === 'classic' ? 2.9 : 2.3;
+      const ribAlpha = (tabby.strength ?? 0.66) * (1 - 0.32 * this.lie);
       ctx.shadowColor = col;
       ctx.shadowBlur = 1.2 * k;
       for (const d of [-1, 1]) {
@@ -4306,15 +4814,17 @@ export class SumiRenderer implements PetRenderer {
   private drawSideTorsoMarkings(ctx: CanvasRenderingContext2D) {
     const m = this.coat.markings;
     if (!m) return;
+    this.drawSideCharms(ctx);
     const k = ctx.getTransform().d;
 
     if (m.body?.kind === 'tuxedo') {
       ctx.save();
       ctx.fillStyle = m.body.color;
       ctx.beginPath();
-      ctx.moveTo(48, -68);
-      ctx.bezierCurveTo(60, -54, 48, -32, 22, -33);
-      ctx.bezierCurveTo(4, -35, -14, -44, -44, -41);
+      ctx.moveTo(46, -76);
+      ctx.bezierCurveTo(40, -60, 30, -54, 14, -54);
+      ctx.bezierCurveTo(-4, -54, -16, -60, -28, -54);
+      ctx.bezierCurveTo(-36, -50, -44, -48, -54, -48);
       ctx.lineTo(-54, -22);
       ctx.lineTo(66, -22);
       ctx.closePath();
@@ -4338,6 +4848,16 @@ export class SumiRenderer implements PetRenderer {
       ctx.bezierCurveTo(-36, drop - 5, -50, drop + 3, -64, -58);
       ctx.closePath();
       ctx.fill();
+      if (m.face?.kind === 'bicolor' && m.face.drips) {
+        // 背上的焦糖也往侧腹淌
+        const drip = new Path2D();
+        caramelDrips(drip, [[26, drop - 1, 3, 9], [12, drop - 1, 2.6, 6], [-3, drop - 2, 3, 11], [-19, drop - 3, 2.6, 7]]);
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0)';
+        ctx.fillStyle = m.body.color;
+        ctx.fill(drip);
+        ctx.restore();
+      }
       if (m.tabby?.style === 'capOnly') {
         ctx.clip();
         for (const sx of [20, 4, -12, -28]) {
@@ -4395,32 +4915,39 @@ export class SumiRenderer implements PetRenderer {
       ctx.shadowBlur = 1.2 * k;
       if (tabby.style === 'classic') {
         // 美短侧身标志性「靶心漩涡」置于前后腿之间的开阔侧腹，不被腿部遮断
-        ctx.strokeStyle = col;
-        ctx.lineCap = 'round';
-        ctx.globalAlpha *= 0.72;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.ellipse(-4, -63, 14, 10, -0.06, 0.35, TAU - 0.25);
-        ctx.stroke();
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.ellipse(-4, -63, 6.8, 4.6, -0.06, 0, TAU - 0.55);
-        ctx.stroke();
-        for (const sx of [28, 16, -34, -46]) {
-          this.drawTaperedStroke(ctx, sx + 3, -90, sx - 2, -68, sx - 5, -48, 2.7, 0.4, col, 0.80);
+        ctx.save();
+        ctx.globalAlpha *= tabby.strength ?? 0.72;
+        // 背脊一道深色中线，旋纹从侧腹打开
+        const spine = ctx.createLinearGradient(0, -92, 0, -74);
+        spine.addColorStop(0, tabby.color);
+        spine.addColorStop(0.5, tabby.color);
+        spine.addColorStop(1, clearOf(tabby.color));
+        ctx.save();
+        ctx.globalAlpha *= 0.55;
+        ctx.fillStyle = spine;
+        ctx.fillRect(-64, -94, 118, 20);
+        ctx.restore();
+        drawMarbleSwirl(ctx, -9, -60, col);
+        ctx.restore();
+        for (const [sx, w] of [[31, 3], [21, 2.6], [-39, 2.8], [-50, 2.8]]) {
+          this.drawTaperedStroke(ctx, sx + 4, -90, sx - 1, -68, sx - 6, -46, w, 0.4, col, 0.86);
         }
       } else {
         // 鱼骨虎斑：柔和背脊暗线 + 渐细弧形肋纹
         const spine = ctx.createLinearGradient(0, -90, 0, -76);
         spine.addColorStop(0, col);
-        spine.addColorStop(1, 'rgba(0,0,0,0)');
+        spine.addColorStop(1, clearOf(col));
         ctx.save();
         ctx.globalAlpha *= 0.36;
         ctx.fillStyle = spine;
         ctx.fillRect(-62, -92, 114, 18);
         ctx.restore();
         for (const sx of [28, 14, 0, -14, -28, -42]) {
-          this.drawTaperedStroke(ctx, sx + 4, -90, sx - 3, -68, sx - 7, -46, 2.5, 0.35, col, 0.74);
+          this.drawTaperedStroke(ctx, sx + 4, -90, sx - 3, -68, sx - 7, -46, 2.7, 0.35, col, tabby.strength ?? 0.74);
+        }
+        if (tabby.strength) for (const sx of [21, 7, -7, -21, -35]) {
+          // 主纹之间从背脊探出的短纹，花色更密更野
+          this.drawTaperedStroke(ctx, sx + 3, -90, sx, -78, sx - 3, -66, 1.8, 0.3, col, tabby.strength * 0.8);
         }
       }
       ctx.restore();
@@ -4431,6 +4958,38 @@ export class SumiRenderer implements PetRenderer {
   private paintMask(ctx: CanvasRenderingContext2D, psi: number, ox: number, oy: number) {
     const points = this.coat.points;
     if (!points) return;
+    if (points.shape === 'butterfly') {
+      // 蝶形：鼻梁一道收到眉心，两翼托住眼睛外侧，下缘包住口鼻和下巴。沿脸的球面转动。
+      const sx = (a: number) => Math.sin(psi + a) * 48 + ox;
+      const wing = (k: number) => {
+        const w = new Path2D(), y = (v: number) => 8 + (v - 8) * k + oy;
+        const a = (v: number) => sx(v * k);
+        w.moveTo(a(0), y(-15));
+        w.bezierCurveTo(a(0.14), y(-15), a(0.24), y(-20), a(0.46), y(-20));
+        w.bezierCurveTo(a(0.78), y(-20), a(0.90), y(-4), a(0.80), y(9));
+        w.bezierCurveTo(a(0.72), y(20), a(0.50), y(25), a(0.36), y(29));
+        w.bezierCurveTo(a(0.20), y(34), a(-0.20), y(34), a(-0.36), y(29));
+        w.bezierCurveTo(a(-0.50), y(25), a(-0.72), y(20), a(-0.80), y(9));
+        w.bezierCurveTo(a(-0.90), y(-4), a(-0.78), y(-20), a(-0.46), y(-20));
+        w.bezierCurveTo(a(-0.24), y(-20), a(-0.14), y(-15), a(0), y(-15));
+        w.closePath();
+        return w;
+      };
+      // 只取投影不画本体：把图形移到画面外，让羽化过的影子落回脸上，毛色边缘才是软的
+      const m = ctx.getTransform(), k = Math.hypot(m.a, m.b), away = 600;
+      ctx.save();
+      ctx.shadowOffsetX = m.a * away;
+      ctx.shadowOffsetY = m.b * away;
+      ctx.translate(-away, 0);
+      ctx.fillStyle = '#000';
+      for (const [size, blur, tone] of [[0.97, 9, points.mask[1]], [0.76, 11, points.mask[0]]] as const) {
+        ctx.shadowColor = tone;
+        ctx.shadowBlur = blur * k;
+        ctx.fill(wing(size));
+      }
+      ctx.restore();
+      return;
+    }
     const cx = Math.sin(psi) * 44, cy = 6;
     const r = points.maskRadius * (0.85 + 0.15 * Math.cos(psi));
     ctx.save();
@@ -4446,7 +5005,7 @@ export class SumiRenderer implements PetRenderer {
     // 鼻梁与口鼻中心微聚焦，面罩过渡更有质感
     const noseBridge = ctx.createRadialGradient(0, 3, 0, 0, 2, r * 0.52);
     noseBridge.addColorStop(0, points.mask[0]);
-    noseBridge.addColorStop(1, 'rgba(0,0,0,0)');
+    noseBridge.addColorStop(1, clearOf(points.mask[0]));
     ctx.globalAlpha *= 0.28;
     ctx.fillStyle = noseBridge;
     ctx.fillRect(-r, -r, r * 2, r * 2);
@@ -4464,11 +5023,12 @@ export class SumiRenderer implements PetRenderer {
       if (this.b.seat === 'lines') {
         ctx.save();
         ctx.globalAlpha *= stand * this.pawRest(paw === this.pawR);
-        ctx.translate(x, y);
-        ctx.scale(13, 32);
+        ctx.translate(x, y + 2);
+        ctx.scale(10.6 * this.b.pawScale, 27);
         const shade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
         shade.addColorStop(0, points.stockings);
-        shade.addColorStop(1, 'transparent');
+        shade.addColorStop(0.42, points.stockings);
+        shade.addColorStop(1, clearOf(points.stockings));
         ctx.fillStyle = shade;
         ctx.fillRect(-1, -1, 2, 2);
         ctx.restore();
@@ -4488,11 +5048,12 @@ export class SumiRenderer implements PetRenderer {
   }
 
   /** 领结：两片丝绸折翼 + 可选飘逸小尾巴 + 中间一个结，跟着项圈挂点摆 */
-  private drawBow(ctx: CanvasRenderingContext2D, x: number, y: number, tilt = 0) {
+  private drawBow(ctx: CanvasRenderingContext2D, x: number, y: number, tilt = 0, size = 1, dots = false) {
     const [hi, mid, dark, knot] = this.coat.accessory.trim;
     ctx.save();
-    ctx.translate(x, y + 1);
+    ctx.translate(x, y + size);
     ctx.rotate(this.bell.value * 0.4 + tilt);
+    ctx.scale(size, size);
     if (this.b.bowTails) {
       for (const side of [-1, 1]) {
         ctx.save();
@@ -4539,6 +5100,14 @@ export class SumiRenderer implements PetRenderer {
       ctx.moveTo(side * 3, 1);
       ctx.quadraticCurveTo(side * 7, 2.5, side * 10, 3.5);
       ctx.stroke();
+      if (dots) {
+        ctx.fillStyle = 'rgba(255,250,244,0.94)';
+        for (const [dx, dy, r] of [[5.4, -2.6, 0.85], [9.7, -4.6, 0.95], [11, 0.2, 1], [7.4, 1.1, 0.9], [10, 4, 0.8], [5.2, 3.2, 0.65]]) {
+          ctx.beginPath();
+          ctx.arc(side * dx, dy, r, 0, TAU);
+          ctx.fill();
+        }
+      }
     }
     const kg = ctx.createRadialGradient(-1, -1.2, 0.4, 0, 0, 4.2);
     kg.addColorStop(0, mid);
@@ -4555,13 +5124,14 @@ export class SumiRenderer implements PetRenderer {
   }
 
   /** 三角小丝巾 / 口水巾：无描边软萌 3D 质感 + 立体褶皱与金线镶边 + 平安扣结 */
-  private drawBandana(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  private drawBandana(ctx: CanvasRenderingContext2D, x: number, y: number, size = 1) {
     const [hi, mid, dark] = this.coat.accessory.trim;
     const d = this.bodySide;
     const shift = this.profile * d * 2;
     ctx.save();
     ctx.translate(x + shift, y - 1);
     ctx.rotate(this.bell.value * 0.3);
+    ctx.scale(size, size * (1 - 0.25 * this.lie));
     const cloth = new Path2D();
     cloth.moveTo(-14, -1);
     cloth.quadraticCurveTo(0, 3.8, 14, -1);
@@ -4620,6 +5190,7 @@ export class SumiRenderer implements PetRenderer {
     ctx.save();
     ctx.translate(x, y + 1);
     ctx.rotate(this.bell.value * 0.8);
+    ctx.scale(1.28, 1.28);
     // 红色编织挂绳环
     ctx.strokeStyle = this.coat.accessory.band;
     ctx.lineWidth = 1.5;
@@ -4743,6 +5314,43 @@ export class SumiRenderer implements PetRenderer {
     ctx.restore();
   }
 
+  /** 不属于虎斑/色块的招牌花色：奶油肚皮、星光、月牙、臀上的心。坐姿坐标系。 */
+  private drawSeatedCharms(ctx: CanvasRenderingContext2D) {
+    const c = this.coat.markings?.charms;
+    if (!c) return;
+    const g = this.g, lie = this.lie;
+    if (c.belly) {
+      const at = this.seatPoint(this.turn.value * 4, -g.bodyH * 0.40);
+      ctx.save();
+      ctx.translate(at.x, at.y);
+      ctx.scale(g.topW * 1.02, g.bodyH * 0.56);
+      const cream = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      cream.addColorStop(0, c.belly);
+      cream.addColorStop(0.62, c.belly);
+      cream.addColorStop(1, 'rgba(255,240,214,0)');
+      ctx.fillStyle = cream;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
+    if (c.stardust) {
+      ctx.save();
+      ctx.globalAlpha *= 1 - 0.5 * lie;
+      for (const [x, y, r, phase] of BODY_STARS) {
+        const at = this.seatPoint(x * g.botW, -g.bodyH * y);
+        drawSparkle(ctx, at.x, at.y, r, phase, this.t);
+      }
+      drawMoonMark(ctx, this.seatPoint(this.turn.value * 5, -g.bodyH * 0.55), 6.4 * (1 - 0.3 * lie));
+      ctx.restore();
+    }
+  }
+
+  /** 同一批招牌花色在标准侧身坐标里的位置 */
+  private drawSideCharms(ctx: CanvasRenderingContext2D) {
+    const c = this.coat.markings?.charms;
+    if (!c) return;
+    if (c.stardust) for (const [x, y, r, phase] of SIDE_STARS) drawSparkle(ctx, x, y, r, phase, this.t);
+  }
+
   /** 角膜上的窗光偏向同一侧。大光斑稍随视线移动，虹膜下缘的颜色仍透得出来。 */
   private drawCatchlight(ctx: CanvasRenderingContext2D, rx: number, ry: number, px: number, py: number) {
     const glass = this.b.glossyEyes;
@@ -4767,7 +5375,14 @@ export class SumiRenderer implements PetRenderer {
     const sx = rx * 0.37 + px * 0.15, sy = ry * 0.31 + py * 0.12;
     ctx.fillStyle = 'rgba(255,255,255,0.83)';
     ctx.beginPath();
-    if (this.b.eyeSparkle === 'star' || this.b.eyeStyle === 'doll') {
+    if (this.b.eyeSparkle === 'heart') {
+      heartPath(ctx, sx, sy, rx * 0.20);
+    } else if (this.b.eyeSparkle === 'moon') {
+      // 一弯新月
+      const r = rx * 0.17;
+      ctx.arc(sx, sy, r, -0.9, Math.PI * 0.95);
+      ctx.quadraticCurveTo(sx + r * 0.42, sy + r * 0.42, sx + r * Math.cos(-0.9), sy + r * Math.sin(-0.9));
+    } else if (this.b.eyeSparkle === 'star' || this.b.eyeStyle === 'doll') {
       const star = rx * 0.18;
       ctx.moveTo(sx, sy - star);
       ctx.quadraticCurveTo(sx, sy, sx + star * 0.75, sy);
@@ -5123,8 +5738,9 @@ export class SumiRenderer implements PetRenderer {
       ctx.translate(gx, gy + 3);
       ctx.scale(9.5, 23);
       const gap = ctx.createRadialGradient(0, 0.22, 0, 0, 0, 1);
-      gap.addColorStop(0, this.coat.crease ?? 'rgba(0,0,0,0.38)');
-      gap.addColorStop(1, 'rgba(0,0,0,0)');
+      const gapTone = this.coat.crease ?? 'rgba(0,0,0,0.38)';
+      gap.addColorStop(0, gapTone);
+      gap.addColorStop(1, clearOf(gapTone));
       ctx.fillStyle = gap;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
@@ -5141,12 +5757,17 @@ export class SumiRenderer implements PetRenderer {
       if (this.trick) {
         // 折腕时肩和掌在投影上可能重合，肘仍垂在外侧，不能按肩掌间距缩成一截色块。
         const shoulder = this.seatPoint(d * g.topW * 0.8, -g.bodyH * 0.78);
-        const fold = easeInOut(invLerp(10, 47, -paw.y));
+        // 往脸外侧伸的手臂是直的，肘不往下垂。
+        const out = easeInOut(clamp((d * paw.x - 40) / 16, 0, 1)) * invLerp(60, 80, -paw.y);
+        // 抓着窗沿或举着伞时，整条手臂伸直，从脸后面绕上去。
+        const straight = this.trick.ledge;
+        const fold = straight ? 0 : easeInOut(invLerp(10, 47, -paw.y)) * (1 - out);
         const elbow = {
           x: lerp(shoulder.x, paw.x, 0.32) + d * (2 + 9 * fold),
           y: lerp(shoulder.y, paw.y, 0.61) + 22 * fold,
         };
-        const tone = ctx.createLinearGradient(shoulder.x, shoulder.y, shoulder.x, Math.max(paw.y, elbow.y));
+        const tone = straight ? ctx.createLinearGradient(shoulder.x, shoulder.y, paw.x, paw.y)
+          : ctx.createLinearGradient(shoulder.x, shoulder.y, shoulder.x, Math.max(paw.y, elbow.y));
         tone.addColorStop(0, rgba(body[1], 0));
         tone.addColorStop(0.39, rgba(body[1], 0.94));
         tone.addColorStop(1, rgba(body[1], 1));
@@ -5199,12 +5820,15 @@ export class SumiRenderer implements PetRenderer {
       const base = this.coat.markings?.tabby ? body[1] : (light ? body[0] : body[1]);
       const isSocks = this.coat.markings?.legs?.kind === 'socks';
       along.addColorStop(0, rgba(base, 0));
-      along.addColorStop(0.28, rgba(base, 1));
+      // 爪子刚离地时整条手臂很短，根部仍要留够渐入的长度，不然是一块方片。
+      const root = clamp(22 / len, 0.28, 0.74);
+      along.addColorStop(root * 0.5, rgba(base, 0.34));
+      along.addColorStop(root, rgba(base, 1));
       if (isSocks) {
-        along.addColorStop(0.62, rgba(base, 1));
+        along.addColorStop(Math.max(0.62, root + 0.02), rgba(base, 1));
         along.addColorStop(0.84, rgba(feet[1], 1));
       } else {
-        along.addColorStop(0.55, rgba(mid(body[1], feet[1]), 1));
+        along.addColorStop(Math.max(0.55, root + 0.02), rgba(mid(body[1], feet[1]), 1));
         along.addColorStop(0.85, rgba(feet[1], 1));
       }
       along.addColorStop(1, rgba(feet[1], 1));
@@ -5222,20 +5846,24 @@ export class SumiRenderer implements PetRenderer {
       across.addColorStop(0, `rgba(255,255,255,${light ? 0.32 : 0.07})`);
       across.addColorStop(0.45, 'rgba(255,255,255,0)');
       across.addColorStop(1, 'rgba(90,58,40,0.14)');
-      const M0 = mixPoint(S, P, 0.25);
       const M1 = mixPoint(S, P, 1.15);
       const spanW = Math.max(wS, wP) * 2.4;
       ctx.save();
       ctx.clip(leg);
-      ctx.globalAlpha *= 0.9;
+      // 从肩头往下一层层叠深。一刀切开的话，胸口会露出一条横着的直边，手臂像贴上去的方片。
+      const layers = 8;
+      ctx.globalAlpha *= 0.9 / layers;
       ctx.fillStyle = across;
-      ctx.beginPath();
-      ctx.moveTo(M0.x - nx * spanW, M0.y - ny * spanW);
-      ctx.lineTo(M0.x + nx * spanW, M0.y + ny * spanW);
-      ctx.lineTo(M1.x + nx * spanW, M1.y + ny * spanW);
-      ctx.lineTo(M1.x - nx * spanW, M1.y - ny * spanW);
-      ctx.closePath();
-      ctx.fill();
+      for (let i = 0; i < layers; i++) {
+        const M0 = mixPoint(S, P, lerp(root * 0.6, Math.max(0.72, root + 0.1), i / (layers - 1)));
+        ctx.beginPath();
+        ctx.moveTo(M0.x - nx * spanW, M0.y - ny * spanW);
+        ctx.lineTo(M0.x + nx * spanW, M0.y + ny * spanW);
+        ctx.lineTo(M1.x + nx * spanW, M1.y + ny * spanW);
+        ctx.lineTo(M1.x - nx * spanW, M1.y - ny * spanW);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
       ctx.restore();
     }
@@ -5471,6 +6099,7 @@ export class SumiRenderer implements PetRenderer {
         this.drawTaperedStroke(ctx, cx + d * rx * 0.85, cy + ry * 0.12, cx + d * rx * 0.25, cy + ry * 0.20, cx - d * rx * 0.2, cy + ry * 0.32, 1.8, 0.3, col, 0.46 * grow);
         ctx.restore();
       }
+
       this.edgeShade(ctx, thigh);
     }
     ctx.restore();
@@ -5538,7 +6167,7 @@ export class SumiRenderer implements PetRenderer {
         const tipColor = this.coat.markings?.tabby?.color ?? '#31241b';
         const tipGrad = ctx.createLinearGradient(tip.x, tip.y, root.x, root.y);
         tipGrad.addColorStop(0, tipColor);
-        tipGrad.addColorStop(0.36, 'rgba(0,0,0,0)');
+        tipGrad.addColorStop(0.36, clearOf(tipColor));
         ctx.fillStyle = tipGrad;
         ctx.fill(shell);
       }
@@ -5602,9 +6231,9 @@ export class SumiRenderer implements PetRenderer {
         ctx.save();
         ctx.scale(side, 1);
         const nap = ctx.createLinearGradient(22, -6, 52, -6);
-        nap.addColorStop(0, 'transparent');
+        nap.addColorStop(0, clearOf(this.coat.crownSheen));
         nap.addColorStop(0.72, this.coat.crownSheen);
-        nap.addColorStop(1, 'transparent');
+        nap.addColorStop(1, clearOf(this.coat.crownSheen));
         ctx.fillStyle = nap;
         ctx.globalAlpha *= side < 0 ? 0.85 : 0.52;
         ctx.beginPath();
@@ -5620,6 +6249,15 @@ export class SumiRenderer implements PetRenderer {
         ctx.fill();
         ctx.restore();
       }
+      ctx.restore();
+    }
+    const charms = this.coat.markings?.charms;
+    if (charms) {
+      ctx.save();
+      this.clipSkull(ctx, skull, g.faceY);
+      if (charms.stardust) drawHeadStars(ctx, psi, this.t);
+      if (charms.browGem && !coversHeadTop(wear)) drawBrowGem(ctx, psi, this.coat.accessory.trim, this.bell.value);
+      if (charms.bandAid) drawBandAid(ctx, psi, 17);
       ctx.restore();
     }
     // 胡须从颊侧伸出。转到侧脸时，让大眼睛和鼓起的嘴套盖住远侧的须根。
@@ -5677,6 +6315,7 @@ export class SumiRenderer implements PetRenderer {
     ctx.scale(ms, ms);
     this.drawMouth(ctx, noseX);
     ctx.restore();
+    if (charms?.riceGrain) drawRiceGrain(ctx, psi);
 
     // 回到头骨坐标系画头顶道具和衣橱配饰
     ctx.translate(0, -g.faceY);
@@ -5704,11 +6343,16 @@ export class SumiRenderer implements PetRenderer {
   /** 从花圃里摘下来、别在耳边的小花（另一侧耳朵，不和蝴蝶结抢位置） */
   private drawEarFlower(ctx: CanvasRenderingContext2D, species: string, pin: CatEars[0]['pin']) {
     const meta = FLOWER_META[species as FlowerSpecies];
-    if (!meta) return;
+    if (!meta && !isLook(species)) return;
     ctx.save();
     ctx.translate(pin.x, pin.y);
     ctx.rotate(0.16 + pin.tilt * 0.63);
     ctx.scale(pin.fore, 1);
+    if (!meta) {
+      drawSeasonSprig(ctx, species);
+      ctx.restore();
+      return;
+    }
     // 两片小叶子垫底
     ctx.fillStyle = '#6fbf6a';
     for (const side of [-1, 1]) {
@@ -5838,8 +6482,16 @@ export class SumiRenderer implements PetRenderer {
     } else if (this.coat.headProp === 'sakura') {
       ctx.save();
       ctx.translate(pin.x, pin.y);
+      if (size === 1) {
+        // 簪子上垂下的花瓣串始终朝下，只跟着头的惯性摆
+        ctx.save();
+        ctx.scale(pin.fore, 1);
+        ctx.rotate(-this.g.headAngle * 0.8);
+        drawHairpinStrands(ctx, clamp(-this.tilt.velocity * 0.10 - this.turn.velocity * 0.042, -0.48, 0.48), this.t);
+        ctx.restore();
+      }
       ctx.rotate(0.15 + pin.tilt * 0.63);
-      ctx.scale(pin.fore * size, size);
+      ctx.scale(pin.fore * size * (size === 1 ? 1.14 : 1), size * (size === 1 ? 1.14 : 1));
       // 花朵背后悄悄探出的一片嫩绿小樱叶
       ctx.save();
       ctx.rotate(-0.55);
@@ -6094,6 +6746,20 @@ export class SumiRenderer implements PetRenderer {
     ctx.bezierCurveTo(rx * 0.23, ry * 0.81, -rx * 0.34, ry * 0.8, -rx * 0.76, ry * 0.42);
     ctx.fill();
 
+    // 虹膜的放射纹：从瞳孔边缘散向外圈，一条路径画完
+    ctx.save();
+    ctx.globalAlpha *= 0.30 * (1 - closed);
+    ctx.strokeStyle = colors[0];
+    ctx.lineWidth = rx * 0.045;
+    ctx.beginPath();
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * TAU + 0.11, long = i % 2 ? 0.84 : 0.92;
+      ctx.moveTo(px * 0.7 + Math.cos(a) * rx * 0.50, py * 0.7 + Math.sin(a) * ry * 0.58);
+      ctx.lineTo(Math.cos(a) * rx * long, Math.sin(a) * ry * long);
+    }
+    ctx.stroke();
+    ctx.restore();
+
     if (ex.eye === 'heart') {
       const k = 1 + Math.sin(this.t * 9) * 0.1;
       ctx.fillStyle = '#ff4f7b';
@@ -6164,6 +6830,20 @@ export class SumiRenderer implements PetRenderer {
 
     const rim = new Path2D();
     rim.ellipse(0, 0, rx + 1.3, ry + 1.3, tilt, 0, TAU);
+    // 睁着眼时的上眼线：中段最粗、两端收尖，把眼睛从毛色里提出来。眼睑一落下就让位给睑缘线。
+    const liner = (1 - clamp(closed / 0.22, 0, 1)) * (1 - clamp(fold / 0.2, 0, 1));
+    if (liner > 0.01) {
+      // 两段弧在眼角处相交，线自然收尖
+      const line = new Path2D(), ex0 = rx + 0.45;
+      line.ellipse(0, 0, ex0, ry + 0.3 + 1.5 * this.b.eyeSize, tilt, Math.PI, TAU);
+      line.ellipse(0, 0, rx - 0.3, ry - 0.2, tilt, TAU, Math.PI, true);
+      line.closePath();
+      ctx.save();
+      ctx.globalAlpha *= liner * 0.88;
+      ctx.fillStyle = this.coat.linerColor ?? this.coat.lidEdge;
+      ctx.fill(line);
+      ctx.restore();
+    }
     // 下眼睑抬起时，沿下缘补一道淡淡的睑缘线
     if (rise > 0.04 && fold < 0.95 && shutK < 0.99) {
       ctx.save();
@@ -6257,7 +6937,7 @@ export class SumiRenderer implements PetRenderer {
         ctx.scale(8.6, 5.8);
         const puff = ctx.createRadialGradient(-0.12, -0.22, 0.05, 0, 0, 1);
         puff.addColorStop(0, furLight);
-        puff.addColorStop(1, 'transparent');
+        puff.addColorStop(1, clearOf(furLight));
         ctx.globalAlpha *= 0.61;
         ctx.fillStyle = puff;
         ctx.fillRect(-1, -1, 2, 2);
@@ -6491,7 +7171,7 @@ export class SumiRenderer implements PetRenderer {
         const y1 = y0 - 6.5 + i * 5.6 + this.whiskerDroop * 24 - pressed * 6 + breath + spring;
         const cx = x0 + side * length * 0.49, cy = y0 - 4.1 + i * 1.45 + this.whiskerDroop * 7;
         const wg = ctx.createLinearGradient(x0, y0, x1, y1);
-        wg.addColorStop(0, 'transparent');
+        wg.addColorStop(0, clearOf(this.coat.whisker));
         wg.addColorStop(0.22, this.coat.whisker);
         wg.addColorStop(0.70, this.coat.whisker);
         wg.addColorStop(1, tipColor);

@@ -12,6 +12,8 @@ export interface SaveData {
   typing?: TypingSave;
   garden?: GardenSave;
   x: number | null;
+  /** 脚底的屏幕 x（平台坐标，与猫的大小无关）。旧存档没有，只能用 x 按当时的大小换算。 */
+  footX?: number;
   savedAt: number;
 }
 

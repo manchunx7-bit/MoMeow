@@ -49,6 +49,8 @@ async function start() {
     if (document.hidden) panel.hide();
   });
   const card = document.querySelector<HTMLElement>('.card')!;
+  const measureRoom = () => document.documentElement.style.setProperty('--room', `${screen.availHeight}px`);
+  measureRoom();
   const updater = mountUpdater(card, panel.announce);
   const autostart = mountAutostart(card, panel.announce);
   const quit = document.createElement('button');
@@ -66,6 +68,7 @@ async function start() {
   // 系统负责定位与失焦收起；这里只在每次获得焦点时重放入场动画、刷新状态。
   await win.onFocusChanged(({ payload: focused }) => {
     if (!focused) return;
+    measureRoom();
     panel.open();
     void updater.refresh();
     void autostart.refresh();
@@ -73,11 +76,11 @@ async function start() {
   panel.open();
   // 窗口严格贴合卡片（四周 10px 留给阴影），字体渲染差异也不会多出空白或裁切。
   // 由系统按新尺寸重新定位，卡片变高时向上长，不会越过任务栏。
-  const fit = () => {
-    const { width, height } = card.getBoundingClientRect();
-    void invoke('fit_panel', { width: Math.ceil(width) + 20, height: Math.ceil(height) + 20 });
-  };
-  new ResizeObserver(fit).observe(card);
+  // 用排版尺寸，不用 getBoundingClientRect：后者会算进入场动画的缩放，第一帧量出来矮 3%，卡片底边就被切掉。
+  new ResizeObserver(([entry]) => {
+    const { inlineSize, blockSize } = entry.borderBoxSize[0];
+    void invoke('fit_panel', { width: Math.ceil(inlineSize) + 20, height: Math.ceil(blockSize) + 20 });
+  }).observe(card, { box: 'border-box' });
   // 首次创建时窗口是隐藏的，等卡片画好再出现，避免白屏闪烁。
   requestAnimationFrame(() => {
     void shown(true).then(() => win.setFocus());
