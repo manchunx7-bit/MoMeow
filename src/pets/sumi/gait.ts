@@ -3,6 +3,8 @@ import type { Activity, Vec2 } from '../types';
 import { mixColor, mixPoint } from './turn';
 import { SUMI_COAT, type Coat } from './coat';
 import { drawHeartPatch, drawSparkle } from './signature';
+import { drawInk, FOLLOW_SHAPE } from './follow-style';
+import { followPawRadius } from './follow-gait';
 import { blendLeg, gallopLeg, RUN_STRIDE, type GallopCarriage } from './gallop';
 export { RUN_STRIDE } from './gallop';
 
@@ -82,6 +84,7 @@ export interface ProfileLeg {
   pawAngle: number;
   toeSpread?: number;
   gallop?: number; // Blend into a rounded running paw as the stride opens.
+  bean?: number; // 跟随小跑腾空时，远侧前爪露出的粉肉垫。
   planted?: boolean; // Set by the ground contact solver during ordinary walking.
 }
 
@@ -285,7 +288,7 @@ function hockEdges(knee: Vec2, joint: Vec2, ankle: Vec2) {
   return { front: [edge(joint, joint, direction, 6.1)], back: [edge(joint, joint, direction, -6.0)] };
 }
 
-export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, coat: Coat = SUMI_COAT, edgeFade = 1) {
+export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, coat: Coat = SUMI_COAT, edgeFade = 1, stub = 0) {
   const { fore, near, root, knee, joint, foot, pawAngle } = leg;
   const c = Math.cos(pawAngle), s = Math.sin(pawAngle);
   const pad = (x: number, y: number) => ({ x: foot.x + x * c - y * s, y: foot.y - PAD_DEPTH + x * s + y * c });
@@ -328,6 +331,47 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   }
   const legKnots = [...crest, frontKnee, ...bend.front, ...toes, ...heel, ...bend.back, backKnee,
     fore ? shoulderBack : atRoot(-16, 6)];
+  if (stub > 0) {
+    // 用腕到脚掌的方向画一道连续圆弧，收脚时也不露尖锐的腕骨。
+    const r = followPawRadius(fore), fat = 1.5 * FOLLOW_SHAPE.chub;
+    const ball = { x: foot.x, y: foot.y - r };
+    const axis = { x: ball.x - knee.x, y: ball.y - knee.y };
+    const angle = Math.atan2(-axis.x, axis.y);
+    // 蹲下时跗关节会折到脚后。让轮廓沿着膝盖和脚掌收拢，避免出现尖角。
+    const wrist = mixPoint(knee, ball, 0.55);
+    wrist.x += clamp(joint.x - wrist.x, -3.8, 2.5);
+    const round = [
+      edge(knee, root, wrist, (fore ? 9.2 : 11.6) + fat),
+      edge(wrist, knee, ball, (fore ? 8.8 : 8.2) + fat),
+    ];
+    const n = legKnots.length - crest.length - 5;
+    for (let i = 0; i < n; i++) {
+      const a = angle + Math.PI * i / (n - 1);
+      round.push({ x: ball.x + Math.cos(a) * r, y: ball.y + Math.sin(a) * r });
+    }
+    if (fore) {
+      round.push(edge(wrist, knee, ball, -8.6 - fat), edge(knee, root, wrist, -9.4 - fat));
+    } else {
+      const hip = [atRoot(-11, -6), atRoot(-7, -11), atRoot(-2, -13), atRoot(7, -11), atRoot(11, -6)];
+      for (let i = 0; i < hip.length; i++) legKnots[i] = mixPoint(legKnots[i], hip[i], stub);
+      // 从脚跟沿爪弧的切线接回臀部，后腿弯曲和伸展时共用一条连续的外缘。
+      const heel = round[round.length - 1], rump = hip[0];
+      const span = Math.hypot(rump.x - heel.x, rump.y - heel.y);
+      const hock = { x: heel.x + 0.4 * span * Math.sin(angle), y: heel.y - 0.4 * span * Math.cos(angle) };
+      const thigh = { x: rump.x - 0.16 * span, y: rump.y + 0.39 * span };
+      const rear = (t: number) => {
+        const u = 1 - t;
+        const at = (key: 'x' | 'y') => u ** 3 * heel[key] + 3 * u * u * t * hock[key]
+          + 3 * u * t * t * thigh[key] + t ** 3 * rump[key];
+        return { x: at('x'), y: at('y') };
+      };
+      round.push(rear(0.25), rear(0.5), rear(0.75));
+    }
+    for (let i = 0; i < round.length; i++) {
+      const index = i + crest.length;
+      legKnots[index] = mixPoint(legKnots[index], round[i], stub);
+    }
+  }
   const legPath = closedContour(legKnots);
   const fur = ctx.createLinearGradient(root.x, root.y - 18, root.x + 7, foot.y);
   const tone = near ? (fore ? coat.legs.foreNear : coat.legs.hindNear) : coat.legs.far;
@@ -421,6 +465,7 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
   if (near) {
     ctx.save();
     ctx.clip(legPath);
+    ctx.globalAlpha *= 1 - stub;
     const bodyMid = coat.body.front[1];
     const isLight = ((bodyMid >> 16 & 255) + (bodyMid >> 8 & 255) + (bodyMid & 255)) / 3 > 128;
     const rimGrad = ctx.createLinearGradient(knee.x + 12, knee.y, knee.x - 10, foot.y);
@@ -439,7 +484,45 @@ export function drawProfileLeg(ctx: CanvasRenderingContext2D, leg: ProfileLeg, c
     ctx.stroke(openLimbEdge(legKnots, crest.length, legKnots.length - 2));
     ctx.restore();
   }
+  if (stub > 0) {
+    // 近侧腿只描外露的边，和身体相接处不留线，读起来是一整块。
+    drawInk(ctx, near ? openLimbEdge(legKnots, crest.length, legKnots.length - 2) : legPath, coat, stub * edgeFade, near ? 1.15 : 1.4);
+    ctx.save();
+    ctx.clip(legPath);
+    const radius = followPawRadius(fore);
+    ctx.translate(foot.x, foot.y - radius);
+    ctx.rotate(Math.atan2(knee.x - foot.x, foot.y - radius - knee.y));
+    ctx.globalAlpha *= stub * (1 - (leg.bean ?? 0));
+    ctx.strokeStyle = near ? coat.toeLine.near : coat.toeLine.far;
+    ctx.lineWidth = 1.15;
+    ctx.lineCap = 'round';
+    for (const x of [-3.5, 3.5]) {
+      ctx.beginPath();
+      ctx.moveTo(x, radius);
+      ctx.quadraticCurveTo(x + 1, radius - 2.1, x + 0.6, radius - 3.8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
+  if (leg.bean && leg.bean > 0.01) {
+    ctx.save();
+    ctx.clip(legPath);
+    ctx.translate(foot.x, foot.y - followPawRadius(fore));
+    ctx.rotate(0.38);
+    ctx.globalAlpha *= leg.bean * stub;
+    ctx.fillStyle = coat.bean;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 4.5, 3.3, 0, 0, TAU);
+    ctx.fill();
+    for (const x of [-5, 0, 5]) {
+      ctx.beginPath();
+      ctx.arc(x, x === 0 ? -4.6 : -3, 2.1, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (gallop === 1) return;
   ctx.save();
   ctx.globalAlpha *= 1 - gallop;
   ctx.translate(foot.x, foot.y - PAD_DEPTH);
@@ -523,7 +606,7 @@ function plumeContour(left: Vec2[], right: Vec2[], points: Vec2[]): Path2D {
   return path;
 }
 
-export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], run: number, puff: number, profile: number, coat: Coat = SUMI_COAT, time = 0) {
+export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], run: number, puff: number, profile: number, coat: Coat = SUMI_COAT, time = 0, stub = 0) {
   const left: Vec2[] = [];
   const right: Vec2[] = [];
   const cap: Vec2[] = [];
@@ -538,7 +621,7 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     const k = i / last;
     const seated = style === 'thick' ? lerp(6.4, 5.1, k) : lerp(5.5, 3.75, k);
     const walking = lerp(4.8 + 3.4 * Math.sin(k * Math.PI * 0.52), 5.6, run);
-    let r = lerp(seated, walking, profile) * puff * (coat.build?.tailWidth ?? 1);
+    let r = lerp(seated, walking, lerp(profile, 1, stub)) * puff * (coat.build?.tailWidth ?? 1) * (1 + (0.18 + 0.1 * FOLLOW_SHAPE.chub) * stub);
     if (style === 'thick') r *= 1.18;
     else if (style === 'sleek') r *= 0.84;
     else if (style === 'plume') {
@@ -708,6 +791,7 @@ export function drawProfileTail(ctx: CanvasRenderingContext2D, points: Vec2[], r
     ctx.stroke(tailPath);
     ctx.restore();
   }
+  drawInk(ctx, tailPath, coat, stub, 1.7);
 }
 
 function lerpPt(a: Vec2, b: Vec2, t: number): Vec2 {

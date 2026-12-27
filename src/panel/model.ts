@@ -73,7 +73,7 @@ export interface PanelState extends Pick<PetState, 'wardrobe' | 'earFlower'> {
 export interface PanelReply {
   state: PanelState;
   notice?: string;
-  desktop?: TrickId | 'treat' | 'laser' | 'yarn' | 'legLick' | 'bellyUp' | 'garden' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
+  desktop?: TrickId | 'followMouse' | 'treat' | 'laser' | 'yarn' | 'legLick' | 'bellyUp' | 'garden' | 'perch' | 'threatClose' | 'cardboardBox' | 'cupPush' | 'fishing' | 'handover';
 }
 export type RequestPanel = (command: PanelCommand) => Promise<PanelReply>;
 export interface PanelMessage {

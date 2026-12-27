@@ -11,6 +11,26 @@ export function mixPoint(a: Vec2, b: Vec2, t: number): Vec2 {
   return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) };
 }
 
+/** 坐姿和跑姿的尾尖勾向相反。逐节混合角度，尾巴会绕过去，直接混合坐标则会缩成一个结。 */
+export function bendTail(seat: Vec2[], side: Vec2[], t: number) {
+  const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+  let from = 0, to = 0, last = seat[0];
+  let x = lerp(seat[0].x, side[0].x, t), y = lerp(seat[0].y, side[0].y, t);
+  seat[0] = { x, y };
+  for (let i = 1; i < seat.length; i++) {
+    const at = seat[i], a = side[i - 1], b = side[i];
+    const seatAngle = Math.atan2(at.y - last.y, at.x - last.x), sideAngle = Math.atan2(b.y - a.y, b.x - a.x);
+    from = i === 1 ? seatAngle : from + wrap(seatAngle - from);
+    to = i === 1 ? from + wrap(sideAngle - from) : to + wrap(sideAngle - to);
+    const angle = lerp(from, to, t);
+    const length = lerp(Math.hypot(at.x - last.x, at.y - last.y), Math.hypot(b.x - a.x, b.y - a.y), t);
+    x += Math.cos(angle) * length;
+    y += Math.sin(angle) * length;
+    last = at;
+    seat[i] = { x, y };
+  }
+}
+
 export function mixColor(a: number, b: number, t: number) {
   const channel = (shift: number) => Math.round(lerp((a >> shift) & 255, (b >> shift) & 255, t));
   return `rgb(${channel(16)},${channel(8)},${channel(0)})`;
@@ -52,15 +72,20 @@ const BELLY_Y = Array.from({ length: 8 }, (_, i) => 2 + 1.5 * Math.sin(i * Math.
 
 /** Pair landmarks on the seated outline with the same anatomy on the walking outline. */
 export function torsoOutline(height: number, top: number, base: number, puff: number, curves: Cubic[] | null,
-  project: (seat: Vec2, side?: Vec2) => Vec2) {
+  project: (seat: Vec2, side?: Vec2) => Vec2, plump = 0) {
   const points: Vec2[] = [];
   const add = (x: number, y: number, u: number) => points.push(project({ x, y }, curves ? onProfile(curves, u) : undefined));
   const width = (i: number) => {
     const ring = TORSO_RINGS[i];
-    return lerp(top, base, ring.blend) * ring.round + puff * (i % 2 ? 7 : 1.5);
+    const w = lerp(top, base, ring.blend) * ring.round + puff * (i % 2 ? 7 : 1.5);
+    if (!plump) return w;
+    // 溜肩、鼓肚子、圆屁股，没有一处是直边。
+    const t = i / 14, shoulder = clamp((0.24 - t) / 0.24, 0, 1), rump = clamp((t - 0.72) / 0.28, 0, 1);
+    return lerp(w, (w / ring.round + 3.4 * Math.sin(Math.PI * t)) * (1 - 0.20 * shoulder ** 2) * Math.sqrt(1 - 0.44 * rump ** 2.4), plump);
   };
+  const floor = lerp(0.9, 0.66, plump) * base;
   for (let i = 0; i <= 14; i++) add(width(i), -height * (1 - i / 14), 7 - i / 14);
-  for (let i = 1; i < 8; i++) add(lerp(0.9 * base, -0.9 * base, i / 8), BELLY_Y[i], 6 - i / 4);
+  for (let i = 1; i < 8; i++) add(lerp(floor, -floor, i / 8), BELLY_Y[i], 6 - i / 4);
   for (let i = 14; i >= 0; i--) add(-width(i), -height * (1 - i / 14), 2 + i / 7);
   // The back emerges from the seated shoulders as the hips rotate out to the side.
   if (curves) {

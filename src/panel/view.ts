@@ -503,7 +503,9 @@ export function mountPanel(
         ? '正在追光'
         : next.focusMode
           ? `陪学中 · 剩 ${Math.ceil(next.focusRemaining / 60)} 分钟`
-          : next.nested && next.activity === 'sleep' ? '窝在猫窝里做梦' : activityLabels[next.activity];
+          : next.settings.followMouse && (next.activity === 'chase' || next.activity === 'idle')
+            ? next.activity === 'chase' ? '正在跟随鼠标' : '坐在鼠标旁等你'
+            : next.nested && next.activity === 'sleep' ? '窝在猫窝里做梦' : activityLabels[next.activity];
     card.dataset.mood = !next.visible ? 'away' : resting(next.activity) ? 'rest' : 'awake';
 
     if (next.visible) setTile(stroke, 'stroke', '摸摸', 'purr', '鼠标停在两耳之间，轻轻来回挠');

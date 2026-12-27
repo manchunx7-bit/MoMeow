@@ -1,6 +1,7 @@
 /** Crisp inline line icons on a shared 24-unit grid; they inherit `currentColor`. */
 const strokes = {
   arrow: 'M5 12h14m-5.5-5.5L19 12l-5.5 5.5',
+  cursor: 'M8.5 7.5 21 13l-5.4 1.6L14 20z M5.3 4.6 3.7 3 M4.7 8.2H2.5 M8.8 4.7V2.5 M5.7 11.6l-1.6 1.6 M12.2 5.8l1.6-1.6',
   back: 'M15 5.5 8.5 12 15 18.5',
   window: 'M3.5 5h17v12.5h-17z M3.5 9h17',
   taskbar: 'M3.5 16.5h17v3.5h-17z M12 3.5v9m-3.6-3.6L12 12.5l3.6-3.6',

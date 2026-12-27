@@ -10,8 +10,8 @@ const SLIP_KICK = 240;
 const RECHECK_PERCH = 0.4;
 const PERCH_REPLY_TIMEOUT = 0.6;
 
-/** 宠物脚下踩着的东西：某块屏幕的任务栏，或者某个应用窗口的顶边 */
-export type Surface = { kind: 'ground'; mon: number } | { kind: 'ledge'; hwnd: number };
+/** 跟随时整块桌面都能落脚；平常只有任务栏和窗沿。 */
+export type Surface = { kind: 'ground'; mon: number } | { kind: 'ledge'; hwnd: number } | { kind: 'desktop' };
 
 /** 从窗口上掉下来的原因 */
 export type KnockReason = 'shake' | 'gone' | 'edge' | 'launch';
@@ -217,6 +217,7 @@ export class World {
   }
   /** 脚下支撑线的屏幕 y */
   get supportY() {
+    if (this.surface.kind === 'desktop') return this.petScreenY;
     if (this.surface.kind === 'ledge' && this.ledge) return this.ledge.y;
     const a = this.area;
     return a.y + a.h;
@@ -357,6 +358,36 @@ export class World {
   }
 
   // ───────────────────────────── 移动 ─────────────────────────────
+
+  /** 从窗沿直接迈到桌面。先解除窗口监听，旧窗沿移动或消失不再把猫带走。 */
+  enterDesktop() {
+    this.leaveSurface();
+    this.surface = { kind: 'desktop' };
+    this.peekOut = 0;
+    this.vx = this.vy = 0;
+  }
+
+  moveOnDesktop(x: number, y: number) {
+    this.x = x - PET_X;
+    this.y = y - GROUND_Y;
+    this.mon = this.monitorIndexAt(x, y);
+  }
+
+  /** 关闭跟随后在当前位置松开支撑，沿用拖放的碰撞检测落到下方窗沿或任务栏。 */
+  leaveDesktop() {
+    if (this.surface.kind !== 'desktop') return;
+    // 刚好在显示器空隙中关闭时，先退到最近工作区，避免穿过所有落脚面。
+    const a = this.area;
+    const floor = a.y + a.h;
+    if (this.petScreenX < a.x || this.petScreenX >= a.x + a.w || this.petScreenY > floor || this.petScreenY < a.y) {
+      const inset = Math.min(94, a.w / 2);
+      this.x = clamp(this.petScreenX, a.x + inset, a.x + a.w - inset) - PET_X;
+      this.y = clamp(this.petScreenY, Math.min(a.y + 178, floor), floor) - GROUND_Y;
+    }
+    this.leaveSurface();
+    this.falling = true;
+    this.vx = this.vy = 0;
+  }
 
   /** 沿支撑面水平移动（会处理跨屏），返回实际移动量 */
   moveX(dx: number): number {

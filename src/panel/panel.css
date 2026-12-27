@@ -930,6 +930,13 @@ html.native-panel .view-main > * {
 .row:has(.volume) .row-name {
   flex: none;
 }
+.follow-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.row:has(#sw-followMouse:checked) :is(.row-icon, .follow-hint) {
+  color: var(--accent);
+}
 
 /* 窗沿季节：五选一的小胶囊 */
 .season-row {

@@ -37,6 +37,8 @@ export function createPanelController(
     if (!visible) await platform.setPetVisible(true);
     if (brain.focusMode && action !== 'focus')
       return { notice: '陪学进行中，先结束这一轮再玩吧。' };
+    if (action === 'return') brain.setFollowMouse(false);
+    else if (action !== 'stroke' && !await brain.stopFollowingForAction()) return { notice: `等${name}站稳后再试一次吧。` };
     switch (action) {
       case 'stroke':
         if (brain.state.activity === 'sleep') return { notice: '它睡得正香，想和它玩可以先叫醒它。' };
@@ -203,10 +205,23 @@ export function createPanelController(
       } else if (key === 'bed' && isBedId(value)) {
         brain.setBed(value);
         // 换了新窝就去试睡；它正忙着的话，下次睡觉再用。
-        const trying = !!brain.state.nest || (visible && brain.nestNow());
+        const trying = !!brain.state.nest || (visible && !brain.settings.followMouse && brain.nestNow());
         result = { notice: trying ? `换上${BEDS[value].name}，${getPet(getPetId()).name}这就试睡。` : `换上${BEDS[value].name}啦，下次睡觉就用它。` };
       } else if (key === 'idleBeforeRoam' && idleChoices.some(([seconds]) => seconds === value)) {
         brain.settings.idleBeforeRoam = value;
+      } else if (key === 'followMouse' && typeof value === 'boolean') {
+        if (value && brain.focusMode) {
+          result = { notice: '陪学进行中，先结束这一轮再跟随鼠标吧。' };
+        } else if (value && !brain.canStartFollowing) {
+          result = { notice: '等它忙完、站稳后再开启跟随吧。' };
+        } else {
+          if (value && !visible) {
+            await platform.setPetVisible(true);
+            visible = true;
+          }
+          brain.setFollowMouse(value);
+          result = value ? { desktop: 'followMouse' } : { notice: '已停止跟随鼠标。' };
+        }
       } else if (key === 'hideInScreenshots' && typeof value === 'boolean') {
         if (!platform.setPetCaptureExcluded) {
           result = { notice: '请在桌面版中设置截图时隐藏猫咪。' };

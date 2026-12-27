@@ -38,6 +38,7 @@ export async function attachPanel(kind: 'web' | 'tauri', request: RequestPanel, 
       const hint = toolbar.querySelector('span')!;
       const back = toolbar.querySelector('button')!;
       const hints = (name: string): Record<NonNullable<PanelReply['desktop']>, string> => ({
+        followMouse: `移动鼠标，${name}会跑到你身边。停下后右键点它，就能关闭跟随。`,
         treat: '甩动鼠标扔出小鱼干，停住也会落下。',
         bubblegum: `趁${name}吹泡泡，点一下试试。`,
         knead: `${name}的小面包快揉好了。`,

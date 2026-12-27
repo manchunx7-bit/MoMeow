@@ -187,6 +187,8 @@ export function template() {
         <span class="row-icon">${icon('resize')}</span><span class="row-name">大小</span>
         <input class="volume size" type="range" min="${Math.round(SIZE_MIN * 100)}" max="${Math.round(SIZE_MAX * 100)}" step="5" id="den-size" aria-label="桌宠大小">
         <output class="size-word" for="den-size"></output></label>
+      ${toggle('followMouse', '跟随鼠标', 'cursor', '坐稳后，快速绕两圈会转晕。脸前挥手跳舞，脚边晃动扑鼠标，向上提起会跳。停在嘴边吹泡泡、爪间揉面团、爪旁击掌、脸颊旁蹭蹭。关闭后回到窗沿或任务栏',
+        '<span class="follow-hint">逗猫互动</span>')}
       ${toggle('quiet', '专注时安静', 'leaf', '你在忙时，它会安静陪在一旁')}
       ${supportsCaptureExclusion ? toggle('hideInScreenshots', '截图时隐藏猫咪', 'eyeOff', '猫咪仍在桌面上，支持此设置的截图工具会略过它和它的特效') : ''}
       ${toggle('roam', '自由活动', 'compass', '在桌面散步，偶尔跳上窗沿和串门')}

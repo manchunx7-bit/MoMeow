@@ -79,6 +79,7 @@ async function main() {
   let voice = pet.createVoice(audio);
   const brain = new Brain(pet, renderer, world, fx, bubble, voice, {
     roam: saved.settings?.roam ?? true,
+    followMouse: saved.settings?.followMouse === true,
     muteChat: saved.settings?.muteChat ?? false,
     sound: saved.settings?.sound ?? true,
     volume: saved.settings?.volume ?? 0.6,
@@ -167,7 +168,7 @@ async function main() {
     pendingKinds.back += i.back;
     pendingKinds.space += i.space;
     // 按键、按下或松开鼠标、光标进入猫附近时立刻出帧：低帧率下也不会让点击漏到桌面上。
-    let urgent = i.keys > 0 || i.down !== mouseDown;
+    let urgent = i.keys > 0 || i.down !== mouseDown || (!!brain.settings.followMouse && i.active);
     if (!urgent && cursorKnown) {
       const l = world.toLocal(i.x, i.y);
       urgent = l.x > -NEAR && l.x < STAGE_W + NEAR && l.y > -NEAR && l.y < STAGE_H + NEAR;
@@ -196,6 +197,9 @@ async function main() {
     return zoom.toStage({ x: e.clientX - r.left, y: e.clientY - r.top });
   };
   const petHit = (p: Vec2) => {
+    // 光标原本停在桌面上时，主动伸来的爪子和脸颊不能接管这次点击。
+    const play = brain.state.follow?.play;
+    if (play?.through && Math.hypot(p.x - PET_X - play.x, p.y - GROUND_Y - play.y) < 28) return null;
     // 钻入后普通猫的脸和躯干已不可见，透明处的点击留给桌面。
     const box = brain.cardboardBoxState;
     return box && box.fold > 0 ? null : renderer.hitTest(p.x, p.y);
@@ -648,7 +652,11 @@ async function main() {
     }
   }, persist, switchPet);
   const panel = await attachPanel(platform.kind, async (cmd) => {
-    if (cmd.type === 'act' || cmd.type === 'pet' || cmd.type === 'customPet') cancelVisit();
+    if (cmd.type === 'act' || cmd.type === 'pet' || cmd.type === 'customPet' ||
+        (cmd.type === 'set' && cmd.key === 'followMouse')) {
+      cancelVisit();
+      wakeLoop();
+    }
     return control(cmd);
   }, () => getPet(petId).name);
   canvas.addEventListener('contextmenu', (event) => {
@@ -764,7 +772,10 @@ async function main() {
     lastLocal = local;
     const boxHover = cursorKnown && (brain.cardboardBoxHitTest(local.x, local.y) || brain.fishingHitTest(local.x, local.y));
     const gameHover = cursorKnown && brain.deskPlay.hit(local) !== null;
-    const hover = cursorKnown && !boxHover && !gameHover ? petHit(local) : null;
+    // 折返途中光标可能穿过身体，在猫停稳转正前继续穿透。
+    const runningPast = brain.state.follow && (brain.state.activity === 'chase' ||
+      (brain.state.activity === 'idle' && renderer.facingFront === false));
+    const hover = cursorKnown && !runningPast && !boxHover && !gameHover ? petHit(local) : null;
     const input: FrameInput = { cursor: local, cursorKnown, caret: pendingCaret, cursorSpeed, cursorIdle, userIdle, keys: pendingKeys, ...pendingKinds, text: pendingText, hover, pointerDown: mouseDown || !!press };
     pendingCaret = null;
     pendingKeys = 0;
@@ -772,9 +783,13 @@ async function main() {
     pendingKinds.enter = pendingKinds.back = pendingKinds.space = 0;
 
     const beforeStep = world.petScreenX;
+    const beforeY = world.petScreenY;
     brain.update(dt, input);
     if (playPress !== null && (!brain.deskPlay.game || brain.deskPlay.phase === 'result')) endPlayPress();
-    const groundDx = world.petScreenX - beforeStep;
+    const dx = world.petScreenX - beforeStep;
+    // 跟随时步幅取平面路径长度。常规走路仍取水平位移，窗沿升降和空中下落不算迈步。
+    const groundDx = brain.state.follow
+      ? brain.state.facing * Math.hypot(dx, world.petScreenY - beforeY) : dx;
     world.flush(); // 本帧的脚和透明窗口一起移动。
 
     // 自由活动空闲时，偶尔触发一次真双猫搭子串门。

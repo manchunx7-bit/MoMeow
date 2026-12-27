@@ -211,6 +211,12 @@ export function drawStar(ctx: Context, p: TrickPose) {
   }
   ctx.rotate(0.22 * Math.sin(p.t * 6) + p.side * TAU * u);
   const size = p.star * (13 + 4 * Math.sin(Math.PI * u));
+  goldStar(ctx, size);
+  ctx.restore();
+}
+
+/** 星星魔术和绕晕时的星星沿用同一种圆角轮廓和釉色。 */
+function goldStar(ctx: Context, size: number) {
   ctx.scale(size, size);
   const gold = ctx.createLinearGradient(0, -1, 0, 1);
   gold.addColorStop(0, '#fff9b5');
@@ -231,6 +237,56 @@ export function drawStar(ctx: Context, p: TrickPose) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#fffdf1';
   glint(ctx, -0.17, -0.24, 0.21);
+}
+
+/** 前半圈掠过耳尖，后半圈藏到头后。靠近屏幕上沿时把轨道放低。 */
+export function drawDizzyStars(ctx: Context, p: TrickPose, cx: number, cy: number, front: boolean) {
+  if (p.dizzy < 0.02) return;
+  const y = cy - 77 + 19 * p.low;
+  const phase = p.side * TAU * (p.t * 1.26 - 0.15 * p.t ** 2);
+  ctx.save();
+  ctx.globalAlpha *= p.dizzy;
+  ctx.translate(cx, y);
+  ctx.rotate(-0.085 * p.side);
+  const r = 57 + 5 * (1 - p.dizzy);
+  for (let i = 0; i < 3; i++) {
+    const a = phase + i * TAU / 3;
+    const depth = Math.sin(a);
+    if ((depth > 0) !== front) continue;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,224,130,0.75)';
+    ctx.lineWidth = front ? 1.6 : 1.1;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r, 12, 0, a - p.side * 0.83, a - p.side * 0.14, p.side < 0);
+    ctx.stroke();
+    ctx.fillStyle = '#fff3bd';
+    const lag = a - p.side * 1.07;
+    glint(ctx, r * Math.cos(lag), 12 * Math.sin(lag), 3.1);
+    ctx.translate(r * Math.cos(a), 12 * depth);
+    ctx.rotate(a * 1.33);
+    goldStar(ctx, (9.2 + 2 * depth) * p.dizzy);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** 保留每只猫原有的虹膜颜色，在瞳孔里画出逐渐减速的小漩涡。 */
+export function drawDizzyPupil(ctx: Context, p: TrickPose, x: number, y: number, radius: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha *= p.dizzy;
+  ctx.rotate(p.side * TAU * (1.18 * p.t - 0.21 * p.t ** 2));
+  ctx.strokeStyle = '#fff2c3';
+  ctx.lineWidth = radius * 0.25;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i <= 48; i++) {
+    const u = i / 48, a = p.side * u * 1.63 * TAU;
+    const r = radius * (0.05 + 0.95 * u);
+    ctx.lineTo(r * Math.cos(a), r * Math.sin(a));
+  }
+  ctx.stroke();
   ctx.restore();
 }
 

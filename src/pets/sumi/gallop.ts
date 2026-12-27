@@ -39,7 +39,7 @@ function onSpine(x: number, y: number, pose: GallopCarriage): Vec2 {
 
 // Sole positions are authored relative to the moving cat. Each pair lands a little apart.
 // The two keys bounding a stance have the same velocity as the ground in this space.
-type FootKey = readonly [phase: number, x: number, clearance: number, xVelocity?: number];
+export type FootKey = readonly [phase: number, x: number, clearance: number, xVelocity?: number];
 const foreTrack: FootKey[] = [
   [0, 64, 28], [0.16, 97, 11], [0.25, 88, 0, -RUN_STRIDE],
   [0.52, 88 - 0.27 * RUN_STRIDE, 0, -RUN_STRIDE], [0.65, 9, 14], [0.79, 15, 35], [0.88, 29, 37],
@@ -49,7 +49,7 @@ const hindTrack: FootKey[] = [
   [0.56, -7, 0, -RUN_STRIDE], [0.89, -7 - 0.33 * RUN_STRIDE, 0, -RUN_STRIDE], [0.95, -94, 10],
 ];
 
-function footAt(keys: FootKey[], phase: number): Vec2 {
+export function footAt(keys: FootKey[], phase: number): Vec2 {
   const p = (phase + 1) % 1;
   const next = keys.findIndex(key => key[0] > p);
   const j = next < 0 ? 0 : next, n = keys.length, i = (j + n - 1) % n;

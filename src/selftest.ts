@@ -21,6 +21,7 @@
  *   ?scenario=peek    走到屏幕边缘 → 躲起来 → 探头 → 光标靠近后的反应
  *   ?scenario=screens&screens=2   从低的屏幕跳到高的屏幕
  *   ?scenario=chase-screens&screens=2 / chase-edges   跨屏追逐、屏边和窗沿的目标
+ *   ?scenario=follow   桌面跟随、纵向步态、停步、跨屏、拖放和画风切换
  *   ?scenario=quiet   工作时保持安静：键鼠活动、停手散步或跳窗，以及恢复操作时安全收住
  *   ?scenario=work-company / work-edges   长时间打字的散步频率，以及切窗、鼠标和开关的边界
  *   ?scenario=laser   激光笔：冲刺、急刹、转圈、扑、玩累了自动结束
@@ -41,6 +42,7 @@ import type { Brain } from './core/brain';
 import { AgentWatch, type AgentEvent } from './core/agent';
 import { sprintProbe } from './selftest/sprint';
 import { checkChaseEdges } from './selftest/chase-edges';
+import { checkMouseFollow } from './selftest/mouse-follow';
 import { checkAudio } from './selftest/audio';
 import { checkWalking } from './selftest/walking';
 import { checkMotion } from './selftest/motion';
@@ -104,7 +106,7 @@ async function run() {
   };
   const log: string[] = [];
   const where = () =>
-    `${brain.state.activity}/${brain.state.expression} · ${world.onLedge ? '在窗口上' : world.inFlight ? '空中' : `地面(屏${world.mon})`}`;
+    `${brain.state.activity}/${brain.state.expression} · ${world.onLedge ? '在窗口上' : world.inFlight ? '空中' : world.surface.kind === 'desktop' ? '跟随' : `地面(屏${world.mon})`}`;
   const check = (name: string, ok: boolean, extra = '') => log.push(`${ok ? '✓' : '✗'} ${name} → ${where()} ${extra}`);
   const step = async (name: string, fn: () => void, ms = 1200) => {
     fn();
@@ -406,7 +408,8 @@ async function run() {
   /** 把光标移到页面坐标 (x, y)，并让模拟的全局输入轮询送出去 */
   const pointer = async (x: number, y: number) => {
     window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y }));
-    await sleep(20);
+    // Web 平台将输入合并到下一帧，负载较高时 20ms 并不保证已经收到新坐标。
+    await new Promise(requestAnimationFrame);
   };
   const key = async (k: string) => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
@@ -423,6 +426,7 @@ async function run() {
   const ground = () => world.supportY;
 
   if (scenario === 'chase-edges') await checkChaseEdges(brain, world, tick, pointer, fake, check);
+  if (scenario === 'follow') await checkMouseFollow(brain, world, renderer, tick, pointer, fake, check);
 
   if (scenario === 'close-threat') {
     brain.settings.quiet = false;

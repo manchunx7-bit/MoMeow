@@ -191,8 +191,15 @@ export interface PetState {
   closeThreatTip?: Vec2;
   /** 工作时眼神跟随；0 正常注视，1 停笔时轻轻抬眼，其他动作使用 null。 */
   workGaze: number | null;
-  /** 水平移动速度（逻辑像素/秒，带方向），驱动走路循环 */
+  /** 步速（逻辑像素/秒，带朝向）。平时是水平速度，桌面跟随时是沿路径的速度。 */
   moveSpeed: number;
+  /** 仅在桌面跟随期间存在。行进方向的竖直分量，向上为 -1，向下为 1。 */
+  follow?: {
+    vertical: number;
+    /** 起跑前压低身子的那一下。 */
+    crouch?: boolean;
+    play?: import('../core/follow-play').FollowGesture;
+  };
   /** 散步途中伸展的秒数。负值为减速收步，缺省为普通步态。 */
   walkStretch?: number;
   /** 鼻尖向纸箱探出的力度，两拍之间会收回。 */
@@ -297,7 +304,7 @@ export interface PetRenderer {
   readonly poseInMotion?: boolean;
   /** 短暂的眨眼、抖耳、甩尾等，离座时允许降帧。 */
   readonly gestureInMotion?: boolean;
-  /** 本帧在落脚面上实际走过的水平距离。展廊可用速度模拟移动的地面。 */
+  /** 本帧在落脚面上实际走过的有向距离。展廊可用速度模拟移动的地面。 */
   update(dt: number, state: PetState, groundDx?: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
   hitTest(x: number, y: number): HitZone | null;

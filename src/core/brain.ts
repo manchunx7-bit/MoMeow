@@ -19,6 +19,8 @@ import type { Bubble } from './bubble';
 import { MOUTH_FISH, type Fx } from './fx';
 import { chance, clamp, damp, lerp, pick, rand, weightedPick } from './math';
 import { AWAY } from './pace';
+import { FOLLOW_CENTER, MouseFollow } from './mouse-follow';
+import { CursorOrbit, FollowPlay, isFollowTrick, ORBIT_REACH, PLAY_TIMING, type FollowGesture } from './follow-play';
 import { CHEW_SPEED, GROOM_SPEED, WALK_STRETCH_SECONDS } from './rhythm';
 import { GROUND_Y, PET_X } from './stage';
 import {
@@ -84,6 +86,8 @@ export interface TypingStatus extends TypingSave {
 
 export interface Settings {
   roam: boolean;
+  /** 主动追随光标，可在桌面中央跑动。与闲时自由活动的偏好分开保存。 */
+  followMouse?: boolean;
   muteChat: boolean;
   /** 音效总开关 */
   sound: boolean;
@@ -305,6 +309,10 @@ export class Brain {
   private laser = { on: false, t: 0, still: 0, highWatch: 0, spin: 0, spinFlip: 0, spinAcc: 0, lastAng: 0, jumpCd: 0, pounceCd: 2, leapCd: 0, nextLine: 6 };
   /** 冲刺状态：速度、是否在急刹 */
   private run = { v: 0, skidding: false, dustT: 0, stepT: 0 };
+  private readonly follow = new MouseFollow();
+  private readonly followPlay = new FollowPlay();
+  private readonly cursorOrbit = new CursorOrbit();
+  private returningFromFollow: { done?: (landed: boolean) => void } | null = null;
   /** 窗口内的原地起跳（接鱼、扑高处的红点） */
   private hop: { t: number; dur: number; h: number } | null = null;
   /** 毛线球：挂在光标下 / 在地上滚，猫追着拍 */
@@ -565,7 +573,7 @@ export class Brain {
     const resting = s.activity === 'idle' || s.activity === 'loaf' || s.activity === 'groom';
     return (
       !this.idleHibernate &&
-      this.settings.roam &&
+      this.settings.roam && !this.settings.followMouse &&
       !this.focusModeEnabled &&
       !this.working &&
       !this.playing &&
@@ -611,6 +619,13 @@ export class Brain {
   /** 开始摸鱼换班演出前收起当前动作、道具与泡泡，让在岗猫干净入场。 */
   prepareForHandover() {
     const s = this.state;
+    // 换班期间由双猫演出接管画面。保留桌面落脚点，新角色从静止开始追。
+    if (s.follow) {
+      this.follow.stop();
+      this.resetFollowPlay();
+      s.follow.vertical = 0;
+      s.follow.crouch = false;
+    }
     this.fish = null;
     this.dropYarn();
     this.heist = null;
@@ -847,6 +862,11 @@ export class Brain {
 
   startDrag() {
     if (this.state.activity === 'dragged') return;
+    this.returningFromFollow?.done?.(false);
+    this.returningFromFollow = null;
+    this.state.follow = undefined;
+    this.follow.stop();
+    this.resetFollowPlay();
     this.idleHibernate = false;
     this.go('dragged');
   }
@@ -992,7 +1012,7 @@ export class Brain {
   agentReact(r: AgentReaction) {
     const s = this.state;
     const a = s.activity;
-    const busy = LOCKED.has(a) || this.playing;
+    const busy = LOCKED.has(a) || this.playing || !!s.follow;
     const calm = !this.focusModeEnabled && !busy;
     const chatty = !this.settings.muteChat;
     const head = this.renderer.anchors.headTop;
@@ -1023,7 +1043,7 @@ export class Brain {
         if (this.focusModeEnabled || (a === 'sleep' && r.level !== 1)) return;
         if (r.level === 3) {
           // 两分钟没人理：跳上窗沿，盯着你推杯子。
-          if (!this.focusModeEnabled && a !== 'sleep' && !this.fishingTrip && this.cupPushNow()) {
+          if (!s.follow && !this.focusModeEnabled && a !== 'sleep' && !this.fishingTrip && this.cupPushNow()) {
             if (chatty) this.say('agentNag', true);
             return;
           }
@@ -1157,7 +1177,7 @@ export class Brain {
   canStartHelperVisit(): boolean {
     const s = this.state;
     return (
-      !this.idleHibernate &&
+      !this.idleHibernate && !this.settings.followMouse &&
       !this.focusModeEnabled &&
       !this.playing &&
       !this.propsActive &&
@@ -1246,6 +1266,8 @@ export class Brain {
   }
 
   rescaleCup(ratio: number) {
+    this.follow.rescale(ratio);
+    this.resetFollowPlay();
     this.cup?.rescale(ratio);
     this.yarn?.rescale(ratio);
     this.garden.rescale(ratio);
@@ -1399,6 +1421,7 @@ export class Brain {
     this.state.displayTreasure = this.companion.snapshot.displayedTreasure;
 
     if (input.cursorKnown) this.trackCursor(dt, hadCursor);
+    this.syncFollowMouse();
     // 恢复工作时停下的这个位置不算邀请，把光标重新递到脸边仍能蹭脸。
     if (workResumed) this.lastNuzzleSpot = { ...this.cursorScreen };
     this.updateHibernation();
@@ -1409,26 +1432,35 @@ export class Brain {
     this.settleDownIfWorking();
     // 停手满一轮，精神好的猫直接出门。让熟睡、主动互动和已经起飞的动作自然结束。
     const resting = s.activity === 'idle' || s.activity === 'loaf' || s.activity === 'groom';
-    if (breakStarted && resting && this.settings.roam && !this.playing && !this.commanded &&
+    if (breakStarted && resting && this.settings.roam && !s.follow && !this.playing && !this.commanded &&
         this.world.onGround && this.needs.energy >= 35) this.decide(true);
     this.updateFish(dt);
     this.updateYarn(dt);
     this.updateHeistFake(dt);
     this.updateGarden(dt);
-    this.considerHeist();
+    if (!s.follow) this.considerHeist();
     this.updateHop(dt);
     this.updateFocus(dt);
 
     this.updateNeeds(dt);
     this.updateBlanket(dt);
+    if (s.follow) {
+      const w = this.world, c = this.cursorScreen;
+      if ((s.activity === 'idle' || s.activity === 'chase') && input.cursorKnown && !input.pointerDown &&
+          !input.keys && s.time - this.lastKeyAt >= 0.45 && w.monitorIndexAt(c.x, c.y) === w.mon) {
+        this.cursorOrbit.observe(dt, c, w.petScreenX, w.petScreenY - FOLLOW_CENTER);
+      } else this.cursorOrbit.reset();
+    }
     this.detectPetting(dt);
     const typingResumed = input.keys > 0 && s.time - this.lastKeyAt >= 2;
     this.detectTyping(dt);
     this.updateAgent(dt);
     this.companion.recordKeys(this.typingRate);
-    this.updateWorkCompany(dt, typingResumed);
-    this.detectStartle();
-    this.detectNuzzle();
+    if (!s.follow) {
+      this.updateWorkCompany(dt, typingResumed);
+      this.detectStartle();
+      this.detectNuzzle();
+    }
     if (this.laser.on) this.updateLaserSession(dt);
     this.updateActivity(dt);
     if (!this.deskPlay.game) {
@@ -1484,7 +1516,7 @@ export class Brain {
       if (chance(0.55)) this.fishingNow();
     }
     // 无聊的时候，偶尔有个毛线球自己滚进来。
-    if (!this.idleHibernate && s.time >= this.nextYarnAt && !this.focusModeEnabled && !this.working && !this.playing && s.activity === 'idle' &&
+    if (!s.follow && !this.idleHibernate && s.time >= this.nextYarnAt && !this.focusModeEnabled && !this.working && !this.playing && s.activity === 'idle' &&
         this.world.onGround && this.settings.roam && !this.propsActive) {
       this.nextYarnAt = s.time + rand(150, 280);
       if (this.needs.fun < 55 && this.needs.energy > 40 && chance(0.5)) this.yarnRollIn();
@@ -1560,6 +1592,11 @@ export class Brain {
   private go(a: Activity) {
     const s = this.state;
     const prev = s.activity;
+    if (s.follow && a !== 'idle') {
+      // 画大圈时可能刚迈出第一步。起跑由 updateFollowMouse 收爪，保留屏幕上的那段弧线。
+      if (a !== 'chase') this.resetFollowPlay();
+      s.follow.crouch = false;
+    }
     if (a !== 'typing') this.pendingPop = null;
     this.manualSleep = false;
     if (a !== 'walk') {
@@ -2635,6 +2672,11 @@ export class Brain {
 
   private updateActivity(dt: number) {
     const s = this.state;
+    if (s.follow && (s.activity === 'idle' || s.activity === 'chase')) {
+      this.updateFollowMouse(dt, s.follow);
+      if (this.exprOverride) s.expression = this.exprOverride.expr;
+      return;
+    }
     const t = s.activityTime;
     const head = this.renderer.anchors.headTop;
 
@@ -3162,6 +3204,14 @@ export class Brain {
   }
 
   private onLand(impact: number, ledge: boolean) {
+    if (this.returningFromFollow) {
+      const { done } = this.returningFromFollow;
+      this.returningFromFollow = null;
+      this.renderer.trigger('land', Math.min(impact, 950));
+      this.go('idle');
+      done?.(true);
+      return;
+    }
     if (this.idleHibernate) {
       this.leapPlan = null;
       this.closeThreat = null;
@@ -3334,7 +3384,10 @@ export class Brain {
       }
       return;
     }
-    if (input.pointerDown || this.playing || !this.world.onGround || (a === 'sleep' && this.blanket) ||
+    // 绕圈、挥手时会快速扫过额头，表演中也可能主动掠过光标。
+    const teasing = s.follow && (this.cursorOrbit.watching || s.follow.play ||
+      (!s.headPet && input.hover === 'head' && Math.abs(dx) > 260 * dt));
+    if (input.pointerDown || teasing || this.playing || !this.world.onGround || (a === 'sleep' && this.blanket) ||
         LOCKED.has(a) || a === 'angry' || a === 'nuzzle' || (a === 'sulk' && s.activityTime < 2.5)) {
       this.crownDwell = 0;
       if (a !== 'petted') this.strokeAcc = 0;
@@ -3346,7 +3399,8 @@ export class Brain {
     const calm = a === 'idle' || a === 'loaf' || a === 'groom' || a === 'typing' ||
       (a === 'walk' && !this.afterWalk && !this.workStroll) || a === 'petted';
     // 猫偶然走到一个早已停放的光标下面，不算有人伸手过来。
-    if (!s.headPet && crown !== null && calm && !this.exprOverride && !this.wakeChain.length && !this.world.peekOut &&
+    const lifting = s.follow && -dy > Math.max(90 * dt, Math.abs(dx));
+    if (!s.headPet && !lifting && crown !== null && calm && !this.exprOverride && !this.wakeChain.length && !this.world.peekOut &&
         input.cursorIdle < 0.7 && s.time - this.lastKeyAt > 0.3 && !input.keys) {
       this.crownDwell += dt;
       if (this.crownDwell >= 0.14) {
@@ -3559,7 +3613,7 @@ export class Brain {
     this.lastKeyAt = s.time;
     this.concernShown = false;
     s.doze = 0;
-    if (this.settings.quiet) return;
+    if (this.settings.quiet || s.follow) return;
 
     if (a === 'typing' || a === 'idle' || a === 'loaf') {
       if (wasDozing && a === 'typing') {
@@ -3667,7 +3721,7 @@ export class Brain {
     else if (this.userIdleSeconds > 300 && this.focusT < FOCUS_BREAK) this.focusT = 0;
     // 安静模式把提醒留到停手后，再趁猫坐定时伸个懒腰。
     const a = this.state.activity;
-    if (this.focusT >= FOCUS_BREAK && !this.working && !this.playing && (a === 'idle' || a === 'loaf' || a === 'typing')) {
+    if (this.focusT >= FOCUS_BREAK && !this.state.follow && !this.working && !this.playing && (a === 'idle' || a === 'loaf' || a === 'typing')) {
       this.focusT = 0;
       if (this.state.time >= this.nextCloseThreatAt && this.startCloseThreat(this.world.fg)) {
         this.nextCloseThreatAt = this.state.time + CLOSE_THREAT_COOLDOWN;
@@ -3677,6 +3731,174 @@ export class Brain {
       this.sfx('sparkle');
       this.fx.burst('sparkle', this.renderer.anchors.headTop.x, this.renderer.anchors.headTop.y + 20, 6, 50);
       this.go('stretch');
+    }
+  }
+
+  // ───────────────────────────── 跟随鼠标 ─────────────────────────────
+
+  get canStartFollowing(): boolean {
+    const a = this.state.activity;
+    return !this.focusModeEnabled && this.world.onGround && !this.world.hanging && this.freeOfProps &&
+      !this.pendingEat && (!this.commanded || a === 'sleep' || a === 'loaf');
+  }
+
+  setFollowMouse(on: boolean) {
+    this.settings.followMouse = on;
+    if (!on) this.releaseFollow();
+    else if (this.state.activity === 'sleep' || this.state.activity === 'loaf') {
+      this.commanded = false;
+      this.wake();
+    }
+  }
+
+  /** 只有切换到需要站稳的玩法才等待落地。其他开关立即返回，落地时不发起额外动作。 */
+  async stopFollowingForAction(): Promise<boolean> {
+    if (this.settings.followMouse) this.setFollowMouse(false);
+    const landing = this.returningFromFollow;
+    if (!landing) return true;
+    if (landing.done) return false;
+    return new Promise(resolve => {
+      // 原生面板 2.5 秒后会超时。窗口不可见、无法推进物理时也要给出答复。
+      const timer = setTimeout(() => {
+        landing.done = undefined;
+        resolve(false);
+      }, 2100);
+      landing.done = landed => {
+        clearTimeout(timer);
+        resolve(landed && !this.settings.followMouse);
+      };
+    });
+  }
+
+  private releaseFollow() {
+    if (!this.state.follow) return;
+    this.follow.stop();
+    this.resetFollowPlay();
+    this.state.follow = undefined;
+    if (this.world.surface.kind !== 'desktop') return;
+    this.world.leaveDesktop();
+    this.returningFromFollow = {};
+    this.go('falling');
+  }
+
+  private syncFollowMouse() {
+    const s = this.state;
+    if (!this.settings.followMouse || this.input.userIdle >= HIBERNATE_IDLE) {
+      this.releaseFollow();
+      return;
+    }
+    if (s.follow) {
+      // 戳尾巴、摸头时先待在原地，回应完了再追。
+      if (s.activity !== 'chase' && s.activity !== 'idle') {
+        this.follow.stop();
+        s.follow.vertical = 0;
+      }
+      return;
+    }
+    // 让已经开始的游戏、跳跃、拖放和手动表演自然结束。
+    if (!this.input.cursorKnown || this.idleHibernate || !this.canStartFollowing ||
+        s.activity === 'sleep' || s.activity === 'petted' || s.activity === 'nuzzle') return;
+    this.world.enterDesktop();
+    this.wakeChain.length = 0;
+    this.go('idle');
+    s.follow = { vertical: 0 };
+    this.deskPlay.stop();
+  }
+
+  private readonly hitFollowBubble = (x: number, y: number) =>
+    this.renderer.hitTest(PET_X + x, GROUND_Y + y) === 'gum';
+
+  private updateFollowMouse(dt: number, follow: NonNullable<PetState['follow']>) {
+    const s = this.state;
+    const target = this.input.cursorKnown && !this.input.pointerDown ? this.cursorScreen : null;
+    // 小范围躲闪时先让它落地。移远、按下鼠标或切到别的屏幕仍可随时接管。
+    const previous = follow.play;
+    const dizzy = previous?.kind === 'dizzy' && target &&
+      Math.hypot(target.x - this.world.petScreenX, target.y - this.world.petScreenY + FOLLOW_CENTER) <= ORBIT_REACH &&
+      this.world.monitorIndexAt(target.x, target.y) === this.world.mon;
+    const landing = previous && (previous.kind === 'jump' || previous.kind === 'pounce') &&
+      previous.time < PLAY_TIMING[previous.kind].hit + 0.34 && target &&
+      Math.hypot(target.x - this.world.petScreenX, target.y - this.world.petScreenY) < 280 &&
+      this.world.monitorIndexAt(target.x, target.y) === this.world.mon;
+    const tracking = landing || dizzy || this.cursorOrbit.watching;
+    const step = this.follow.step(this.world, tracking ? null : target, dt, s.facing);
+    const activity = step.speed > 0 ? 'chase' : 'idle';
+    if (s.activity !== activity) this.go(activity);
+    s.facing = step.facing;
+    s.moveSpeed = step.speed * s.facing;
+    follow.vertical = step.vertical;
+    follow.crouch = step.crouching;
+    // 起步和刹车时脚下带起一点灰，留在原地往后散。
+    this.run.dustT -= dt;
+    if (this.run.dustT <= 0 && (step.braking || (activity === 'chase' && s.activityTime < 0.12 && step.speed > 60))) {
+      this.run.dustT = 0.035;
+      this.fx.emit('dust', PET_X - s.facing * (step.braking ? -14 : 26), GROUND_Y - 3,
+        { vx: -s.facing * rand(30, 90), vy: rand(-34, -12) });
+    }
+    s.skid = step.braking ? 1 : 0;
+    s.expression = step.speed > 0 || this.input.cursorIdle < 2 ? 'curious' : 'neutral';
+    if (!target || step.speed || step.crouching || this.input.keys || s.time - this.lastKeyAt < 0.45 ||
+        !this.renderer.facingFront || (this.renderer.sitting ?? 0) < 0.99) {
+      this.followPlay.reset();
+      follow.play = undefined;
+      return;
+    }
+    const x = target.x - this.world.petScreenX, y = target.y - this.world.petScreenY;
+    const before = previous?.time ?? 0;
+    const { head, mouth } = this.renderer.anchors;
+    const atMouth = Math.hypot(x - (mouth.x - PET_X), y - (mouth.y - GROUND_Y)) < 16;
+    const play = this.followPlay.step(dt, {
+      x, y, headY: head.y - GROUND_Y, headroom: this.world.petScreenY - this.world.area.y,
+      through: !this.input.hover, atMouth, hitBubble: this.hitFollowBubble,
+    }, this.cursorOrbit);
+    follow.play = play;
+    if (!play) return;
+    if (isFollowTrick(play.kind)) {
+      s.expression = TRICKS[play.kind].expression(play.time);
+      return;
+    }
+    const hit = PLAY_TIMING[play.kind].hit;
+    if (play.kind === 'rub') {
+      s.facing = play.side;
+      s.expression = play.time > 0.25 && play.time < 1.22 ? 'blissful' : 'curious';
+    } else if (play.kind === 'pounce') {
+      s.expression = play.time < hit ? 'hunt' : play.caught ? 'happy' : 'curious';
+    } else if (play.kind === 'dizzy') {
+      s.expression = play.time < 0.25 ? 'surprised' : play.time < hit ? 'curious' : 'attentive';
+    } else s.expression = 'curious';
+    if (before < hit && play.time >= hit) this.followContact(play);
+  }
+
+  private resetFollowPlay() {
+    this.cursorOrbit.reset();
+    this.followPlay.reset();
+    if (this.state.follow) this.state.follow.play = undefined;
+  }
+
+  private followContact(play: FollowGesture) {
+    const { x, y, side, kind } = play;
+    if (kind === 'dizzy') {
+      this.renderer.trigger('shake');
+    } else if (kind === 'rub') {
+      this.renderer.trigger('tailFlick');
+      this.fx.emit('heart', PET_X + x + side * 12, GROUND_Y + y - 22, { size: 9, life: 1.05, vy: -46 });
+    } else if (kind === 'pounce') {
+      for (const d of [-1, 1]) {
+        this.fx.emit('dust', PET_X + x + d * 16, GROUND_Y - 4, { size: 3.5, life: 0.32, vx: d * 60, vy: -14 });
+      }
+      if (play.caught) this.fx.emit('pawprint', PET_X + x, GROUND_Y + y - 7, { vy: -45, size: 10 });
+      else {
+        this.renderer.trigger('earTwitch');
+        this.fx.emit('question', PET_X + side * 57, GROUND_Y - 132, { color: '#65baf0', size: 18, life: 0.85 });
+      }
+    } else {
+      const py = kind === 'jump' ? Math.max(-play.headroom + 30, -196, y) : y;
+      for (const d of [-1, 1]) {
+        this.fx.emit('sparkle', PET_X + x + d * 9, GROUND_Y + py - 7,
+          { color: '#ffc454', size: 9, vx: d * 27, vy: -36, life: 0.56 });
+        this.fx.emit('sparkle', PET_X + x + d * 5, GROUND_Y + py + 5,
+          { color: '#ffeeac', size: 6, vx: d * 32, vy: 11, life: 0.44 });
+      }
     }
   }
 
@@ -4022,10 +4244,14 @@ export class Brain {
     return this.laser.on || !!this.fish || !!this.cup || !!this.yarn || !!this.heistFake;
   }
 
-  /** 对话提交可稍后自动应用，让已开始的小游戏和跳跃自然结束。 */
-  get canApplyChatPet(): boolean {
+  private get freeOfProps(): boolean {
     return !this.propsActive && !LOCKED.has(this.state.activity) && !this.gardenJob &&
       !this.afterWalk && !this.hop && !this.heist && !this.world.peekOut;
+  }
+
+  /** 对话提交可稍后自动应用，让已开始的小游戏和跳跃自然结束。 */
+  get canApplyChatPet(): boolean {
+    return this.freeOfProps;
   }
 
   /** 特效层是否需要这一帧的新画面：有飞行道具时逐帧发，花圃只在有变化时发 */
@@ -4850,7 +5076,7 @@ export class Brain {
 
   private canOfferPlay() {
     const a = this.state.activity;
-    return (a === 'idle' || a === 'loaf' || a === 'groom' || a === 'petted') &&
+    return !this.state.follow && (a === 'idle' || a === 'loaf' || a === 'groom' || a === 'petted') &&
       !this.focusModeEnabled && !this.idleHibernate && !this.propsActive && !this.playing &&
       this.world.onGround && !this.world.peekOut && !this.world.inFlight;
   }
@@ -5886,6 +6112,10 @@ export class Brain {
     const s = this.state;
     const a = s.activity;
     s.workGaze = null;
+    if (s.follow && (a === 'chase' || a === 'idle')) {
+      s.lookAt = this.input.cursorKnown ? this.world.toLocal(this.cursorScreen.x, this.cursorScreen.y) : null;
+      return;
+    }
     if (this.cardboardBox) {
       s.lookAt = { x: this.cardboardBox.screenX - this.world.x, y: GROUND_Y - 53 };
       return;

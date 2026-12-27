@@ -47,7 +47,7 @@ const GENTLE: ReadonlySet<Activity> = new Set<Activity>([
  * 这时一律用最高帧率。
  */
 export function frameRate(state: PetState, busy: boolean, userIdle = 0): number {
-  if (busy || state.headPet || state.nuzzle) return PACE.lively;
+  if (busy || state.headPet || state.nuzzle || state.follow?.play) return PACE.lively;
   const base = baseRate(state);
   if (userIdle >= AWAY.hibernateAfter && state.activity === 'sleep') return Math.min(base, AWAY.hibernate);
   if (userIdle >= AWAY.longAfter && base < PACE.lively) return Math.min(base, AWAY.long);

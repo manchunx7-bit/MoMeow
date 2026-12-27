@@ -1,4 +1,5 @@
 import { clamp, invLerp, lerp, TAU } from '../../core/math';
+import { isFollowTrick, PLAY_TIMING, type FollowGesture } from '../../core/follow-play';
 import {
   BITE_AT, CLIP_AT, COUGH_AT, CRACK_AT, CRASH_AT, DEMERIT_AT, DRY_SHAKE_AT, DRY_SPAN, FLIP_AT, HICCUP_AT, KNOCK_AT, PAT_AT, POP_AT, PRESS_AT, PULL_AT, ROPE_SPAN, SHOW_AT, SLURP_AT,
   LEDGE_TRICKS, SNACK_KNOCK, SNATCH_AT, SPIT_AT, SQUISH_AT, STUCK_SPAN, TOSS_AT, TRICKS,
@@ -92,16 +93,25 @@ export const SLIP = { x: 84, y: -116, w: 23, h: 60 };
 
 /** 全部位置都在脚底坐标系内。只有起落过渡混合坐姿，两爪和道具共用接触轨迹。 */
 type Motion = NonNullable<PetState['trick']> |
+  { id: 'follow'; time: number; play: FollowGesture } |
   { id: 'desk'; time: number; gesture: NonNullable<PetState['deskGesture']> };
+
+/** 跟随模式借用原来的表演和道具，仍由鼠标接管开始、打断和结束。 */
+export function followMotion(play: FollowGesture): Motion {
+  return isFollowTrick(play.kind)
+    ? { id: play.kind, time: play.time, poppedAt: play.poppedAt }
+    : { id: 'follow', time: play.time, play };
+}
 
 export function trickPose(trick: Motion, side: number, pawScale: number) {
   const { id, time: t } = trick;
-  const end = id === 'desk' ? Infinity : TRICKS[id].seconds;
+  const end = trick.id === 'follow' ? PLAY_TIMING[trick.play.kind].end
+    : trick.id === 'desk' ? Infinity : TRICKS[trick.id].seconds;
   const weight = hold(t, 0, 0.34, end - 0.48, end);
   const p = {
     id, t, side, weight, headX: 0, headY: 0, tilt: 0, chin: 0, turn: 0,
     gazeX: 0, gazeY: 0, ears: 0, fold: 0, mouth: 0,
-    shift: 0, dip: 0, tail: 0, bell: 0, bounce: 0,
+    shift: 0, dip: 0, tail: 0, bell: 0, bounce: 0, rub: 0, dizzy: 0,
     left: hand(0, 0, 0), right: hand(0, 0, 0),
     gum: 0, dough: 0, pressL: 0, pressR: 0, bulge: 0,
     star: 0, starX: 0, starY: 0, flight: 0, low: 0,
@@ -118,7 +128,141 @@ export function trickPose(trick: Motion, side: number, pawScale: number) {
     helped: false, strain2: 0, drip: 0, shake: 0, pins: 0, loose: 0, parasol: 0, parasolX: 0, parasolY: 0, parasolA: 0, fell: false,
   };
 
-  if (trick.id === 'desk') {
+  if (trick.id === 'follow') {
+    const { kind, x, y, headroom } = trick.play;
+    const aimX = x / SUMI_SCALE, aimY = y / SUMI_SCALE + 4;
+    p.weight = hold(t, 0, 0.18, end - 0.24, end);
+    p.front = kind !== 'rub' && kind !== 'dizzy';
+    if (kind === 'dizzy') {
+      // 眼睛先跟丢，肩膀和尾巴晚半拍。闭一下眼，甩头时把动作交还给原来的抖毛。
+      const { hit } = PLAY_TIMING[kind];
+      const phase = TAU * (1.08 * t - 0.13 * t * t);
+      const sway = hold(t, 0.02, 0.3, 1.25, hit);
+      const lead = side * Math.sin(phase) * sway;
+      const shoulder = side * Math.sin(phase - 0.57) * sway;
+      const slump = beat(t, 1.2, 1.7, hit + 0.26);
+      p.weight = hold(t, 0, 0.17, 1.58, hit + 0.04);
+      p.dizzy = hold(t, 0.08, 0.32, 1.57, hit + 0.07);
+      p.low = 1 - rise(headroom, 184, 220);
+      p.headX = 13 * lead;
+      p.headY = 4.4 * Math.cos(phase) * sway + 9 * slump;
+      p.tilt = 0.35 * lead + side * 0.16 * slump;
+      p.shift = 7 * shoulder;
+      p.turn = -0.27 * shoulder;
+      p.bell = 0.36 * lead;
+      p.tail = -0.35 * shoulder;
+      p.dip = 4 * sway + 7 * slump;
+      p.ears = 0.22 * sway + 0.4 * slump;
+      p.chin = 0.18 * slump;
+      p.bounce = -0.08 * slump;
+      p.gazeX = side * Math.sin(phase * 1.65) * 0.57;
+      p.gazeY = -Math.cos(phase * 1.65) * 0.64;
+      p.fold = hold(t, 1.62, 1.7, hit + 0.24, hit + 0.34);
+    } else if (kind === 'highFive') {
+      const { hit } = PLAY_TIMING[kind];
+      // 先屈腕亮出肉垫，再把爪尖送到光标旁边，拍一下才松开。
+      const up = hold(t, 0.02, 0.23, 0.57, 0.88);
+      const reach = hold(t, 0.15, hit, 0.41, 0.69);
+      const tap = beat(t, 0.29, hit, 0.44);
+      const paw = hand(side * lerp(29, clamp(Math.abs(aimX) - 5, 30, 85), reach),
+        lerp(-49, aimY, reach) - 9 * Math.sin(Math.PI * reach) + 2 * tap, up, 0.99);
+      if (side > 0) { p.right = paw; p.reachR = up; }
+      else { p.left = paw; p.reachL = up; }
+      p.shift = side * (8 * reach - 3 * up);
+      p.headX = side * (6 * reach - 5 * up);
+      p.headY = 4 * tap - 3 * up;
+      p.turn = side * 0.36;
+      p.tilt = -side * (0.2 * up - 0.18 * reach);
+      p.chin = 0.09 * up;
+      p.gazeX = side * 0.64;
+      p.gazeY = 0.48;
+      p.bell = side * 0.27 * reach;
+      p.tail = -0.36 * up; // 抬爪时向背后收起尾尖，给肉垫留出轮廓。
+      p.mouth = 0.94 * hold(t, 0.16, 0.31, 0.51, 0.71);
+    } else if (kind === 'rub') {
+      // 脸颊贴合真实光标，压低肩膀再往上蹭。
+      p.rub = hold(t, 0.01, 0.37, 1.05, end);
+      p.shift = side * 7 * p.rub;
+      p.turn = -side * 0.34;
+      p.gazeX = side * 0.55;
+      p.bell = -side * 0.21 * p.rub;
+      p.tail = -0.32 * p.rub;
+      p.ears = 0.18 * p.rub;
+    } else if (kind === 'pounce') {
+      const { hit } = PLAY_TIMING[kind];
+      // 后臀左右摆两下，前脚先离地，再一起扑向脚边。尾巴和铃铛晚半拍。
+      const coil = hold(t, 0, 0.2, 0.42, 0.55);
+      const wiggle = (delay: number) => Math.sin((t - delay) * TAU * 4.6) * hold(t, 0, 0.1, 0.4, 0.54);
+      const fly = clamp((t - 0.48) / (hit - 0.48), 0, 1);
+      const air = 4 * fly * (1 - fly);
+      const land = hold(t, hit - 0.1, hit + 0.05, 0.94, end);
+      const spring = beat(t, 0.4, 0.58, 0.73);
+      const aim = clamp(aimX, -51, 51);
+      const up = hold(t, 0.4, 0.58, 0.93, 1.31);
+      const swipe = rise(t, 0.57, hit);
+      const catchPaw = (d: number) => hand(aim + d * (26 - 15 * swipe),
+        lerp(-33, clamp(aimY, -37, -7), swipe), up, 0.86 * air);
+      p.left = catchPaw(-1);
+      p.right = catchPaw(1);
+      p.shift = 6 * wiggle(0) + 0.36 * aim * up;
+      p.headX = 0.38 * aim * up - 2 * wiggle(0.04);
+      p.headY = 10 * coil + 5 * land;
+      p.dip = 9 * coil + 13 * land;
+      p.turn = 0.009 * aim;
+      p.tilt = 0.06 * wiggle(0.05) - 0.002 * aim * land;
+      p.chin = 0.23 * (coil + land);
+      p.gazeX = aim / 60;
+      p.gazeY = 0.84;
+      p.drop = -Math.min(18, Math.max(0, headroom - 180)) * air;
+      p.feet = air;
+      p.stepL.y = p.stepR.y = 4 * air;
+      p.bounce = -0.13 * coil + 0.09 * spring - 0.14 * beat(t, 0.69, 0.78, 1);
+      p.tail = 0.65 * wiggle(0.09) - 0.4 * air;
+      p.ears = 0.33 * coil + 0.4 * land;
+      p.bell = 0.34 * wiggle(0.06);
+      p.fold = trick.play.caught === false ? 0 : hold(t, 0.73, 0.79, 1.06, 1.15);
+      if (trick.play.caught) p.mouth = 0.86 * land;
+      else if (trick.play.caught === false) {
+        const puzzled = beat(t, 0.83, 1.09, end);
+        p.tilt += side * 0.31 * puzzled;
+        p.headY -= 10 * puzzled;
+      }
+    } else if (kind === 'jump') {
+      const { hit } = PLAY_TIMING[kind];
+      // 上提时先蹲再跳，后脚离地后才收起，伸爪的最高点略迟于起跳。
+      const coil = beat(t, 0, 0.14, 0.25);
+      const fly = clamp((t - 0.2) / (2 * (hit - 0.2)), 0, 1);
+      const air = 4 * fly * (1 - fly);
+      const land = beat(t, 0.65, 0.75, 0.98);
+      const reach = hold(t, 0.19, hit, 0.49, 0.72);
+      const lift = hold(t, 0.12, 0.33, 0.59, 0.89);
+      const aim = clamp(aimX, -60, 60);
+      const bat = (d: number) => hand(d * (32 + 31 * reach) + aim * 0.10 * reach,
+        -42 - (58 + d * aim * 0.16) * reach, lift, 1);
+      p.left = bat(-1);
+      p.right = bat(1);
+      p.reachL = p.reachR = lift;
+      p.drop = -Math.min(clamp(-aimY - 112, 40, 72), Math.max(0, headroom - 184)) * air;
+      p.feet = air;
+      p.stepL.y = p.stepR.y = 6 * air;
+      p.stepL.x = 11 * air;
+      p.stepR.x = -11 * air;
+      p.dip = 2 * air + 5 * land;
+      p.bounce = -0.15 * coil + 0.10 * beat(t, 0.2, 0.32, 0.6) - 0.15 * land + 0.035 * beat(t, 0.8, 0.9, 1.03);
+      p.shift = aim * 0.11 * air;
+      p.headX = aim * 0.1 * air;
+      p.headY = 6 * coil + 5 * land;
+      p.turn = 0.006 * aim;
+      p.chin = -0.26 * reach;
+      p.gazeX = aim / 95;
+      p.gazeY = -0.86;
+      p.tilt = -0.002 * aim * air;
+      p.tail = 0.53 * air - 0.3 * land;
+      p.ears = 0.45 * (coil + land) - 0.1 * air;
+      p.mouth = 0.78 * reach;
+      p.fold = hold(t, 0.64, 0.7, 0.86, 0.95);
+    }
+  } else if (trick.id === 'desk') {
     const m = trick.gesture;
     p.weight = m.weight;
     p.gazeX = m.look;
